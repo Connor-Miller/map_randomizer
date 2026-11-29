@@ -1,3 +1,6 @@
 .DS_Store
 baseroms/
 *.zip
+
+# Player-supplied ROMs (never committed; dot-dir so modkit pack skips it)
+.roms/
