@@ -87,6 +87,10 @@ local STORY = {
   UNOWN_PUZZLE_KABUTO = "EVENT_SOLVED_KABUTO_PUZZLE",
   UNOWN_PUZZLE_AERODACTYL = "EVENT_SOLVED_AERODACTYL_PUZZLE",
   UNOWN_PUZZLE_HO_OH = "EVENT_SOLVED_HO_OH_PUZZLE",
+  -- GoldenrodUndergroundSwitchRoomEntrances.asm: the warehouse path is open
+  -- when doors 3, 5, 8, 9 and 11 are (switches 3 -> 2 -> 1 from all off)
+  UG_SWITCHES = { "EVENT_DOOR_3_OPEN", "EVENT_DOOR_5_OPEN", "EVENT_DOOR_8_OPEN",
+    "EVENT_DOOR_9_OPEN", "EVENT_DOOR_11_OPEN" },
 }
 
 -- Manual steps (logic/manual.lua): puzzles the logic counts as solvable once
@@ -134,7 +138,15 @@ local function liveHas(world, assume)
   end
   for _, name in ipairs(type(assume) == "table" and assume or {}) do has[tostring(name)] = true end
   local pending = {}
-  for _, step in ipairs((manualSteps(world))) do
+  local steps, Manual = manualSteps(world)
+  for _, step in ipairs(steps) do
+    -- the logic's own "is it done?" when it has one (Manual.solved)
+    if Manual and type(Manual.solved) == "function" then
+      local ok, done = pcall(Manual.solved, world, step.id, function(name) return A.flag(g, name) == true end)
+      if ok and done == true then
+        for _, gname in ipairs(step.grants or {}) do has[gname] = true end
+      end
+    end
     for _, gname in ipairs(step.grants or {}) do
       if not has[gname] then
         has[gname] = true
@@ -157,7 +169,9 @@ local function manualOn(req, pending)
   for _, name in ipairs(logicReq("logic.req").names(req)) do
     local step = pending[name]
     if step then
-      local how = name:match("^UNOWN_PUZZLE_") and "solve_puzzle (or by hand: the panel)" or "by hand"
+      local how = name:match("^UNOWN_PUZZLE_") and "solve_puzzle (or by hand: the panel)"
+        or name == "UG_SWITCHES" and "solve_puzzle in the switch room (switches 3, 2, 1 from all off)"
+        or "by hand"
       return { id = step.id, label = step.label, map = step.map, panel = step.panel or json.null,
         how = how, note = step.note or json.null }
     end
@@ -708,11 +722,14 @@ function R.travel(target, opts)
   local done = {}
   local walkOpts = { on_encounter = opts.on_encounter, hp_guard = opts.hp_guard }
   local warns, seenWarn, scenes, sceneCount = {}, {}, {}, {}
+  local money0 = A.money(P.game())
   local function stop(reason, extra)
     local r = P.brief()
     r.ok = reason == "arrived"
     r.reason = reason
     r.hops_done = done
+    local m1 = A.money(P.game())
+    if money0 and m1 and m1 ~= money0 then r.money_change = m1 - money0 end
     if #warns > 0 then r.warn = warns end
     if #scenes > 0 then r.scenes = scenes end
     for k, v in pairs(extra or {}) do r[k] = v end
@@ -728,10 +745,17 @@ function R.travel(target, opts)
     local key = tostring(A.mapId(g)) .. ":" .. tostring(x) .. "," .. tostring(y)
     sceneCount[key] = (sceneCount[key] or 0) + 1
     if sceneCount[key] > 3 then return false end
+    local mBefore = A.money(g)
+    local call = A.phoneCall(g)
     local d = P.advanceDialogue({ max_presses = 40 })
     if d.reason ~= "done" then return false, d end
     P.settle(200, 8)
-    scenes[#scenes + 1] = { map = A.mapId(P.game()), x = x, y = y, pages = d.pages }
+    local entry = { map = A.mapId(P.game()), x = x, y = y, pages = d.pages, phone = call and call.caller or nil }
+    local mAfter = A.money(P.game())
+    if mBefore and mAfter and mAfter ~= mBefore then
+      entry.money_change = mAfter - mBefore  -- a toll (Route 43 Gate) or a gift
+    end
+    scenes[#scenes + 1] = entry
     return true
   end
   for _ = 1, opts.max_hops or 50 do
@@ -781,6 +805,8 @@ function R.travel(target, opts)
       r = P.crossEdge(step.exit.x, step.exit.y, step.exit.dir, walkOpts)
     elseif (step.kind == "door" or step.kind == "warp") and step.exit ~= json.null then
       r = P.takeWarp(step.exit.x, step.exit.y, walkOpts)
+    elseif step.kind == "elevator" then
+      r = P.rideElevator(step.to_map)
     else
       return stop("manual_step", { step = compact(step),
         note = "this hop is an elevator or a script ride; do it by hand, then call travel_to again" })

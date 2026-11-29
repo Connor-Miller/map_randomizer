@@ -274,6 +274,41 @@ try {
     assert.ok(["lethal_risk", "ended"].includes(String(f.stopped_by)));
   }
 
+  if (want("switches")) {
+    await call("checkpoint_load", { name: "j12345d-06-switchroom" });  // all switches off
+    const p = await call("solve_puzzle");
+    log("switch room", { solved: p.solved, flips: p.flips, doors_open: p.doors_open });
+    assert.equal(p.solved, true);
+    const plan = await call("route_to", { map: "GOLDENROD_UNDERGROUND_WAREHOUSE" });
+    assert.ok(!(plan.steps as R[] ?? []).some((st) => String(st.warn ?? "").includes("manual")));
+  }
+
+  if (want("intro")) {
+    await call("checkpoint_load", { name: "j12345b-07-ruins-before-nathan" });
+    const w = await call("walk_to", { x: 4, y: 21, avoid_trainers: false });
+    assert.equal(w.reason, "trainer");
+    const f = await call("fight", {});  // no advance_dialogue: fight reads the intro itself
+    log("fight after a trainer spots you", { stopped: f.stopped, text: (f.text as string[]).slice(0, 4) });
+    assert.ok((f.text as string[]).some((t) => t.includes("wants to battle")));
+    await call("debug_party", { slot: 1, pp: [0] });
+    const fb = await call("fight", { move: "TACKLE" });
+    log("0 PP fallback", { chose: fb.chose });
+    assert.ok((fb.chose as R).fallback);
+    await call("debug_party", { slot: 1, pp: 0, hp: 23 });
+    const st = await call("fight", {});
+    log("all 0 PP", { chose: st.chose, text: st.text });
+    assert.equal((st.chose as R).move, "STRUGGLE");
+  }
+
+  if (want("elevator")) {
+    await call("checkpoint_load", { name: "j12345d-18-fogbadge" });
+    await call("debug_teleport", { map: "GOLDENROD_DEPT_STORE_5F", x: 3, y: 2 });  // test setup
+    const t = await call("travel_to", { map: "GOLDENROD_DEPT_STORE_B1F" });
+    log("travel_to by elevator", { ok: t.ok, map: t.map, hops_done: (t.hops_done as R[]).map((h) => `${h.kind}:${h.to}`) });
+    assert.equal(t.ok, true);
+    assert.ok((t.hops_done as R[]).some((h) => h.kind === "elevator"));
+  }
+
   const stopped = await call("stop_game");
   log("stop_game", stopped);
   assert.equal(stopped.graceful, true);

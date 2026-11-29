@@ -388,7 +388,10 @@ return function(game)
   function C.debug_party(req)
     local slot = int(req.slot, 1, 1, 6, "slot")
     if req.status ~= nil and type(req.status) ~= "string" then reject("bad_request", "status is a string (poison, sleep, ..., none)") end
-    local ok, why = A.debugParty(game, slot, req.hp and int(req.hp, nil, 0, 999, "hp"), req.status)
+    if req.pp ~= nil and type(req.pp) ~= "number" and type(req.pp) ~= "table" then
+      reject("bad_request", "pp is a number (every move) or a list per move slot")
+    end
+    local ok, why = A.debugParty(game, slot, req.hp and int(req.hp, nil, 0, 999, "hp"), req.status, req.pp)
     if not ok then reject("bad_request", why) end
     return brief()
   end

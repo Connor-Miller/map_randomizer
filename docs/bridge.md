@@ -118,6 +118,7 @@ Notes on the fields:
 
 - **`screen`**: `{name, depth, phase?, index?, cursor?, labels?, items?, entries?, text?, value?, kind?}`. Only `name` is always there. The rest appear when the screen object has fields with those names: `entries` from a `rows` / `entries` list (the PACK, item PCs, marts: id, name, count, price), `text` and `value` from `pageText()` / `display()` (the clock setter: `"What day is it?"`, `" SUNDAY"`), and `kind: "mart"` with `money`, `quantity`, `confirm` for marts.
 - **`party_brief`**: one line per Pokémon, `"CYNDAQUIL L6 21/21"` (plus a status). Every brief reply carries it as `party`.
+- **`seed`** also has `layout_source`, `logic_version` and `layout_warning` from the mod's exports.
 - **`level_band`**: the mod's expected level band for the badges held, `exports.levelFor[badges]` (`{center, min, max, gymAce}`), or `null` when the mod publishes none. `level_band_badges` is the count used.
 - **`nearby_trainers`**: every trainer object on the map: `name`, `x`, `y`, `facing`, `sight`, `sight_cells` (what it sees now; empty once beaten), `party_levels` (scaled, see route_to's trainer levels), `vanilla_levels`, `party_species`, `scaled`, `beaten`, `movement`.
 - The brief shape also carries `picture` (`{species}` while the picture box waits) and `party`.
@@ -183,6 +184,8 @@ On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps
 - `no_path`: comes with `goal_cell` and `around` (the four neighbouring cells as `{x, y, kind: floor|wall|water|npc|warp|out_of_bounds, collision}`).
 - `blocked`: the same cell refused three times. Comes with `blocker`.
 - `hp_low`: see `hp_guard`.
+- A phone call that rings mid-walk is read out, declining any "register my number?" prompt, and the walk goes on. Calls are listed in `calls`.
+- When the walk fails with `no_path` or `blocked` because someone stands in the way, `blocked_by_npc: { name, sprite, x, y, trainer, hint: "talk_to" }` names the first NPC on the path you'd take if nobody stood anywhere (Eusine at Burned Tower B1F (10,12), say). `money_change` appears when money moved.
 - `map_changed`, `timeout`.
 
 ### `progress`
@@ -229,7 +232,8 @@ Holds A while text types and taps A when a page waits for a button. Three kinds 
 
 `answers` answers YES/NO boxes in order: `"yes"`, `"no"` or a 1-based row. Each is recorded in `answered` with the question page. It stops on one of these `reason`s:
 
-- `choice`: a YES/NO box is up and no answer is left.
+- `choice`: a YES/NO box is up and no answer is left. A question about a phone number ("register", "number", "phone") is answered no by default.
+- A phone call's caller box (`src/ui/gen2/CallerBox.lua`) between pages is waited through, not reported as a screen. `checkpoint_save` reads out a ringing call before saving.
 - `battle`.
 - `screen`: a menu, or any screen that isn't a text box. For example, Mom's clock setter is `src.ui.gen2.InitClock`.
 - `done`: the world is free.
@@ -252,7 +256,7 @@ Walk onto the warp at (x, y) and go through it. A door, stair or cave mouth fire
    "talked_to":{"x":3,"y":1,"from":{"x":3,"y":3},"facing":"up","across_counter":true}}
 ```
 
-`talk_to` never drops down a one-way ledge unless you pass `allow_one_way: true`. When a drop is the only way, `reason` is `one_way_only`. With it allowed, `warn` says when the drop put the nearest heal point out of reach, or 4 or more hops further away.
+`talk_to` reads out a phone call that rings before the A press, and reports `money_change`. `talk_to` never drops down a one-way ledge unless you pass `allow_one_way: true`. When a drop is the only way, `reason` is `one_way_only`. With it allowed, `warn` says when the drop put the nearest heal point out of reach, or 4 or more hops further away.
 
 Picks the nearest cell next to the target, or two cells back across a counter (a counter doubles an A press's reach, `CheckFacingObject`). It walks there, faces the target, presses A and runs `advance_dialogue`. `reason` is an `advance_dialogue` reason, `nothing_there` (nobody answered, e.g. the NPC walked off), `no_path`, or the walk's reason.
 
@@ -267,6 +271,8 @@ The heal points were found by scanning the cart's map scripts (the imported `scr
 - the Route 26 heal house teacher (2,3).
 
 The other hits are one-time scenes (the Cherrygrove rival, Lance in the Rocket base, the Slowpoke Well, Red) or pocket rooms (the S.S. Aqua). Mom doesn't heal in Crystal.
+
+When the mod publishes `exports.safeCenters` (the Centers a whiteout can land at) and this Center isn't one, `warn` says healing here won't move your whiteout respawn. `respawn` echoes `exports.lastWhiteout`.
 
 With `"go": true` it first runs `travel_to({ nearest: "HEAL" })` (`centers_only: true` for `POKECENTER`), running from wild battles (`on_encounter`, default `run`). When poison trips the HP guard on the way, it uses a cure or potion from the bag (ANTIDOTE, FULL_HEAL, FULL_RESTORE, then the potions) and goes on. With none, it goes on without the guard. `travel.used_on_the_way` lists what was spent.
 
@@ -306,7 +312,7 @@ Inside a mart: talk to the clerk (`SPRITE_CLERK`, or `SPRITE_PHARMACIST` for the
    "text":["CYNDAQUIL used TACKLE!","Enemy SENTRET fainted!","CYNDAQUIL gained 40 EXP. Points!","CYNDAQUIL grew to level 7!"]}
 ```
 
-Each action first plays the battle forward to the action menu: intro lines, send-outs, the previous turn's tail. Then it makes its choice through the battle screen's own semantic entry points (`BattleState:chooseMenu`, `chooseMove`, `useItem`; a party slot through the party list's `onChoose`), never by steering the cursor. Then it plays the turn out to the next decision:
+Each action works straight after a trainer spots you or you talk to one: if no battle is up yet but a script is running, it reads the intro text and waits through the transition first (the text is prepended to `text`). Each action first plays the battle forward to the action menu: intro lines, send-outs, the previous turn's tail. Then it makes its choice through the battle screen's own semantic entry points (`BattleState:chooseMenu`, `chooseMove`, `useItem`; a party slot through the party list's `onChoose`), never by steering the cursor. Then it plays the turn out to the next decision:
 
 - It taps A through every line and the level-up stats box. Taps, not a held A: those boxes read button edges.
 - It answers the yes/no prompts by policy: nickname no; the trainer's "change Pokémon?" offer `shift` (default no); "use next Pokémon?" after a faint yes (`on_faint: "run"` flees instead); "forget a move to learn X?" no unless `learn` is a slot 1-4 to replace.
@@ -334,6 +340,8 @@ Each turn records `hit_taken`. With repeat, the reply carries `turns` (one entry
 ```
 
 Battle text is de-duplicated. A long line pages on with its last row carried to the top of the next page (`BattleState:showPages`), so a page that starts with the previous page's last row continues that line.
+
+A move with no PP falls back to the strongest move with PP (`chose.fallback` says so). When every move is dry, FIGHT itself submits STRUGGLE (`chose.move: "STRUGGLE"`, as `BattleState:chooseMenu` does). A move list left open by a refused choice is backed out of (`BattleState:cancelMove`) before the next action.
 
 `stopped` is `action` (your next turn), `ended` (see `outcome`: `win`, `lose`, `run`, `caught`, `fled`, `draw`), or a prompt the policy doesn't cover (`yes_no`, `party`, `pack`, `screen`). `run` refuses in a trainer battle. `use_item` outside a battle uses the item from the field PACK (`Game2:usePartyItem`) on `target` (default slot 1).
 
@@ -410,7 +418,23 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 - `no_route`;
 - `max_hops`.
 
-`hops_done` lists each hop with its door and any encounters run from. A scene that takes over on the way and asks nothing (Route 32's "Wait up!") is read out and the trip goes on (`auto_scenes`, default true; listed in `scenes`). A scene that asks a question stops it with `choice`, and the same scene firing more than 3 times stops it with `interrupted`. `warn` collects the plans' one-way warnings.
+`hops_done` lists each hop with its door and any encounters run from. Elevator hops are ridden (`ride_elevator`). `money_change` is the net change over the trip, and each scene that moved money carries its own `money_change` (the Route 43 Gate toll is −1000). A scene that takes over on the way and asks nothing (Route 32's "Wait up!") is read out and the trip goes on (`auto_scenes`, default true; listed in `scenes`). A scene that asks a question stops it with `choice`, and the same scene firing more than 3 times stops it with `interrupted`. `warn` collects the plans' one-way warnings.
+
+### `ride_elevator`
+
+```json
+{"cmd":"ride_elevator","floor":"5F"}
+→ {..brief.., "ok":true, "reason":"warped", "map":"GOLDENROD_DEPT_STORE_5F", "floor":"5F", "floors":[...]}
+```
+
+Inside a department-store elevator car, it does the whole ride:
+
+1. Opens the panel (bg_event (3,0) in both cars) unless the menu is up.
+2. Picks the row by floor name or map id. The menu is `src/ui/gen2/ElevatorMenu.lua`; the index is set and A pressed.
+3. Reads the ride.
+4. Walks out of the car door (1,3), whose return warp the ride pointed at the floor.
+
+While the panel is open, `state.screen` shows `kind: "elevator"` and `floors: [{ index, floor, map, here }]`. `travel_to` rides by itself when its plan has an `elevator` hop.
 
 ### `solve_puzzle`
 
@@ -418,6 +442,8 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 {"cmd":"solve_puzzle"}
 → {..brief.., "ok":true, "solved":true, "presses":143, "map":"RUINS_OF_ALPH_INNER_CHAMBER", "pages":["There is a strange presence here…"]}
 ```
+
+In GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES it does the switch puzzle instead. Switches 1–3 are at (16,1), (10,1) and (2,1). It turns any that are on off, then flips 3 → 2 → 1 (answering yes), which opens doors 3, 5, 8, 9 and 11, the warehouse path. It returns `flips` and `doors_open` (1–11). Route planning counts the puzzle as done when `Manual.solved` says so; while the logic has no such function, it counts it done when those five `EVENT_DOOR_n_OPEN` flags are set, so a solved puzzle no longer stops `travel_to`.
 
 A testing aid that plays the real UI. If no puzzle is open, it talks to the panel at `x, y` (default (3, 2) in a `RUINS_OF_ALPH_*_CHAMBER`). Then it moves each panel to its solved cell through `src/ui/gen2/UnownPuzzle.lua`'s own inputs: cursor presses along `UnownPuzzle.moveCursor`, and A to pick up and put down. It parks a stray panel on a free ring cell first, presses A on the solved fanfare, and reads the text after. After a solve the game itself drops the player into the Inner Chamber. While the puzzle is open, `state.screen` shows `kind: "unown_puzzle"`, `grid` (6 rows of 6, 0 = empty), `cursor`, `cursor_cell`, `holding`, `held` and `solved`.
 
@@ -434,7 +460,7 @@ It walks back and forth between two neighbouring encounter cells near you (`A.en
 
 ### `debug_party`
 
-Dev/test only, like `debug_teleport`: `{"cmd":"debug_party","slot":1,"hp":8,"status":"poison"}` sets a party Pokémon's HP and status (`none` clears it) to set up a test.
+Dev/test only, like `debug_teleport`: `{"cmd":"debug_party","slot":1,"hp":8,"status":"poison","pp":[0]}` sets a party Pokémon's HP, status (`none` clears it) and PP (a number for every move, or a list per slot) to set up a test.
 
 ### `debug_screen`
 
@@ -527,6 +553,11 @@ Recheck these when the engine updates. All except the first two and the last are
 | `mod/logic/` (`seed`, `world`, `logic`, `req`, `collision`, `manual`) and the catalog's grant names | this repo | `route_to` (and the `STORY` flag map in `route.lua`) |
 | `mod/logic/scaling.lua` `Scaling.preview / party / GYM_LEADERS / BADGE_FLAGS`, mod `exports.scaling.on` | this repo | scaled trainer levels |
 | `UnownPuzzle.{pieces, cursor, holding, held, solved, waiting, puzzle}`, `UnownPuzzle.moveCursor`, `UnownPuzzle.SOLVED` | `src/ui/gen2/UnownPuzzle.lua` | puzzle `screen`, `solve_puzzle` |
+| `vm.curPhoneCaller` (the call script), the `CallerBox` screen | `src/world/gen2/World.lua` `receivePhoneCall`, `src/ui/gen2/CallerBox.lua` | phone calls |
+| `ElevatorMenu.{floors, floorNames, index, origin}`, `ElevatorMenu.floorName`; the cars' panel (3,0) and door (1,3) | `src/ui/gen2/ElevatorMenu.lua`, `World:openElevator` | `ride_elevator`, elevator `screen` |
+| `EVENT_SWITCH_1..3`, `EVENT_DOOR_1..11_OPEN`, switch panels (16,1) (10,1) (2,1) | GoldenrodUndergroundSwitchRoomEntrances.asm | switch `solve_puzzle`, the solved check |
+| `BattleState:cancelMove`, the `refuse-move` phase | `src/ui/gen2/BattleState.lua` | 0 PP fallback |
+| mod `exports.{safeCenters, lastWhiteout, layoutSource, logicVersion, layoutWarning}`; `Manual.solved` (optional) | the mod | heal respawn warning, `seed`, puzzle solved |
 | `Events:objectVisible`, `map.def.coordEvents`, object `eventFlag` | `src/world/gen2/Events.lua`, `Map.lua` | `trainers_left`, scene avoidance |
 | the heal-point list (nurses, Elm's machine (2,1), the Route 26 heal house (2,3)), from a scan of `scripts.lua` for `special HealParty` | the cart's map scripts | `heal`, `nearest: "HEAL"`, one-way warnings |
 | `Permissions.isEncounterCollision`, `map.def.environment` | `src/world/gen2/Permissions.lua`, `Map.lua` | `grind` |

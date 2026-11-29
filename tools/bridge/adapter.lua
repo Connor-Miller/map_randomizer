@@ -466,6 +466,9 @@ function A.seedInfo(g, detail)
     input_seed = exports and exports.inputSeed or json.null,
     option_seed = type(stored) == "table" and stored.seed or json.null,
     has_layout = exports ~= nil and exports.layout ~= nil,
+    layout_source = exports and exports.layoutSource or json.null,
+    logic_version = exports and exports.logicVersion or json.null,
+    layout_warning = exports and exports.layoutWarning or json.null,
     has_summary = exports ~= nil and exports.summary ~= nil,
   }
   if detail and exports then
@@ -695,10 +698,11 @@ local function walkable(g, map, x, y)
   return P.isWalkable(coll)
 end
 
+local ignoreNpcs = false
 local function passable(g, map, x, y, gx, gy)
   if x == gx and y == gy then return map:inBounds(x, y) end
   if not walkable(g, map, x, y) then return false end
-  if A.npcAt(g, x, y) then return false end
+  if not ignoreNpcs and A.npcAt(g, x, y) then return false end
   if A.isWarpTile(map, x, y) then return false end
   return true
 end
@@ -738,6 +742,8 @@ function A.planPath(g, gx, gy, opts)
   -- opts.noHop: no ledge hops (one-way drops), for callers that must be able
   -- to walk back
   local noHop = opts and opts.noHop
+  -- opts.ignoreNpcs: plan as if nobody stood anywhere (to name a blocker)
+  ignoreNpcs = opts and opts.ignoreNpcs or false
   local map = A.map(g)
   local sx, sy = A.pos(g)
   if not (map and sx) then return nil end
@@ -779,6 +785,15 @@ function A.planPath(g, gx, gy, opts)
     end
   end
   return nil
+end
+
+-- The NPC standing on a cell: { name, x, y, sprite } or nil.
+function A.npcInfo(g, x, y)
+  local npc = A.npcAt(g, x, y)
+  if not npc then return nil end
+  local sprite = npc.def and npc.def.sprite or "?"
+  return { name = tostring(sprite):gsub("^SPRITE_", ""), sprite = sprite, x = npc.cellX, y = npc.cellY,
+    trainer = npc.def and npc.def.trainer ~= nil or false }
 end
 
 -- What sits on a cell, for walk_to's blocker report.
@@ -1168,6 +1183,9 @@ function A.describeScreen(g, top, out)
     end
   elseif isClass(top, "src.ui.gen2.UnownPuzzle") then
     for k, v in pairs(A.puzzleInfo(top)) do out[k] = v end
+  elseif isClass(top, "src.ui.gen2.ElevatorMenu") then
+    out.kind = "elevator"
+    out.floors = A.elevatorFloors(top)
   elseif isClass(top, "src.ui.gen2.PackMenu") then
     out.kind = "pack"
     local p = top.pocket and call(top.pocket, top)
@@ -1205,12 +1223,60 @@ function A.debugScreen(g, depth)
 end
 
 -- Dev/test only: set a party Pokemon's HP and status (save.party rows).
-function A.debugParty(g, slot, hp, status)
+function A.debugParty(g, slot, hp, status, pp)
   local mon = g and g.save and g.save.party and g.save.party[slot]
   if not mon then return false, "no Pokemon in slot " .. tostring(slot) end
+  if pp then
+    for i, mv in ipairs(mon.moves or {}) do
+      local v
+      if type(pp) == "table" then v = pp[i] else v = pp end
+      if v then mv.pp = math.max(0, math.min(v, mv.maxPp or v)) end
+    end
+  end
   if hp then mon.hp = math.max(0, math.min(hp, mon.maxHp or hp)) end
   if status ~= nil then mon.status = status ~= "none" and status or nil end
   return true
+end
+
+-- ================================================================ phone
+-- A phone call is a script (World:receivePhoneCall -> PhoneRing rows) run
+-- with vm.curPhoneCaller set; the caller box (src/ui/gen2/CallerBox.lua)
+-- sits under its text pages and reads no input.
+function A.phoneCall(g)
+  local w = g and g.world
+  local vm = w and w.vm
+  if vm and vm.curPhoneCaller ~= nil and vm.running and call(vm.running, vm) then
+    return { caller = tostring(vm.curPhoneCaller) }
+  end
+  return nil
+end
+
+function A.isCallerBox(state)
+  return A.screenName(state) == "src.ui.gen2.CallerBox"
+end
+
+-- ================================================================ elevators
+-- src/ui/gen2/ElevatorMenu.lua: floors = { { floorId, destMap, destWarp } },
+-- index (cursor), origin (the floor you got in on); A on a row finishes it.
+function A.elevatorMenu(g)
+  local top = A.top(g)
+  if isClass(top, "src.ui.gen2.ElevatorMenu") then return top end
+  return nil
+end
+
+function A.elevatorFloors(menu)
+  local EM = try("src.ui.gen2.ElevatorMenu")
+  local out = {}
+  for i, row in ipairs(menu.floors or {}) do
+    local name = EM and call(EM.floorName, menu.floorNames, row.floorId) or tostring(row.floorId)
+    out[i] = { index = i, floor = name, map = row.destMap, here = i == menu.origin }
+  end
+  return out
+end
+
+function A.battleCancelMove(st)
+  if st and st.phase == "moves" and st.cancelMove then st:cancelMove() return true end
+  return false
 end
 
 -- ================================================================ Unown puzzle

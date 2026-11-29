@@ -279,7 +279,7 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("fight", {
     title: "Battle: use a move",
-    description: "Use a move this turn and play the turn out. With repeat=true it keeps fighting turn after turn until the battle " +
+    description: "Use a move this turn and play the turn out. A trainer's intro text and the battle transition are read first, so call it straight after a trainer spots you. A move with no PP falls back to the strongest move with PP (STRUGGLE when every move is dry). With repeat=true it keeps fighting turn after turn until the battle " +
       "ends or the until guard trips, and returns one line per turn in turns (move, your HP, enemy HP, text) instead of text." + battleNote,
     inputSchema: {
       move: z.union([z.string(), z.number().int().min(1).max(4)]).optional()
@@ -327,7 +327,8 @@ export function createServer(session = new Session()): McpServer {
   server.registerTool("solve_puzzle", {
     title: "Solve a Ruins of Alph slider",
     description:
-      "TESTING AID: solve the Unown slider puzzle through its own inputs (cursor moves and A presses, the real UI). " +
+      "TESTING AID: in the Goldenrod Underground switch room, flip the switches (3, 2, 1 from all off) until the warehouse doors are open. " +
+      "Elsewhere: solve the Unown slider puzzle through its own inputs (cursor moves and A presses, the real UI). " +
       "If it is not open yet it talks to the panel at x, y (default 3, 2 in a Ruins of Alph chamber). Returns solved, the " +
       "inputs used and the text after. get_state.screen shows the board (grid, cursor, held) while it is open.",
     inputSchema: { x: z.number().int().min(0).optional(), y: z.number().int().min(0).optional() },
@@ -351,6 +352,15 @@ export function createServer(session = new Session()): McpServer {
     },
   }, (args) => guard(async () => ok(await session.request("grind", args, 1_800_000))));
 
+  server.registerTool("ride_elevator", {
+    title: "Ride an elevator",
+    description:
+      "Inside a department-store elevator car: open the panel, pick the floor (\"3F\", \"B1F\" or the floor's map id), ride, " +
+      "and walk out onto that floor. travel_to rides elevators by itself when its plan crosses one. get_state.screen lists " +
+      "the floors while the panel is open.",
+    inputSchema: { floor: z.string() },
+  }, (args) => guard(async () => ok(await session.request("ride_elevator", args, 240_000))));
+
   server.registerTool("debug_party", {
     title: "Debug: set HP/status",
     description: "DEV/TEST ONLY: set a party Pokemon's HP and/or status (poison, sleep, burn, freeze, paralyze, none) to set up a test. Never part of real play.",
@@ -358,6 +368,7 @@ export function createServer(session = new Session()): McpServer {
       slot: z.number().int().min(1).max(6).optional(),
       hp: z.number().int().min(0).optional(),
       status: z.string().optional(),
+      pp: z.union([z.number().int().min(0), z.array(z.number().int().min(0))]).optional().describe("PP for every move, or a list per move slot."),
     },
   }, (args) => guard(async () => ok(await session.request("debug_party", args, 30_000))));
 

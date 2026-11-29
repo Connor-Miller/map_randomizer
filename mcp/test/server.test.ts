@@ -44,6 +44,7 @@ function answer(req: Req): Record<string, unknown> {
     case "use_item":
     case "battle_continue":
       return { ok: true, result: { stopped: "action", outcome: "ongoing", text: ["CYNDAQUIL used EMBER!"], party: ["CYNDAQUIL L9 20/27"] } };
+    case "ride_elevator":
     case "solve_puzzle":
     case "grind":
     case "debug_party":
@@ -278,5 +279,14 @@ test("MCP round 3 options: allow_one_way, centers_only, lethal_risk, nearest HEA
   assert.equal(seen.at(-1)!.auto_scenes, false);
   const bad = await client.callTool({ name: "route_to", arguments: { nearest: "MART" } });
   assert.equal(bad.isError, true);
+  await client.close();
+});
+
+test("MCP ride_elevator sends the floor; debug_party takes pp", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "ride_elevator", arguments: { floor: "5F" } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.floor], ["ride_elevator", "5F"]);
+  await client.callTool({ name: "debug_party", arguments: { slot: 1, pp: [0, 5] } });
+  assert.deepEqual(seen.at(-1)!.pp, [0, 5]);
   await client.close();
 });

@@ -96,8 +96,8 @@ The tools fall into these groups:
 
 - **Game and state:** `launch_game`, `stop_game`, `get_state`, `get_flags`, `get_progress`, `screenshot`, `checkpoint_save`, `checkpoint_load`, `list_checkpoints`, `set_speed`.
 - **Raw input:** `press`, `step`.
-- **Moving:** `walk_to` (with `on_encounter: "run"` and a poison HP guard), `take_warp`, `route_to` / `travel_to` (planning and walking over the randomized door layout; `nearest: "POKECENTER"`; `trainers_left`).
+- **Moving:** `walk_to` (with `on_encounter: "run"` and a poison HP guard), `take_warp`, `ride_elevator`, `route_to` / `travel_to` (planning and walking over the randomized door layout; `nearest: "POKECENTER"`; `trainers_left`).
 - **People and services:** `talk_to`, `advance_dialogue` (with `answers`), `heal` (with `go`: Centers, Elm's lab machine, the Route 26 heal house), `buy`.
 - **Battles:** `fight` (with `repeat`), `run`, `switch`, `use_item`, `battle_continue`, `grind`.
-- **Testing aids:** `solve_puzzle`.
+- **Testing aids:** `solve_puzzle` (Unown sliders and the Underground switch room).
 - **Tests only:** `debug_teleport`, `debug_party`. If a bridge is already running on the port (you started `run.sh` yourself), the tools attach to it instead of launching their own game.

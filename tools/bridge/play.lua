@@ -104,7 +104,8 @@ function P.walkTo(gx, gy, opts)
   local sx, sy = A.pos(g)
   local steps, refusals = 0, 0
   local lastX, lastY, stuck, blocker = nil, nil, 0, nil
-  local encounters = {}
+  local encounters, calls = {}, {}
+  local money0 = A.money(g)
   local function result(ok, reason, extra)
     local r = P.brief()
     r.ok, r.reason = ok, reason
@@ -112,6 +113,9 @@ function P.walkTo(gx, gy, opts)
     r.start = { x = sx, y = sy, map = map0 }
     r.steps, r.frames = steps, frame() - start
     if #encounters > 0 then r.encounters = encounters end
+    if #calls > 0 then r.calls = calls end
+    local m1 = A.money(game())
+    if money0 and m1 and m1 ~= money0 then r.money_change = m1 - money0 end
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
   end
@@ -119,6 +123,14 @@ function P.walkTo(gx, gy, opts)
   -- reported or (on_encounter = run, wild only) run from; true = keep walking.
   local function handleBusy()
     g = game()
+    -- a phone call rings mid-walk: read it out (declining any "register?")
+    local call = A.phoneCall(g)
+    if call and not battleComing(g) then
+      local d = P.advanceDialogue({ max_presses = 40 })
+      calls[#calls + 1] = { caller = call.caller, pages = d.pages }
+      P.settle(120, 6)
+      if not A.busy(game()) then return true end
+    end
     if battleComing(g) then
       P.awaitBattle()
       local st = A.battleState(game())
@@ -202,7 +214,8 @@ function P.walkTo(gx, gy, opts)
           local d = A.DELTA[dir]
           around[dir] = A.describeCell(g, px + d[1], py + d[2])
         end
-        return result(false, "no_path", { goal_cell = A.describeCell(g, gx, gy), around = around })
+        return result(false, "no_path", { goal_cell = A.describeCell(g, gx, gy), around = around,
+          blocked_by_npc = P.npcOnWay(gx, gy) })
       end
       if #path == 0 then
         -- standing on the goal while busy was handled above; loop again
@@ -211,7 +224,8 @@ function P.walkTo(gx, gy, opts)
         if px == lastX and py == lastY then
           stuck = stuck + 1
           if stuck >= 3 then
-            return result(false, "blocked", { blocker = blocker or json.null, refusals = refusals })
+            return result(false, "blocked", { blocker = blocker or json.null, refusals = refusals,
+              blocked_by_npc = P.npcOnWay(gx, gy) })
           end
         else
           stuck = 0
@@ -234,6 +248,30 @@ function P.walkTo(gx, gy, opts)
       end
     end
   end
+end
+
+-- When a walk fails, the person standing in the way, if any: plan as if
+-- nobody stood anywhere and name the first NPC on that path. A standing NPC
+-- in a one-cell passage (Eusine at Burned Tower B1F (10,12)) usually moves
+-- once talked to.
+function P.npcOnWay(gx, gy)
+  local g = game()
+  local path = A.planPath(g, gx, gy, { ignoreNpcs = true })
+  if not path then return nil end
+  local x, y = A.pos(g)
+  for _, dir in ipairs(path) do
+    local d = A.DELTA[dir]
+    for k = 1, 2 do
+      local info = A.npcInfo(g, x + d[1] * k, y + d[2] * k)
+      if info then
+        info.hint = "talk_to"
+        return info
+      end
+      if k == 1 and not A.npcAt(g, x + d[1], y + d[2]) then break end
+    end
+    x, y = x + d[1], y + d[2]
+  end
+  return nil
 end
 
 function C.walk_to(req)
@@ -358,6 +396,11 @@ function P.advanceDialogue(opts)
     local choice = d and d.choice ~= json.null and not d.choice.pending and d.choice or nil
     if choice then
       local ans = table.remove(answers, 1)
+      -- "register my number?" / "want my phone number?": no, unless asked
+      if ans == nil and not opts.no_auto_no then
+        local q = (lastPage or ""):lower()
+        if q:find("number") or q:find("phone") or q:find("register") then ans = "no" end
+      end
       if ans == nil then return result("choice") end
       local row = ans == "yes" and 1 or ans == "no" and 2 or tonumber(ans)
       if not (row and top and top.index ~= nil) then return result("choice") end
@@ -372,6 +415,8 @@ function P.advanceDialogue(opts)
         if A.top(game()) ~= top then break end
         wait(1)
       end
+    elseif top ~= nil and not d and A.isCallerBox(top) then
+      wait(2)  -- a phone call's caller box between pages: no input, wait
     elseif top ~= nil and not d then
       return result("screen")
     elseif not d and top == nil and A.pictureWait(g) then
@@ -569,13 +614,28 @@ local function battleResult(stop, log, battle, wild, extra)
   return r
 end
 
+-- The battle, waited into: a trainer's "!" walk-up and intro text, then the
+-- transition, are read out here (returned as intro pages) rather than
+-- refused, so fight/run/battle_continue work straight after a trainer spots
+-- you or you talk to one.
 local function needBattle()
   local st = A.battleState(game())
+  local intro
   if not st then
-    if A.battleStarting(game()) then P.awaitBattle() st = A.battleState(game()) end
-    if not st then reject("not_in_battle", "no battle is running") end
+    if not A.battleStarting(game()) and A.busy(game()) and not A.battleState(game()) then
+      local d = P.advanceDialogue({ max_presses = 30, max_frames = 4000 })
+      intro = d.pages
+    end
+    if A.battleStarting(game()) then P.awaitBattle() end
+    for _ = 1, 120 do
+      st = A.battleState(game())
+      if st or not A.busy(game()) then break end
+      wait(1)
+    end
+    if not st then reject("not_in_battle", "no battle is running" ..
+      (intro and #intro > 0 and (" (read: " .. table.concat(intro, " / ") .. ")") or "")) end
   end
-  return st
+  return st, intro
 end
 
 local function battleOpts(req)
@@ -600,7 +660,8 @@ local function toMenu(opts)
   return stop, log, battle, wild
 end
 
-local function moveIndex(st, want)
+local moveIndex
+function moveIndex(st, want)
   local moves = A.battleMoves(st)
   if want == nil then
     -- default: the strongest move with PP left
@@ -615,13 +676,17 @@ local function moveIndex(st, want)
   local n = tonumber(want)
   if n then
     if not moves[n] then reject("bad_request", "no move in slot " .. n) end
+    if (moves[n].pp or 0) <= 0 then return moveIndex(st, nil), "no PP left for " .. tostring(moves[n].id) end
     return n
   end
   local key = tostring(want):upper():gsub("[^%w]", "")
   for i, mv in ipairs(moves) do
     local id = tostring(mv.id):upper():gsub("[^%w]", "")
     local name = tostring(A.moveName(game(), mv.id)):upper():gsub("[^%w]", "")
-    if key == id or key == name then return i end
+    if key == id or key == name then
+      if (mv.pp or 0) <= 0 then return moveIndex(st, nil), "no PP left for " .. tostring(mv.id) end
+      return i
+    end
   end
   local known = {}
   for _, mv in ipairs(moves) do known[#known + 1] = mv.id end
@@ -630,9 +695,22 @@ end
 
 -- One action, then play the turn out to the next decision.
 local function act(req, doIt)
-  needBattle()
+  local _, intro = needBattle()
   local opts = battleOpts(req)
+  -- a move list left open by a refused choice (0 PP, disabled): back out
+  A.battleCancelMove(A.battleState(game()))
   local stop, log, battle, wild = toMenu(opts)
+  if stop == "move" then
+    A.battleCancelMove(A.battleState(game()))
+    wait(2)
+    stop, log, battle, wild = toMenu(opts)
+  end
+  if intro and #intro > 0 then
+    local all = {}
+    for _, l in ipairs(intro) do all[#all + 1] = l end
+    for _, l in ipairs(log) do all[#all + 1] = l end
+    log = all
+  end
   if stop ~= "action" then
     return battleResult(stop, log, battle, wild, { acted = false,
       note = "the battle stopped before the action menu (" .. stop .. "); nothing was chosen" })
@@ -640,24 +718,45 @@ local function act(req, doIt)
   local st = A.battleState(game())
   local chosen = doIt(st)
   wait(1)
+  -- refused (No PP left, disabled): the list reopens; leave it for the menu
+  local st2 = A.battleState(game())
+  if st2 and (st2.phase == "refuse-move" or st2.phase == "moves") then
+    for _ = 1, 120 do
+      local w = A.battleWaiting(game(), st2)
+      if w == "move" then break end
+      if w == "button" then tap("a", 2, 3) else wait(1) end
+    end
+    A.battleCancelMove(st2)
+    chosen.refused = true
+  end
   local stop2, log2, battle2, wild2 = P.battleLoop(opts)
   for _, line in ipairs(log2) do log[#log + 1] = line end
   return battleResult(stop2, log, battle2 or battle, wild2 or wild, { acted = true, chose = chosen })
 end
 
 function C.battle_continue(req)
-  needBattle()
+  local _, intro = needBattle()
   local opts = battleOpts(req)
   local stop, log, battle, wild = P.battleLoop(opts)
+  if intro and #intro > 0 then
+    for i = #intro, 1, -1 do table.insert(log, 1, intro[i]) end
+  end
   return battleResult(stop, log, battle, wild)
 end
 
 local function fightOnce(req)
   return act(req, function(st)
-    local i = moveIndex(st, req.move)
+    local i, fallback = moveIndex(st, req.move)
+    local anyPp = false
+    for _, mv in ipairs(A.battleMoves(st)) do if (mv.pp or 0) > 0 then anyPp = true end end
+    if not anyPp then
+      -- every move is dry: FIGHT itself submits STRUGGLE (BattleState:chooseMenu)
+      A.battleChooseMenu(st, "fight")
+      return { move = "STRUGGLE", note = "no PP left on any move" }
+    end
     local ok, why = A.battleChooseMove(st, i)
     if not ok then reject("battle_refused", tostring(why)) end
-    return { move = A.battleMoves(st)[i] and A.battleMoves(st)[i].id, slot = i }
+    return { move = A.battleMoves(st)[i] and A.battleMoves(st)[i].id, slot = i, fallback = fallback }
   end)
 end
 
@@ -878,6 +977,8 @@ function P.talkTo(x, y, opts)
     end
   end
   P.face(best.dir)
+  if A.phoneCall(game()) then P.advanceDialogue({ max_presses = 40 }) P.settle(120, 6) end
+  local money0 = A.money(game())
   if A.busy(game()) then
     local r = P.brief()
     r.ok, r.reason, r.busy_reason = false, "interrupted", A.busyReason(game()) or json.null
@@ -897,6 +998,8 @@ function P.talkTo(x, y, opts)
     r.pages = {}
   end
   r.ok = r.reason ~= "nothing_there"
+  local money1 = A.money(game())
+  if money0 and money1 and money1 ~= money0 then r.money_change = money1 - money0 end
   if opts.allow_one_way then
     local okh, can, after = pcall(function() local fx, fy = A.pos(game()) return P.route().healReachableAt(A.mapId(game()), fx, fy) end)
     local _, _, before = pcall(function() return P.route().healReachableAt(startMap, px, py) end)
@@ -995,6 +1098,23 @@ function C.heal(req)
   r.healed = healed
   r.party_before, r.party = before, A.partyBrief(game())
   if trip then r.travel = { hops = #(trip.hops_done or {}), map = trip.map, used_on_the_way = cured } end
+  -- whiteout respawn: the mod says which Centers a whiteout can land at
+  -- (exports.safeCenters); healing elsewhere does not move the landing
+  local ex = A.routeInputs(game()).exports
+  if ex then
+    local safe = ex.safeCenters or ex.safe_centers
+    local here = A.mapId(game())
+    if type(safe) == "table" and nurse.kind == "nurse" then
+      local ok = safe[here] == true
+      for _, m in ipairs(safe) do if m == here then ok = true end end
+      if not ok then
+        r.warn = r.warn or {}
+        r.warn[#r.warn + 1] = ("healing at %s does not move your whiteout respawn (not one of the mod's safe Centers)")
+          :format(here)
+      end
+    end
+    if ex.lastWhiteout then r.respawn = ex.lastWhiteout end
+  end
   return r
 end
 
@@ -1393,4 +1513,120 @@ function C.grind(req)
     end
   end
   return finish("battles_done")
+end
+
+
+-- ------------------------------------------------------------------ elevators
+
+-- Ride a department-store elevator to `floor` (a floor name like "3F" or
+-- "B1F", or the floor's map id) and walk out. Opens the panel (bg_event 3, 0
+-- in both cars: GoldenrodDeptStoreElevator.asm, CeladonDeptStoreElevator.asm)
+-- when the menu is not up, picks the row (src/ui/gen2/ElevatorMenu.lua), lets
+-- the ride run, then takes the car's door (1, 3), whose return warp the ride
+-- pointed at the floor.
+function P.rideElevator(floor)
+  P.needReady()
+  local g = game()
+  local start = A.mapId(g)
+  if not A.elevatorMenu(g) then
+    if not tostring(start):match("_ELEVATOR$") then
+      reject("not_in_elevator", "ride_elevator works inside an elevator car (" .. tostring(start) .. ")")
+    end
+    P.talkTo(3, 0, { max_presses = 5 })
+    for _ = 1, 90 do
+      if A.elevatorMenu(game()) then break end
+      wait(1)
+    end
+  end
+  local menu = A.elevatorMenu(game())
+  if not menu then reject("no_elevator_menu", "the elevator panel did not open") end
+  local floors = A.elevatorFloors(menu)
+  local want = tostring(floor):upper():gsub("%s", "")
+  local pick
+  for _, f in ipairs(floors) do
+    if tostring(f.floor):upper():gsub("%s", "") == want or f.map == floor then pick = f end
+  end
+  if not pick then
+    tap("b", 2, 4)
+    local names = {}
+    for _, f in ipairs(floors) do names[#names + 1] = f.floor .. "=" .. tostring(f.map) end
+    reject("bad_request", "no floor " .. tostring(floor) .. " (floors: " .. table.concat(names, ", ") .. ")")
+  end
+  local ride = {}
+  if pick.here then
+    tap("b", 2, 4)
+  else
+    menu.index = pick.index
+    tap("a", 2, 4)
+    local d = P.advanceDialogue({ max_presses = 10 })
+    ride = d.pages or {}
+    P.settle(200, 8)
+  end
+  local out = P.takeWarp(1, 3)
+  out.floor, out.floor_map, out.ride = pick.floor, pick.map, ride
+  out.floors = floors
+  out.ok = A.mapId(game()) == pick.map
+  return out
+end
+
+function C.ride_elevator(req)
+  if req.floor == nil then reject("bad_request", "ride_elevator needs floor (\"3F\", \"B1F\" or a map id)") end
+  return P.rideElevator(req.floor)
+end
+
+-- ------------------------------------------------------------------ switch room
+
+-- GoldenrodUndergroundSwitchRoomEntrances.asm: switches 1-3 at (16,1),
+-- (10,1), (2,1); each toggles its EVENT_SWITCH_n and the doors through
+-- ugdoor_def. From all off, 3 -> 2 -> 1 opens doors 3, 5, 8, 9, 11, the way
+-- to the warehouse (the playtest's finding).
+local SWITCHES = { { 16, 1 }, { 10, 1 }, { 2, 1 } }
+local WAREHOUSE_DOORS = { 3, 5, 8, 9, 11 }
+
+function P.switchesSolved()
+  for _, n in ipairs(WAREHOUSE_DOORS) do
+    if not A.flag(game(), "EVENT_DOOR_" .. n .. "_OPEN") then return false end
+  end
+  return true
+end
+
+local function solveSwitches()
+  local pages, flips = {}, {}
+  local function flip(i)
+    local r = P.talkTo(SWITCHES[i][1], SWITCHES[i][2], { answers = { "yes" }, max_presses = 10 })
+    for _, p in ipairs(r.pages or {}) do pages[#pages + 1] = p end
+    flips[#flips + 1] = i
+  end
+  if not P.switchesSolved() then
+    for _, i in ipairs({ 3, 2, 1 }) do
+      if A.flag(game(), "EVENT_SWITCH_" .. i) then flip(i) end
+    end
+    for _, i in ipairs({ 3, 2, 1 }) do flip(i) end
+  end
+  local doors = {}
+  for n = 1, 11 do doors[n] = A.flag(game(), "EVENT_DOOR_" .. n .. "_OPEN") and true or false end
+  local r = P.brief()
+  r.ok = P.switchesSolved()
+  r.solved, r.flips, r.doors_open, r.pages = r.ok, flips, doors, pages
+  return r
+end
+
+local baseSolve = C.solve_puzzle
+function C.solve_puzzle(req)
+  if not A.puzzle(game()) and A.mapId(game()) == "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES" then
+    return solveSwitches()
+  end
+  return baseSolve(req)
+end
+
+-- ------------------------------------------------------------------ checkpoints
+
+-- A phone call ringing is the usual reason a save is "busy": read it first.
+local baseSave = C.checkpoint_save
+function C.checkpoint_save(req)
+  if A.phoneCall(game()) then
+    P.advanceDialogue({ max_presses = 40 })
+    P.settle(120, 6)
+  end
+  return baseSave(req)
 end
