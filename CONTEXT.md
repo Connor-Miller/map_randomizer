@@ -5,10 +5,16 @@ A gen1recomp mod that randomizes where warps lead in the Gen 2 games (Gold, Silv
 ## Glossary
 
 - **gen1recomp / engine**: bryanthaboi/gen1recomp, a LÖVE2D/Lua remake of the Gen 1–3 games. It decodes game data from a ROM the player supplies. We don't fork it. We run it from source and load this mod into it.
-- **Mod**: this repo. It's a folder with `manifest.json` and `main.lua` that the engine loads from `mods/<id>/`. Its mod id is `map_randomizer`.
+- **Mod**: this repo. It's a folder with `manifest.json` and `main.lua` that the engine loads from `mods/<id>/`. Its mod id is `map_randomizer`, and it lives in `mod/` (ADR 0004).
 - **Portable API 3**: the cross-generation mod API we target (`"api": 3`). It lets one entry file run on every game it claims.
 - **Warp**: a door, staircase, cave mouth or other tile that moves the player to another map. A Gen 2 warp row is `{ x, y, destMap, destWarp, destGroup?, destMapNum? }`, and `destWarp` is a warp *number* on the destination map.
 - **Reroute**: changing a warp's destination at runtime through the `warp.destination` hook, rather than patching map data.
+- **Door**: the pairing unit for the shuffle. It's the set of warp tiles on one map that share a destination (for example, both tiles of a mat). Doors pair two-way.
+- **Region**: a set of cells within one map that can all reach each other on foot. It's a node of the logic graph. Requirements on edges (HMs, badges, key items, story flags) gate moving between regions.
+- **Key area**: a region holding progression: a gym leader, an HM or key-item giver, a story event, or the goal. Every key area must be reachable in a beatable seed.
+- **Sphere**: one round of the reachability sweep. Sphere N is what becomes reachable after collecting everything reachable in spheres 0 to N−1.
+- **Beatable seed**: a seed whose sweep reaches every key area and the goal (`EVENT_BEAT_RED`). It's the only kind of seed the mod, the CLI or the AI layer expose.
+- **Bridge**: the dev-only driver that exposes the running game's state and actions over a local socket. The MCP server wraps it for AI agents.
 - **Import**: the engine's one-time ROM decode into a private cache. Only canonical US ROMs pass the SHA-1 check.
 
 See [docs/resources.md](docs/resources.md) and [docs/adr/](docs/adr/).
