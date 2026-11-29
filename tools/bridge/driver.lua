@@ -383,6 +383,16 @@ return function(game)
 
   function C.checkpoints() return { names = A.checkpointList() } end
 
+  -- Dev/test only: set a party Pokemon's HP and status, to set up a test
+  -- (a poisoned walk, a low-HP battle). Never part of a proof run.
+  function C.debug_party(req)
+    local slot = int(req.slot, 1, 1, 6, "slot")
+    if req.status ~= nil and type(req.status) ~= "string" then reject("bad_request", "status is a string (poison, sleep, ..., none)") end
+    local ok, why = A.debugParty(game, slot, req.hp and int(req.hp, nil, 0, 999, "hp"), req.status)
+    if not ok then reject("bad_request", why) end
+    return brief()
+  end
+
   -- Dev aid: dump a stack state's plain fields (depth 0 = top).
   function C.debug_screen(req)
     return A.debugScreen(game, int(req.depth, 0, 0, 20, "depth"))

@@ -1012,8 +1012,8 @@ end
 
 function A.trainers(g)
   local w = g and g.world
-  local out = {}
-  if not (w and w.npcs) then return out end
+  local out, infos = {}, {}
+  if not (w and w.npcs) then return out, infos end
   for _, npc in ipairs(w.npcs) do
     local rec = npc.def and npc.def.trainer
     if rec and not npc.hidden then
@@ -1033,9 +1033,10 @@ function A.trainers(g)
         movement = npc.def.movement or json.null,
         sight_cells = cells,
       }
+      infos[#out] = info or false
     end
   end
-  return out
+  return out, infos
 end
 
 -- A trainer's display name and party levels (Trainers.lookup on the
@@ -1047,7 +1048,8 @@ function A.trainerInfo(g, class, member)
   if not info then return nil end
   local levels = {}
   for _, row in ipairs(info.roster or {}) do levels[#levels + 1] = row.level end
-  return { name = (info.className or "") .. " " .. (info.name or ""), levels = levels }
+  return { name = (info.className or "") .. " " .. (info.name or ""), levels = levels,
+    roster = info.roster, classId = info.classId }
 end
 
 -- An event flag by its numeric id (a trainer struct's beaten flag).
@@ -1141,6 +1143,8 @@ function A.describeScreen(g, top, out)
       out.text = top.confirm.pages and top.confirm.pages[top.confirm.page]
       out.confirm = { choice = top.confirm.choice }
     end
+  elseif isClass(top, "src.ui.gen2.UnownPuzzle") then
+    for k, v in pairs(A.puzzleInfo(top)) do out[k] = v end
   elseif isClass(top, "src.ui.gen2.PackMenu") then
     out.kind = "pack"
     local p = top.pocket and call(top.pocket, top)
@@ -1173,6 +1177,75 @@ function A.debugScreen(g, depth)
   local out = { name = A.screenName(st), fields = plain(st), tables = json.object({}) }
   for k, v in pairs(st) do
     if type(v) == "table" and k ~= "game" and getmetatable(v) == nil then out.tables[tostring(k)] = plain(v) end
+  end
+  return out
+end
+
+-- Dev/test only: set a party Pokemon's HP and status (save.party rows).
+function A.debugParty(g, slot, hp, status)
+  local mon = g and g.save and g.save.party and g.save.party[slot]
+  if not mon then return false, "no Pokemon in slot " .. tostring(slot) end
+  if hp then mon.hp = math.max(0, math.min(hp, mon.maxHp or hp)) end
+  if status ~= nil then mon.status = status ~= "none" and status or nil end
+  return true
+end
+
+-- ================================================================ Unown puzzle
+-- src/ui/gen2/UnownPuzzle.lua: a 6x6 board (cells 0..35, `pieces[cell+1]`,
+-- 0 = empty) whose ring holds the 16 dealt panels; solved when the interior
+-- 4x4 matches UnownPuzzle.SOLVED. The cursor walks UnownPuzzle.moveCursor's
+-- non-rectangular moves; A picks up / puts down; START quits.
+
+function A.puzzle(g)
+  local top = A.top(g)
+  if isClass(top, "src.ui.gen2.UnownPuzzle") then return top end
+  return nil
+end
+
+function A.puzzleInfo(p)
+  local grid = {}
+  for r = 0, 5 do
+    local row = {}
+    for c = 0, 5 do row[c + 1] = p.pieces[r * 6 + c + 1] or 0 end
+    grid[r + 1] = row
+  end
+  return { kind = "unown_puzzle", grid = grid, cursor = p.cursor,
+    cursor_cell = { row = math.floor(p.cursor / 6), col = p.cursor % 6 },
+    holding = p.holding == true, held = p.held or 0, solved = p.solved == true,
+    waiting = p.waiting == true, puzzle_id = p.puzzle,
+    note = "grid rows top to bottom, 0 = empty; solved when rows 2-5, columns 2-5 read 1..16 left to right" }
+end
+
+function A.puzzleMove(pos, dir)
+  local UP = try("src.ui.gen2.UnownPuzzle")
+  return UP and UP.moveCursor(pos, dir) or nil
+end
+
+-- cell (0..35) -> the piece that belongs there when solved (0 = none)
+function A.puzzleSolved()
+  local UP = try("src.ui.gen2.UnownPuzzle")
+  return UP and UP.SOLVED or {}
+end
+
+-- ================================================================ encounters
+-- Cells on the current map where a step rolls a wild encounter: an
+-- encounter collision (grass, CheckGrassCollision) or, in a cave or dungeon,
+-- any floor (CanEncounterWildMon skips the grass check there).
+function A.encounterCells(g)
+  local map = A.map(g)
+  local out = {}
+  if not map then return out end
+  local P2 = permissions()
+  local env = map.def and map.def.environment
+  local anyFloor = env == "CAVE" or env == "DUNGEON"
+  for y = 0, map.heightCells - 1 do
+    for x = 0, map.widthCells - 1 do
+      local coll = map:cellCollision(x, y)
+      if P2.isWalkable(coll) and not A.isWarpTile(map, x, y)
+          and (anyFloor or (P2.isEncounterCollision and P2.isEncounterCollision(coll))) then
+        out[#out + 1] = { x = x, y = y }
+      end
+    end
   end
   return out
 end

@@ -100,7 +100,9 @@ export function createServer(session = new Session()): McpServer {
         "Start with launch_game, then get_state. Coordinates are map cells: x grows right, y grows down, (0,0) is the map's top-left.",
         "Getting around: route_to plans door-by-door over the RANDOMIZED world (with trainers and requirements on the way) and travel_to walks that plan; walk_to moves inside the current map; take_warp goes through one door, stair or exit mat.",
         "People: talk_to(x, y) walks next to someone (across a counter too), faces them and reads the conversation; heal (inside a Pokemon Center) and buy (inside a mart) do the whole service.",
-        "Battles: fight(move), run(), switch(slot), use_item(item, target) each play one turn out and return the battle text and both sides' HP; battle_continue plays to the next decision. get_state.battle.waiting_for says what the battle wants.",
+        "Battles: fight(move), run(), switch(slot), use_item(item, target) each play one turn out and return the battle text and both sides' HP; fight(repeat=true) plays turns until the battle ends; battle_continue plays to the next decision. get_state.battle.waiting_for says what the battle wants.",
+        "Health and levels: walks stop with hp_low when poison is about to faint a Pokemon; heal(go=true) travels to the nearest Pokemon Center and heals; grind fights wild battles for EXP; route_to(trainers_left=true) lists the trainers you can still fight (scaled levels).",
+        "Puzzles: travel_to stops with manual_step before an Unown slider; solve_puzzle solves it through the real UI.",
         "Text: when get_state.dialogue is set, call advance_dialogue (answers answers YES/NO boxes in order); use press for menus.",
         "The game runs at 60 frames per second of game time and keeps running between calls.",
         "Save a checkpoint before anything risky and checkpoint_load to retry.",
@@ -206,6 +208,8 @@ export function createServer(session = new Session()): McpServer {
       max_frames: z.number().int().min(1).max(36000).optional().describe("Give up after this many frames. Default 3000."),
       on_encounter: z.enum(["stop", "run"]).optional().describe("stop (default): return at a wild battle. run: run from wild battles and keep walking."),
       avoid_trainers: z.boolean().optional().describe("Prefer paths outside trainers' sight. Default true."),
+      hp_guard: z.number().int().min(0).optional()
+        .describe("Stop with reason hp_low when a POISONED Pokemon is at or under this HP (poison drains 1 HP every 4 steps and can faint it). Default 5; 0 = off."),
     },
   }, (args) => guard(async () => {
     const budget = args.max_frames ?? 3000;
@@ -239,9 +243,12 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("heal", {
     title: "Heal at a Pokemon Center",
-    description: "Inside a Pokemon Center 1F: talk to the nurse, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), party_before and party.",
-    inputSchema: {},
-  }, () => guard(async () => ok(await session.request("heal", {}, 240_000))));
+    description: "Inside a Pokemon Center 1F: talk to the nurse, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), party_before and party. With go=true it first travels to the nearest Center (over the randomized doors).",
+    inputSchema: {
+      go: z.boolean().optional().describe("Not in a Center? Travel to the nearest one first (running from wild battles; poison is treated with a cure or potion from the bag on the way), then heal."),
+      on_encounter: z.enum(["stop", "run"]).optional().describe("With go: what to do with wild battles on the way. Default run."),
+    },
+  }, (args) => guard(async () => ok(await session.request("heal", args, 900_000))));
 
   server.registerTool("buy", {
     title: "Buy at a mart",
@@ -269,13 +276,18 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("fight", {
     title: "Battle: use a move",
-    description: "Use a move this turn and play the turn out." + battleNote,
+    description: "Use a move this turn and play the turn out. With repeat=true it keeps fighting turn after turn until the battle " +
+      "ends or the until guard trips, and returns one line per turn in turns (move, your HP, enemy HP, text) instead of text." + battleNote,
     inputSchema: {
       move: z.union([z.string(), z.number().int().min(1).max(4)]).optional()
         .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the strongest move with PP left."),
+      repeat: z.boolean().optional().describe("Keep fighting until the battle ends or until trips."),
+      until: z.string().regex(/^(end|status|hp_below:\d+%?)$/).optional()
+        .describe("With repeat: end (default), status (your Pokemon got a status), hp_below:N or hp_below:N% (your active Pokemon's HP)."),
+      max_turns: z.number().int().min(1).max(200).optional().describe("With repeat: at most this many turns. Default 30."),
       ...battleArgs,
     },
-  }, (args) => guard(async () => ok(await session.request("fight", args, 240_000))));
+  }, (args) => guard(async () => ok(await session.request("fight", args, 900_000))));
 
   server.registerTool("run", {
     title: "Battle: run away",
@@ -307,7 +319,45 @@ export function createServer(session = new Session()): McpServer {
     inputSchema: { ...battleArgs },
   }, (args) => guard(async () => ok(await session.request("battle_continue", args, 240_000))));
 
+  server.registerTool("solve_puzzle", {
+    title: "Solve a Ruins of Alph slider",
+    description:
+      "TESTING AID: solve the Unown slider puzzle through its own inputs (cursor moves and A presses, the real UI). " +
+      "If it is not open yet it talks to the panel at x, y (default 3, 2 in a Ruins of Alph chamber). Returns solved, the " +
+      "inputs used and the text after. get_state.screen shows the board (grid, cursor, held) while it is open.",
+    inputSchema: { x: z.number().int().min(0).optional(), y: z.number().int().min(0).optional() },
+  }, (args) => guard(async () => ok(await session.request("solve_puzzle", args, 600_000))));
+
+  server.registerTool("grind", {
+    title: "Grind wild battles",
+    description:
+      "Walk back and forth on the nearest encounter cells (this map, else the nearest wild area), fight every wild battle " +
+      "(fight repeat), run when your Pokemon drops under flee_below %, heal at the nearest Pokemon Center when it drops " +
+      "under heal_below % (heal=false: stop instead), until the lead reaches until_level or battles battles are done. " +
+      "Returns battles (species, level, outcome, turns), heals, level_before/level_after and the level band. Under level " +
+      "scaling trainers give most of the EXP: see route_to trainers_left.",
+    inputSchema: {
+      until_level: z.number().int().min(2).max(100).optional(),
+      battles: z.number().int().min(1).max(200).optional().describe("Default 5 (30 with until_level)."),
+      heal: z.boolean().optional().describe("Heal at a Center when low. Default true."),
+      heal_below: z.number().int().min(0).max(100).optional().describe("Percent. Default 35."),
+      flee_below: z.number().int().min(0).max(100).optional().describe("Percent. Default 25."),
+      learn: battleArgs.learn,
+    },
+  }, (args) => guard(async () => ok(await session.request("grind", args, 1_800_000))));
+
+  server.registerTool("debug_party", {
+    title: "Debug: set HP/status",
+    description: "DEV/TEST ONLY: set a party Pokemon's HP and/or status (poison, sleep, burn, freeze, paralyze, none) to set up a test. Never part of real play.",
+    inputSchema: {
+      slot: z.number().int().min(1).max(6).optional(),
+      hp: z.number().int().min(0).optional(),
+      status: z.string().optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("debug_party", args, 30_000))));
+
   const routeTarget = {
+    nearest: z.enum(["POKECENTER"]).optional().describe("Or the nearest Pokemon Center reachable with what you hold."),
     map: z.string().optional().describe("Destination map id, e.g. AZALEA_TOWN."),
     x: z.number().int().min(0).optional().describe("Optional cell on that map."),
     y: z.number().int().min(0).optional(),
@@ -324,17 +374,28 @@ export function createServer(session = new Session()): McpServer {
       "trainers (unbeaten trainers whose sight may cover the walk to that exit, with levels), wild (wild Pokemon on the way), " +
       "needs_before (in-map requirements like CUT or SURF). If no route exists with what you hold, ok=false with missing " +
       "(the requirements in the way) and the route that would work once you have them.",
-    inputSchema: { ...routeTarget, avoid_wild: z.boolean().optional().describe("Prefer routes through fewer wild areas.") },
-  }, (args) => guard(async () => ok(await session.request("route_to", args, 60_000))));
+    inputSchema: {
+      ...routeTarget,
+      avoid_wild: z.boolean().optional().describe("Prefer routes through fewer wild areas."),
+      brief: z.boolean().optional().describe("true (default here): one short line per hop { map, door, to, exit, arrival, warn }. false: full step detail."),
+      trainers_left: z.boolean().optional()
+        .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Trainers give most of the EXP under level scaling."),
+    },
+  }, (args) => guard(async () => ok(await session.request("route_to", { ...args, brief: args.brief ?? true }, 60_000))));
 
   server.registerTool("travel_to", {
     title: "Travel to a map",
     description:
       "Plan (as route_to) and walk it hop by hop, re-planning after each hop. Stops at battles (unless on_encounter=run " +
       "for wild ones), trainers, dialogue, a requirement you do not hold, or a hop that did not go where the plan said, and " +
-      "returns where it stopped (reason) with hops_done. Call it again after dealing with the interruption.",
+      "returns where it stopped (reason) with hops_done. Call it again after dealing with the interruption. reason is the real " +
+      "cause: battle, trainer, interrupted (a script or text), timeout, blocked, no_path, hp_low (a poisoned Pokemon is about " +
+      "to faint: heal first), manual_step (a puzzle such as the Unown slider must be solved first: solve_puzzle), needs, " +
+      "unexpected_map, no_route.",
     inputSchema: {
       ...routeTarget,
+      hp_guard: z.number().int().min(0).optional().describe("As walk_to: stop with hp_low when a poisoned Pokemon is at or under this HP. Default 5."),
+      ignore_puzzles: z.boolean().optional().describe("Do not stop before manual puzzle steps."),
       on_encounter: z.enum(["stop", "run"]).optional().describe("stop (default) or run from wild battles and keep going."),
       max_hops: z.number().int().min(1).max(500).optional(),
     },

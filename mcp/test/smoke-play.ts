@@ -9,7 +9,10 @@
 //            Earl's Academy)
 // The later segments start from the playtest checkpoints j12345-02-cherrygrove
 // and j12345-14-route30-healed (crystal-dev identity). Run: npm run smoke:play
-// (SMOKE_ONLY=heal,buy picks segments).
+// (SMOKE_ONLY=heal,buy picks segments). Later segments: poison (hp_low and
+// heal go, set up with debug_party), repeat (fight repeat), scaled (trainer
+// level previews, trainers_left), brief (route_to sizes), puzzle (manual_step
+// then solve_puzzle in the Omanyte chamber, from j12345b-08-beat-nathan), grind.
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -102,22 +105,20 @@ try {
     log("walk with on_encounter=run", { reason: w.reason, encounters: w.encounters });
   }
 
+  // heal, buy and travel do not assume a door layout: the seed's layout
+  // changes whenever the logic's catalog does.
   if (want("heal")) {
-    await call("checkpoint_load", { name: "j12345-14-route30-healed" });
-    const door = await call("take_warp", { x: 7, y: 39 });  // ROUTE_30#1, shuffled to the Azalea Center
-    log("take_warp", { reason: door.reason, map: door.map });
-    assert.equal(door.map, "AZALEA_POKECENTER_1F");
-    const h = await call("heal");
-    log("heal", { reason: h.reason, healed: h.healed, talked_to: h.talked_to, pages: h.pages });
+    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("debug_party", { slot: 1, hp: 9 });
+    const h = await call("heal", { go: true });            // nearest Center over the shuffled doors, then the nurse
+    log("heal go", { reason: h.reason, healed: h.healed, map: h.map, travel: h.travel, talked_to: h.talked_to, pages: h.pages });
     assert.equal(h.healed, true);
-    assert.equal((h.talked_to as R).across_counter, true);
+    assert.equal((h.talked_to as R).across_counter, true);  // talk_to across the counter
   }
 
   if (want("buy")) {
     await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
-    await call("debug_teleport", { map: "ROUTE_29", x: 27, y: 2 });
-    const door = await call("take_warp", { x: 27, y: 1 }); // ROUTE_29#1, shuffled to Mahogany Mart
-    assert.equal(door.map, "MAHOGANY_MART_1F");
+    await call("debug_teleport", { map: "MAHOGANY_MART_1F", x: 3, y: 6 });  // test setup: a mart that sells balls
     const b = await call("buy", { item: "POKE_BALL", count: 1 });
     log("buy", { bought: b.bought, spent: b.spent, money: b.money, stock: b.stock, problem: b.problem });
     assert.equal(b.bought, 1);
@@ -125,13 +126,98 @@ try {
 
   if (want("travel")) {
     await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
-    const plan = await call("route_to", { map: "EARLS_POKEMON_ACADEMY" });
-    log("route_to", (plan.steps as R[]).map((s) => `${s.from_map} ${s.door} -> ${s.shuffled_to}`));
-    const t = await call("travel_to", { map: "EARLS_POKEMON_ACADEMY" });
+    let target: string | undefined;
+    for (const m of ["ECRUTEAK_CITY", "AZALEA_TOWN", "VIOLET_CITY", "GOLDENROD_CITY", "OLIVINE_CITY", "MAHOGANY_TOWN",
+      "BLACKTHORN_CITY", "CIANWOOD_CITY", "ROUTE_32", "ROUTE_31", "ROUTE_34", "ROUTE_35", "ROUTE_36", "ROUTE_37"]) {
+      const plan = await call("route_to", { map: m });
+      const steps = (plan.steps ?? []) as R[];
+      const doors = steps.filter((st) => String(st.door).includes("#")).length;
+      if (plan.ok && doors >= 2 && steps.length <= 4 && !steps.some((st) => st.warn)) {
+        target = m;
+        log("route_to", { target: m, steps });
+        break;
+      }
+    }
+    assert.ok(target, "no target 2+ shuffled doors away without warnings");
+    const t = await call("travel_to", { map: target, on_encounter: "run" });
     log("travel_to", { ok: t.ok, reason: t.reason, map: t.map, hops_done: t.hops_done });
     assert.equal(t.ok, true);
     const doors = (t.hops_done as R[]).filter((h) => h.kind === "door");
     assert.ok(doors.length >= 2, "crossed at least two shuffled doors");
+  }
+
+  if (want("poison")) {
+    // poison-aware walking (debug_party sets up the poisoned, low-HP lead)
+    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("debug_teleport", { map: "ROUTE_29", x: 40, y: 8 });
+    await call("debug_party", { slot: 1, hp: 8, status: "poison" });
+    const w = await call("walk_to", { x: 8, y: 8, on_encounter: "run" });
+    log("poisoned walk", { reason: w.reason, hp_low: w.hp_low, party: w.party });
+    assert.equal(w.reason, "hp_low");
+    const nearest = await call("route_to", { nearest: "POKECENTER" });
+    log("route_to nearest", { target: nearest.target, hops: nearest.hops, to: nearest.to_map });
+    const h = await call("heal", { go: true });
+    log("heal go", { healed: h.healed, map: h.map, travel: h.travel, party: h.party });
+    assert.equal(h.healed, true);
+  }
+
+  if (want("repeat")) {
+    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("debug_teleport", { map: "ROUTE_29", x: 48, y: 12 });
+    let met = false;
+    for (let i = 0; i < 20 && !met; i++) {
+      for (const x of [44, 52]) {
+        const w = await call("walk_to", { x, y: 12 });
+        if (w.reason === "battle") { met = true; break; }
+      }
+    }
+    assert.ok(met, "no wild battle");
+    const f = await call("fight", { repeat: true, until: "hp_below:25%" });
+    log("fight repeat", { stopped: f.stopped, stopped_by: f.stopped_by, outcome: f.outcome, turns: f.turns });
+    assert.ok((f.turns as R[]).length >= 1);
+    if (f.stopped === "action") await call("run", { attempts: 5 });
+  }
+
+  if (want("scaled")) {
+    await call("checkpoint_load", { name: "j12345b-07-ruins-before-nathan" });
+    const st = await call("get_state");
+    const nathan = (st.nearby_trainers as R[]).find((t) => String(t.name).includes("NATHAN"));
+    log("scaled trainer", nathan && { name: nathan.name, party_levels: nathan.party_levels, vanilla_levels: nathan.vanilla_levels, species: nathan.party_species });
+    assert.ok(nathan && (nathan.party_levels as number[])[0]! < (nathan.vanilla_levels as number[])[0]!);
+    const left = await call("route_to", { trainers_left: true });
+    log("trainers_left", { count: left.count, first: (left.trainers_left as R[]).slice(0, 3) });
+  }
+
+  if (want("brief")) {
+    await call("checkpoint_load", { name: "j12345b-07-ruins-before-nathan" });
+    const res = await client.callTool({ name: "route_to", arguments: { key_area: "BUGSY" } }, undefined, { timeout: 120_000 });
+    const brief = (res.content as Array<{ text: string }>)[0]!.text;
+    const full = (await client.callTool({ name: "route_to", arguments: { key_area: "BUGSY", brief: false } }, undefined, { timeout: 120_000 }).then((r) => (r.content as Array<{ text: string }>)[0]!.text));
+    calls += 2;
+    const b = JSON.parse(brief) as R;
+    log("route_to brief", { hops: b.hops, brief_bytes: brief.length, full_bytes: full.length, first: (b.steps as R[])[0] });
+    assert.ok(brief.length < full.length / 2);
+  }
+
+  if (want("puzzle")) {
+    await call("checkpoint_load", { name: "j12345b-08-beat-nathan" });
+    await call("debug_teleport", { map: "RUINS_OF_ALPH_OMANYTE_CHAMBER", x: 3, y: 6 });
+    const t = await call("travel_to", { map: "RUINS_OF_ALPH_INNER_CHAMBER" });
+    log("travel_to before the puzzle", { reason: t.reason, manual: t.manual });
+    assert.equal(t.reason, "manual_step");
+    const p = await call("solve_puzzle");
+    log("solve_puzzle", { solved: p.solved, presses: p.presses, map: p.map, pages: p.pages });
+    assert.equal(p.solved, true);
+    const f = await call("get_flags", { names: ["EVENT_SOLVED_OMANYTE_PUZZLE"] });
+    assert.equal((f.values as R).EVENT_SOLVED_OMANYTE_PUZZLE, true);
+  }
+
+  if (want("grind")) {
+    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("debug_teleport", { map: "ROUTE_29", x: 48, y: 12 });
+    const gr = await call("grind", { battles: 2 });
+    log("grind", { reason: gr.reason, battles: gr.battles, heals: gr.heals, level_before: gr.level_before, level_after: gr.level_after });
+    assert.equal((gr.battles as R[]).length, 2);
   }
 
   const stopped = await call("stop_game");

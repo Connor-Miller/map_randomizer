@@ -15,6 +15,27 @@ local MAX = P.MAX_STEP_FRAMES
 local function game() return P.game() end
 local function frame() return P.frame() end
 
+P.logic = assert(loadfile(P.here .. "/logic.lua"))(P)
+
+-- ------------------------------------------------------------------ HP guard
+
+-- A poisoned Pokemon loses 1 HP every fourth step outside battle
+-- (DoPoisonStep) and can faint from it, so walking a poisoned party far is
+-- how two playtest runs lost theirs. Returns the first poisoned Pokemon at or
+-- under `guard` HP (default 5; 0 = off), else nil.
+function P.hpLow(guard)
+  guard = guard or 5
+  if guard <= 0 then return nil end
+  for i, mon in ipairs((game().save and game().save.party) or {}) do
+    local st = tostring(mon.status or "")
+    if not mon.isEgg and (mon.hp or 0) > 0 and (st == "poison" or st == "toxic") and mon.hp <= guard then
+      return { slot = i, name = mon.nickname or mon.name or mon.species, hp = mon.hp, status = st,
+        guard = guard, advice = "heal now: use_item a POTION/ANTIDOTE, or heal({go:true}) to the nearest Pokemon Center" }
+    end
+  end
+  return nil
+end
+
 -- ------------------------------------------------------------------ settle
 
 -- Wait until the world is calm: no map load, the player standing still, and
@@ -53,9 +74,14 @@ end
 local function spottedBy(g)
   local x, y = A.pos(g)
   if not x then return nil end
-  for _, t in ipairs(A.trainers(g)) do
+  local list, infos = A.trainers(g)
+  for i, t in ipairs(list) do
     for _, c in ipairs(t.sight_cells) do
-      if c[1] == x and c[2] == y then return t end
+      if c[1] == x and c[2] == y then
+        local pv = P.logic.trainerPreview(infos[i] or nil)
+        t.party_levels, t.vanilla_levels = pv.levels, pv.vanilla_levels
+        return t
+      end
     end
   end
   return nil
@@ -105,6 +131,7 @@ function P.walkTo(gx, gy, opts)
           outcome = r.outcome }
         if r.outcome == "run" or r.outcome == "fled" then
           P.settle(300, 8)
+          start = frame()  -- an encounter run from does not eat the walk's budget
           if A.busy(game()) then
             return false, result(false, "interrupted", { busy_reason = A.busyReason(game()) or json.null })
           end
@@ -148,6 +175,8 @@ function P.walkTo(gx, gy, opts)
       end
     end
     g = game()
+    local low = not A.busy(g) and P.hpLow(opts.hp_guard)
+    if low then return result(false, "hp_low", { hp_low = low }) end
     if A.busy(g) then
       local go, r = handleBusy()
       if not go then return r end
@@ -208,6 +237,7 @@ function C.walk_to(req)
     max_frames = int(req.max_frames, 3000, 1, MAX, "max_frames"),
     on_encounter = onEnc,
     avoid_trainers = req.avoid_trainers ~= false,
+    hp_guard = req.hp_guard and int(req.hp_guard, 5, 0, 999, "hp_guard") or nil,
   })
 end
 
@@ -423,13 +453,22 @@ function P.battleLoop(opts)
   opts = opts or {}
   local start = frame()
   local budget = opts.max_frames or 8000
-  local log, last = {}, nil
+  local log, last, lastLines = {}, nil, nil
   local battle, wild = nil, nil
+  -- A long line pages on with its last row carried to the top of the next
+  -- page (BattleState:showPages / foldPages), so a new page whose first row
+  -- is the previous page's last row continues that line instead of starting
+  -- a new one.
   local function note(text)
-    if type(text) == "string" and text ~= "" and text ~= last then
-      log[#log + 1] = (text:gsub("\n", " "))
-      last = text
+    if type(text) ~= "string" or text == "" or text == last then return end
+    local lines = {}
+    for l in (text .. "\n"):gmatch("(.-)\n") do if l ~= "" then lines[#lines + 1] = l end end
+    if lastLines and #log > 0 and lines[1] == lastLines[#lastLines] then
+      if #lines > 1 then log[#log] = log[#log] .. " " .. table.concat(lines, " ", 2) end
+    else
+      log[#log + 1] = table.concat(lines, " ")
     end
+    last, lastLines = text, lines
   end
   while true do
     local g = game()
@@ -599,13 +638,60 @@ function C.battle_continue(req)
   return battleResult(stop, log, battle, wild)
 end
 
-function C.fight(req)
+local function fightOnce(req)
   return act(req, function(st)
     local i = moveIndex(st, req.move)
     local ok, why = A.battleChooseMove(st, i)
     if not ok then reject("battle_refused", tostring(why)) end
     return { move = A.battleMoves(st)[i] and A.battleMoves(st)[i].id, slot = i }
   end)
+end
+
+-- until: "end" | "hp_below:N" | "hp_below:N%" | "status"
+local function parseUntil(u)
+  u = u or "end"
+  if u == "end" or u == "status" then return { kind = u } end
+  local n, pct = tostring(u):match("^hp_below:(%d+)(%%?)$")
+  if n then return { kind = "hp", n = tonumber(n), pct = pct == "%" } end
+  reject("bad_request", "until must be end, status, hp_below:N or hp_below:N%")
+end
+
+local function hpText(mon)
+  if type(mon) ~= "table" then return json.null end
+  return ("%s/%s"):format(tostring(mon.hp), tostring(mon.max_hp))
+end
+
+-- fight, or with repeat=true fight turn after turn until the battle ends or
+-- the `until` guard trips (your active Pokemon under N HP / N%, or it got a
+-- status). Each turn is one line in `turns`.
+function C.fight(req)
+  if req["repeat"] ~= true then return fightOnce(req) end
+  local guard = parseUntil(req["until"])
+  local maxTurns = int(req.max_turns, 30, 1, 200, "max_turns")
+  local turns, text = {}, {}
+  local last, stoppedBy
+  for i = 1, maxTurns do
+    local r = fightOnce(req)
+    last = r
+    for _, line in ipairs(r.text or {}) do text[#text + 1] = line end
+    local b = r.battle ~= json.null and r.battle or nil
+    turns[#turns + 1] = { turn = i, move = r.chose and r.chose.move or json.null,
+      you = b and hpText(b.player) or json.null, enemy = b and hpText(b.enemy) or json.null,
+      text = table.concat(r.text or {}, " / ") }
+    if r.stopped ~= "action" then stoppedBy = r.stopped break end
+    local me = b and b.player
+    if guard.kind == "status" and me and me.status ~= json.null and me.status ~= nil then
+      stoppedBy = "status" break
+    elseif guard.kind == "hp" and me then
+      local limit = guard.pct and (guard.n / 100) * (me.max_hp or 0) or guard.n
+      if (me.hp or 0) < limit then stoppedBy = "hp_below" break end
+    end
+    if i == maxTurns then stoppedBy = "max_turns" end
+  end
+  last.turns = turns
+  last.text = nil  -- every line is in turns[].text
+  last.stopped_by = stoppedBy
+  return last
 end
 
 -- RUN until it works or attempts run out (each failure costs a turn).
@@ -794,12 +880,43 @@ end
 
 -- Full heal from the nurse on this map (a Pokemon Center 1F): talk to her,
 -- answer YES, read the whole flow.
-function C.heal()
+function C.heal(req)
   P.needReady()
   local g = game()
   local nurse = A.npcBySprite(g, "SPRITE_NURSE")
+  local trip
+  local cured = {}
+  if not nurse and req and req.go == true then
+    -- travel to the nearest Pokemon Center first (route.lua, nearest). When
+    -- poison is about to faint someone on the way, spend a cure or a potion
+    -- from the bag and go on; with none, go on regardless (standing still
+    -- does not cure it either).
+    local guard = 5
+    for _ = 1, 8 do
+      trip = P.route().travel({ nearest = "POKECENTER" }, {
+        on_encounter = req.on_encounter or "run", hp_guard = guard, max_hops = 60 })
+      if trip.reason ~= "hp_low" then break end
+      local slot = trip.hp_low.slot
+      local used
+      for _, item in ipairs({ "ANTIDOTE", "FULL_HEAL", "FULL_RESTORE", "SUPER_POTION", "POTION", "HYPER_POTION" }) do
+        if A.inventoryCount(game(), item) > 0 then
+          local ok = pcall(C.use_item, { item = item, target = slot })
+          if ok then used = item break end
+        end
+      end
+      cured[#cured + 1] = used or "none"
+      if not used then guard = 0 end
+    end
+    if not trip.ok then
+      trip.healed = false
+      trip.note = "could not reach a Pokemon Center: " .. tostring(trip.reason)
+      return trip
+    end
+    g = game()
+    nurse = A.npcBySprite(g, "SPRITE_NURSE")
+  end
   if not nurse then
-    reject("no_nurse", "no nurse on " .. tostring(A.mapId(g)) .. "; heal works inside a Pokemon Center")
+    reject("no_nurse", "no nurse on " .. tostring(A.mapId(g)) .. "; heal works inside a Pokemon Center (or pass go=true)")
   end
   local before = A.partyBrief(g)
   local r = P.talkTo(nurse.cellX, nurse.cellY, { answers = { "yes" }, max_presses = 30 })
@@ -816,6 +933,7 @@ function C.heal()
   end
   r.healed = healed
   r.party_before, r.party = before, A.partyBrief(game())
+  if trip then r.travel = { hops = #(trip.hops_done or {}), map = trip.map, used_on_the_way = cured } end
   return r
 end
 
@@ -935,8 +1053,13 @@ local function route()
   end
   return Route
 end
+P.route = route
 
 local function routeTarget(req)
+  if req.nearest ~= nil then
+    if req.nearest ~= "POKECENTER" then reject("bad_request", "nearest supports POKECENTER") end
+    return { nearest = "POKECENTER" }
+  end
   if type(req.map) == "string" then
     return { map = req.map, x = req.x and int(req.x, nil, 0, 4095, "x"), y = req.y and int(req.y, nil, 0, 4095, "y") }
   end
@@ -946,7 +1069,8 @@ end
 
 function C.route_to(req)
   P.needReady()
-  return route().plan(routeTarget(req), { assume = req.assume, avoid_wild = req.avoid_wild })
+  if req.trainers_left == true then return route().trainersLeft({ assume = req.assume }) end
+  return route().plan(routeTarget(req), { assume = req.assume, avoid_wild = req.avoid_wild, brief = req.brief == true })
 end
 
 function C.travel_to(req)
@@ -955,5 +1079,254 @@ function C.travel_to(req)
     assume = req.assume,
     on_encounter = req.on_encounter or "stop",
     max_hops = int(req.max_hops, 50, 1, 500, "max_hops"),
+    hp_guard = req.hp_guard and int(req.hp_guard, 5, 0, 999, "hp_guard") or nil,
+    ignore_puzzles = req.ignore_puzzles == true,
   })
+end
+
+-- ------------------------------------------------------------------ state
+
+-- get_state's nearby_trainers with the levels the mod will really field
+-- (logic.lua trainerPreview); vanilla_levels kept beside them.
+local baseState = C.state
+function C.state(req)
+  local s = baseState(req)
+  local list, infos = A.trainers(game())
+  for i, t in ipairs(list) do
+    local pv = P.logic.trainerPreview(infos[i] or nil)
+    t.party_levels = pv.levels
+    t.vanilla_levels = pv.vanilla_levels
+    t.scaled = pv.scaled
+    if pv.species then t.party_species = pv.species end
+  end
+  s.nearby_trainers = list
+  return s
+end
+
+-- ------------------------------------------------------------------ puzzles
+
+-- Solve the open Ruins of Alph slider (src/ui/gen2/UnownPuzzle.lua) through
+-- its own inputs: cursor presses along UnownPuzzle.moveCursor's moves, A to
+-- pick up and put down. Each panel goes to its solved cell in turn (the dealt
+-- panels start on the ring, so their cells are free); a stray panel on a
+-- target is parked on a free ring cell first. With the puzzle not open yet,
+-- it talks to the panel at (x, y), default (3, 2) in a chamber
+-- (RuinsOfAlph*Chamber.asm: bg_event 3, 2, BGEVENT_UP, the puzzle script).
+function C.solve_puzzle(req)
+  P.needReady()
+  local presses = 0
+  local opened
+  if not A.puzzle(game()) then
+    local x = req.x and int(req.x, nil, 0, 4095, "x")
+    local y = req.y and int(req.y, nil, 0, 4095, "y")
+    if not x and tostring(A.mapId(game())):match("^RUINS_OF_ALPH_.*_CHAMBER$") then x, y = 3, 2 end
+    if not x then reject("no_puzzle", "no puzzle is open; talk_to its panel or pass x, y") end
+    opened = P.talkTo(x, y, { max_presses = 10 })
+    for _ = 1, 120 do
+      if A.puzzle(game()) then break end
+      wait(1)
+    end
+  end
+  local pz = A.puzzle(game())
+  if not pz then
+    local r = opened or P.brief()
+    r.ok, r.reason = false, "no_puzzle"
+    return r
+  end
+  local solvedLayout = A.puzzleSolved()
+  local target = {}
+  for cell = 0, 35 do
+    local p = solvedLayout[cell + 1]
+    if p and p > 0 then target[p] = cell end
+  end
+  local function path(from, to)
+    if from == to then return {} end
+    local prev, q, head = { [from] = false }, { from }, 1
+    while head <= #q do
+      local c = q[head]
+      head = head + 1
+      for _, d in ipairs(A.DIRS) do
+        local n = A.puzzleMove(c, d)
+        if n and prev[n] == nil then
+          prev[n] = { c, d }
+          if n == to then
+            local out, k = {}, n
+            while prev[k] do table.insert(out, 1, prev[k][2]); k = prev[k][1] end
+            return out
+          end
+          q[#q + 1] = n
+        end
+      end
+    end
+    return nil
+  end
+  local function goTo(cell)
+    for _ = 1, 3 do
+      if pz.cursor == cell then return true end
+      for _, d in ipairs(path(pz.cursor, cell) or {}) do
+        tap(d, 1, 3)
+        presses = presses + 1
+      end
+    end
+    return pz.cursor == cell
+  end
+  local function pressA()
+    tap("a", 1, 4)
+    presses = presses + 1
+  end
+  local isTarget = {}
+  for _, c in pairs(target) do isTarget[c] = true end
+  local function freeRing()
+    for cell = 0, 35 do
+      if not isTarget[cell] and (pz.pieces[cell + 1] or 0) == 0 and path(pz.cursor, cell) then return cell end
+    end
+  end
+  if pz.holding then goTo(freeRing()); pressA() end
+  for p = 1, 16 do
+    if pz.solved then break end
+    local t = target[p]
+    if pz.pieces[t + 1] ~= p then
+      if (pz.pieces[t + 1] or 0) ~= 0 then
+        goTo(t); pressA(); goTo(freeRing()); pressA()
+      end
+      local c
+      for cell = 0, 35 do if pz.pieces[cell + 1] == p then c = cell end end
+      if c then goTo(c); pressA(); goTo(t); pressA() end
+    end
+  end
+  local solved = pz.solved == true
+  if solved then
+    for _ = 1, 30 do
+      if pz.waiting then break end
+      wait(1)
+    end
+    pressA()  -- the solved fanfare waits for A/B, then the script runs on
+  end
+  wait(20)
+  local after = A.busy(game()) and P.advanceDialogue({ max_presses = 20 }) or nil
+  P.settle(300, 12)
+  local r = P.brief()
+  r.ok, r.solved, r.presses = solved, solved, presses
+  r.pages = after and after.pages or {}
+  return r
+end
+
+-- ------------------------------------------------------------------ grind
+
+-- Two neighbouring encounter cells near the player on this map, or nil.
+local function grindPair()
+  local g = game()
+  local cells = A.encounterCells(g)
+  local set = {}
+  for _, c in ipairs(cells) do set[c.y * 4096 + c.x] = c end
+  local px, py = A.pos(g)
+  table.sort(cells, function(a, b)
+    return math.abs(a.x - px) + math.abs(a.y - py) < math.abs(b.x - px) + math.abs(b.y - py)
+  end)
+  local tried = 0
+  for _, c in ipairs(cells) do
+    for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }) do
+      local n = set[(c.y + d[2]) * 4096 + c.x + d[1]]
+      if n and not A.npcAt(g, c.x, c.y) and not A.npcAt(g, n.x, n.y) then
+        tried = tried + 1
+        if (c.x == px and c.y == py) or A.planPath(g, c.x, c.y) then return c, n end
+        if tried > 12 then return nil end
+      end
+    end
+  end
+  return nil
+end
+
+local function lead()
+  local party = (game().save and game().save.party) or {}
+  for _, mon in ipairs(party) do
+    if not mon.isEgg and (mon.hp or 0) > 0 then return mon end
+  end
+  return party[1]
+end
+
+-- Walk back and forth on encounter cells (on this map, else the nearest
+-- encounter area), fight every wild battle (fight repeat; run when your
+-- Pokemon drops under flee_below %), heal at the nearest Pokemon Center when
+-- the lead drops under heal_below % (heal = false: stop instead), until the
+-- lead reaches until_level or `battles` battles are done.
+function C.grind(req)
+  P.needReady()
+  local untilLevel = req.until_level and int(req.until_level, nil, 2, 100, "until_level") or nil
+  local maxBattles = int(req.battles, untilLevel and 30 or 5, 1, 200, "battles")
+  local healBelow = int(req.heal_below, 35, 0, 100, "heal_below") / 100
+  local fleeBelow = int(req.flee_below, 25, 0, 100, "flee_below")
+  local allowHeal = req.heal ~= false
+  local startLevel = lead() and lead().level
+  local battles, heals = {}, 0
+  local area = A.mapId(game())
+  local function finish(reason, extra)
+    local r = P.brief()
+    r.reason = reason
+    r.battles = battles
+    r.heals = heals
+    r.area = area
+    r.level_before, r.level_after = startLevel, lead() and lead().level
+    r.level_band = P.logic.wildBand()
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+  end
+  local function healTrip()
+    if not allowHeal then return false end
+    local h = C.heal({ go = true })
+    if not h.healed then return false end
+    heals = heals + 1
+    local back = P.route().travel({ map = area }, { on_encounter = "run", hp_guard = 0 })
+    return back.ok
+  end
+  local a, b = grindPair()
+  if not a then
+    local t = P.route().travel({ nearest = "WILD" }, { on_encounter = "stop" })
+    if not t.ok and t.reason ~= "battle" then return finish("no_area", { travel = t }) end
+    area = A.mapId(game())
+    a, b = grindPair()
+    if not a and not A.battleState(game()) then return finish("no_area") end
+  end
+  local toggle = false
+  local frames0 = frame()
+  while #battles < maxBattles do
+    if untilLevel and lead() and lead().level >= untilLevel then return finish("level_reached") end
+    if frame() - frames0 > (int(req.max_frames, 60000, 1000, 600000, "max_frames")) then return finish("max_frames") end
+    local mon = lead()
+    if not mon then return finish("no_pokemon") end
+    if (mon.hp or 0) < healBelow * (mon.maxHp or 1) or P.hpLow(5) then
+      if not healTrip() then return finish("hp_low") end
+      a, b = grindPair()
+      if not a then return finish("lost_area") end
+    end
+    if A.battleState(game()) or A.battleStarting(game()) then
+      P.awaitBattle()
+      local st = A.battleState(game())
+      local enemy = A.battle(game()).enemy
+      local wild = st and st.battle and st.battle.wild
+      local r = C.fight({ ["repeat"] = true, ["until"] = "hp_below:" .. fleeBelow .. "%", learn = req.learn })
+      local entry = { species = enemy and enemy.species, level = enemy and enemy.level, wild = wild == true,
+        turns = #(r.turns or {}), outcome = r.outcome }
+      if r.stopped == "action" and wild then
+        local run = P.runAway({ attempts = 5 })
+        entry.outcome = run.outcome == "run" and "ran (low HP)" or run.outcome
+      end
+      battles[#battles + 1] = entry
+      if entry.outcome == "lose" then return finish("lost") end
+      if r.stopped ~= "action" and r.stopped ~= "ended" then return finish("battle_needs_you", { battle = A.battle(game()) }) end
+      P.settle(300, 8)
+      if A.busy(game()) and not A.battleState(game()) then P.advanceDialogue({ max_presses = 20 }) end
+    else
+      toggle = not toggle
+      local goal = toggle and a or b
+      local w = P.walkTo(goal.x, goal.y, { max_frames = 600, hp_guard = 0 })
+      if w.reason == "trainer" or w.reason == "interrupted" then
+        if A.busy(game()) and not A.battleState(game()) then P.advanceDialogue({ max_presses = 30 }) end
+      elseif w.reason == "no_path" or w.reason == "blocked" or w.reason == "map_changed" then
+        a, b = grindPair()
+        if not a then return finish("lost_area", { walk = w }) end
+      end
+    end
+  end
+  return finish("battles_done")
 end

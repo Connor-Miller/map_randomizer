@@ -44,6 +44,9 @@ function answer(req: Req): Record<string, unknown> {
     case "use_item":
     case "battle_continue":
       return { ok: true, result: { stopped: "action", outcome: "ongoing", text: ["CYNDAQUIL used EMBER!"], party: ["CYNDAQUIL L9 20/27"] } };
+    case "solve_puzzle":
+    case "grind":
+    case "debug_party":
     case "talk_to":
     case "heal":
     case "buy":
@@ -144,7 +147,7 @@ test("MCP lists the player tools with descriptions", async () => {
   const names = tools.map((t) => t.name).sort();
   for (const want of ["launch_game", "stop_game", "get_state", "press", "step", "walk_to", "screenshot",
     "checkpoint_save", "checkpoint_load", "get_flags", "advance_dialogue", "fight", "run", "switch", "use_item",
-    "battle_continue", "talk_to", "take_warp", "heal", "buy", "route_to", "travel_to"]) {
+    "battle_continue", "talk_to", "take_warp", "heal", "buy", "route_to", "travel_to", "solve_puzzle", "grind"]) {
     assert.ok(names.includes(want), `missing tool ${want}`);
   }
   for (const t of tools) assert.ok((t.description ?? "").length > 40, `${t.name} needs a real description`);
@@ -220,5 +223,43 @@ test("MCP route_to and travel_to take a map or a key area", async () => {
   assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.map, seen.at(-1)!.on_encounter], ["travel_to", "ECRUTEAK_CITY", "run"]);
   const bad = await client.callTool({ name: "fight", arguments: { learn: 9 } });
   assert.equal(bad.isError, true);
+  await client.close();
+});
+
+test("MCP fight repeat sends repeat, until and max_turns; a bad until is refused", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "fight", arguments: { repeat: true, until: "hp_below:30%", max_turns: 12 } });
+  const f = seen.at(-1)!;
+  assert.deepEqual([f.cmd, f.repeat, f.until, f.max_turns], ["fight", true, "hp_below:30%", 12]);
+  const bad = await client.callTool({ name: "fight", arguments: { repeat: true, until: "forever" } });
+  assert.equal(bad.isError, true);
+  await client.close();
+});
+
+test("MCP route_to is brief by default and takes nearest / trainers_left", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "route_to", arguments: { nearest: "POKECENTER" } });
+  assert.deepEqual([seen.at(-1)!.nearest, seen.at(-1)!.brief], ["POKECENTER", true]);
+  await client.callTool({ name: "route_to", arguments: { map: "AZALEA_TOWN", brief: false } });
+  assert.equal(seen.at(-1)!.brief, false);
+  await client.callTool({ name: "route_to", arguments: { trainers_left: true } });
+  assert.equal(seen.at(-1)!.trainers_left, true);
+  await client.callTool({ name: "travel_to", arguments: { nearest: "POKECENTER", hp_guard: 3, ignore_puzzles: true } });
+  const t = seen.at(-1)!;
+  assert.deepEqual([t.cmd, t.nearest, t.hp_guard, t.ignore_puzzles], ["travel_to", "POKECENTER", 3, true]);
+  await client.close();
+});
+
+test("MCP heal go, walk_to hp_guard, solve_puzzle and grind pass their options", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "heal", arguments: { go: true } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.go], ["heal", true]);
+  await client.callTool({ name: "walk_to", arguments: { x: 1, y: 2, hp_guard: 0 } });
+  assert.equal(seen.at(-1)!.hp_guard, 0);
+  await client.callTool({ name: "solve_puzzle", arguments: {} });
+  assert.equal(seen.at(-1)!.cmd, "solve_puzzle");
+  await client.callTool({ name: "grind", arguments: { until_level: 12, heal: false } });
+  const gr = seen.at(-1)!;
+  assert.deepEqual([gr.cmd, gr.until_level, gr.heal], ["grind", 12, false]);
   await client.close();
 });

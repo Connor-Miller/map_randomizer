@@ -7,6 +7,7 @@ The bridge (`tools/bridge/`) is a gen1recomp `POKEPORT_DRIVER` that serves the r
 | `tools/bridge/driver.lua` | The driver: socket, command dispatch, frame timing. No engine reads. |
 | `tools/bridge/adapter.lua` | Every engine-internal read and write. The upgrade-risk surface. |
 | `tools/bridge/play.lua` | Composite commands for an AI player: walking, dialogue, battles, talking, services, travel. Timing and policy only; it reaches the game through the adapter. |
+| `tools/bridge/logic.lua` | The bridge's read-only loader for `mod/logic/` (shared by routing and the level previews), and the scaled trainer preview. |
 | `tools/bridge/route.lua` | Route planning over the randomized world, built from `mod/logic/` (dev-only read, like `progress`). |
 | `tools/bridge/json.lua` | JSON codec (pure Lua, with a `null` sentinel). |
 | `tools/bridge/preset.lua` | Pre-launch writer for the identity's `options.lua` (seed, mod on/off). |
@@ -118,7 +119,7 @@ Notes on the fields:
 - **`screen`**: `{name, depth, phase?, index?, cursor?, labels?, items?, entries?, text?, value?, kind?}`. Only `name` is always there. The rest appear when the screen object has fields with those names: `entries` from a `rows` / `entries` list (the PACK, item PCs, marts: id, name, count, price), `text` and `value` from `pageText()` / `display()` (the clock setter: `"What day is it?"`, `" SUNDAY"`), and `kind: "mart"` with `money`, `quantity`, `confirm` for marts.
 - **`party_brief`**: one line per Pokémon, `"CYNDAQUIL L6 21/21"` (plus a status). Every brief reply carries it as `party`.
 - **`level_band`**: the mod's expected level band for the badges held, `exports.levelFor[badges]` (`{center, min, max, gymAce}`), or `null` when the mod publishes none. `level_band_badges` is the count used.
-- **`nearby_trainers`**: every trainer object on the map: `name`, `x`, `y`, `facing`, `sight`, `sight_cells` (what it sees now; empty once beaten), `party_levels`, `beaten`, `movement`.
+- **`nearby_trainers`**: every trainer object on the map: `name`, `x`, `y`, `facing`, `sight`, `sight_cells` (what it sees now; empty once beaten), `party_levels` (scaled, see route_to's trainer levels), `vanilla_levels`, `party_species`, `scaled`, `beaten`, `movement`.
 - The brief shape also carries `picture` (`{species}` while the picture box waits) and `party`.
 
 ### `flags`
@@ -169,6 +170,8 @@ It doesn't Surf. By default it prefers paths outside unbeaten trainers' current 
 → {..brief.., "ok":true, "reason":"arrived", "encounters":[{"species":"PIDGEY","level":5,"outcome":"run"}]}
 ```
 
+`hp_guard` (default 5, 0 = off) stops the walk with `hp_low` before a step when a **poisoned** Pokémon is at or under that HP. Overworld poison drains 1 HP every fourth step (`DoPoisonStep`) and can faint it. The reply's `hp_low` names the Pokémon and suggests a cure. A run from an encounter resets the `max_frames` budget, so encounters don't eat the walk.
+
 On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps` and `frames`. `reason` is one of:
 
 - `arrived`: you're on the cell.
@@ -179,6 +182,7 @@ On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps
 - `interrupted`: a script or text box took over. Comes with `busy_reason`.
 - `no_path`: comes with `goal_cell` and `around` (the four neighbouring cells as `{x, y, kind: floor|wall|water|npc|warp|out_of_bounds, collision}`).
 - `blocked`: the same cell refused three times. Comes with `blocker`.
+- `hp_low`: see `hp_guard`.
 - `map_changed`, `timeout`.
 
 ### `progress`
@@ -254,6 +258,13 @@ Picks the nearest cell next to the target, or two cells back across a counter (a
 
 Inside a Pokémon Center 1F: `talk_to` the nurse (the map's `SPRITE_NURSE` object) and answer yes. Returns the `talk_to` reply plus `healed` (every Pokémon at full HP), `party_before` and `party`. Error `no_nurse` elsewhere.
 
+With `"go": true` it first runs `travel_to({ nearest: "POKECENTER" })`, running from wild battles (`on_encounter`, default `run`). When poison trips the HP guard on the way, it uses a cure or potion from the bag (ANTIDOTE, FULL_HEAL, FULL_RESTORE, then the potions) and goes on. With none, it goes on without the guard. `travel.used_on_the_way` lists what was spent.
+
+```json
+{"cmd":"heal","go":true}
+→ {..., "healed":true, "map":"CHERRYGROVE_POKECENTER_1F", "travel":{"hops":2,"used_on_the_way":["POTION","POTION"]}}
+```
+
 ### `buy`
 
 ```json
@@ -292,6 +303,23 @@ Each action first plays the battle forward to the action menu: intro lines, send
 - On a forced switch it sends the first healthy Pokémon, or `next_mon`.
 - During an evolution it never presses B.
 
+`fight` with `"repeat": true` keeps fighting until the battle ends or `until` trips. `until` is one of:
+
+- `end` (default);
+- `hp_below:N` or `hp_below:N%`: your active Pokémon's HP;
+- `status`: it got a status.
+
+`max_turns` defaults to 30. With repeat, the reply carries `turns` (one entry per turn: `move`, `you`, `enemy` HP and the turn's text joined with " / ") and `stopped_by` instead of `text`:
+
+```json
+{"cmd":"fight","repeat":true,"until":"hp_below:25%"}
+→ {"stopped":"ended","stopped_by":"ended","outcome":"win","turns":[
+    {"turn":1,"move":"TACKLE","you":"17/23","enemy":"18/22","text":"PSYCHIC NATHAN wants to battle! / PSYCHIC NATHAN sent out GIRAFARIG! / Go! CYNDAQUIL! / CYNDAQUIL used TACKLE! / Enemy GIRAFARIG used TACKLE!"},
+    ...]}
+```
+
+Battle text is de-duplicated. A long line pages on with its last row carried to the top of the next page (`BattleState:showPages`), so a page that starts with the previous page's last row continues that line.
+
 `stopped` is `action` (your next turn), `ended` (see `outcome`: `win`, `lose`, `run`, `caught`, `fled`, `draw`), or a prompt the policy doesn't cover (`yes_no`, `party`, `pack`, `screen`). `run` refuses in a trainer battle. `use_item` outside a battle uses the item from the field PACK (`Game2:usePartyItem`) on `target` (default slot 1).
 
 `state.battle` gains `waiting_for`: what the battle is waiting for right now, worked out from `BattleState:update`'s early-return ladder. It is one of:
@@ -310,6 +338,16 @@ Each action first plays the battle forward to the action menu: intro lines, send
 {"cmd":"route_to","key_area":"BUGSY"}
 {"cmd":"route_to","map":"EARLS_POKEMON_ACADEMY"}
 {"cmd":"route_to","map":"AZALEA_GYM","assume":["SURF"],"avoid_wild":true}
+{"cmd":"route_to","nearest":"POKECENTER","brief":true}
+{"cmd":"route_to","trainers_left":true}
+```
+
+`brief: true` (the MCP tool's default) gives one short line per hop: `{ map, door, to, exit {x, y, mat?, dir?}, arrival, warn? }`. `warn` collects the trainers that may see the walk (scaled levels), unheld requirements and manual steps. A 37-hop plan is about 5.5 KB brief against 11.8 KB in full.
+
+`nearest: "POKECENTER"` targets every map with a nurse and picks the cheapest. `trainers_left: true` returns, instead of a plan, every unbeaten trainer reachable with what you hold, nearest first by door hops, with `levels` (scaled) and `vanilla_levels`:
+
+```json
+→ {"count":152,"trainers_left":[{"map":"RUINS_OF_ALPH_OUTSIDE","name":"PSYCHIC NATHAN","x":4,"y":20,"levels":[5],"vanilla_levels":[26],"hops":0}, ...]}
 ```
 
 ```json
@@ -338,6 +376,10 @@ What each step carries:
 - `trainers`: unbeaten trainers (from the map's objects and their beaten flags) whose sight may cover the likely walk to the exit. A standing trainer sees the way it faces; a spinner or walker sees any way.
 - `needs_before`: in-map requirements on the way, like CUT or SURF.
 
+**Trainer levels** (`trainers`, `nearby_trainers`, `trainers_left`) are what the mod will field. They come from the mod's read-only `Scaling.preview("trainer", class, party, badges, pokemon)` in `mod/logic/scaling.lua` (with `Scaling.party` as the fallback), counting the 16 `EVENT_BEAT_*` badge flags and not counting a gym leader's own badge. When `exports.scaling.on` is false, or the mod has no scaling, they are vanilla. `vanilla_levels` is always there.
+
+**Manual steps** are puzzles the logic counts as solvable once reached (`mod/logic/manual.lua`: the Unown sliders, the Goldenrod switch puzzle). Each grants a name (`UNOWN_PUZZLE_OMANYTE`) that a gate needs. A grant not yet done (for the sliders, `EVENT_SOLVED_*_PUZZLE` unset) is treated as passable for planning. The step that crosses it carries `manual` (`id`, `label`, `map`, `panel`, `how`). `travel_to` stops there with `reason: "manual_step"` unless you pass `ignore_puzzles`.
+
 When nothing is reachable with what you hold, `ok:false` and `reason:"requirements"`, with `missing` (the names in the way) and the `steps` of the route that would work.
 
 `travel_to` takes the same target, plus `on_encounter` and `max_hops`. It re-plans after every hop, then walks to the exit and goes through: `take_warp` for doors, stairs and mats, a step off the edge for connections. It stops and says where, with `reason`:
@@ -345,6 +387,8 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 - `arrived`;
 - `battle` or `trainer`;
 - `interrupted` (dialogue or a script);
+- `hp_low` (the HP guard; `hp_guard` as in `walk_to`);
+- when a hop's walk failed, the walk's own reason: `timeout`, `no_path` (with a note when the logic thought it reachable: an unmodelled NPC or scene object is in the way), `blocked`, `mat_did_not_fire`, `edge_refused`. The reply also has `hop_failed: true`, `step` and `walk`;
 - `needs` (a requirement you don't hold);
 - `hop_failed` or `unexpected_map`;
 - `manual_step` (an elevator or script ride);
@@ -352,6 +396,30 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 - `max_hops`.
 
 `hops_done` lists each hop with its door and any encounters run from.
+
+### `solve_puzzle`
+
+```json
+{"cmd":"solve_puzzle"}
+→ {..brief.., "ok":true, "solved":true, "presses":143, "map":"RUINS_OF_ALPH_INNER_CHAMBER", "pages":["There is a strange presence here…"]}
+```
+
+A testing aid that plays the real UI. If no puzzle is open, it talks to the panel at `x, y` (default (3, 2) in a `RUINS_OF_ALPH_*_CHAMBER`). Then it moves each panel to its solved cell through `src/ui/gen2/UnownPuzzle.lua`'s own inputs: cursor presses along `UnownPuzzle.moveCursor`, and A to pick up and put down. It parks a stray panel on a free ring cell first, presses A on the solved fanfare, and reads the text after. After a solve the game itself drops the player into the Inner Chamber. While the puzzle is open, `state.screen` shows `kind: "unown_puzzle"`, `grid` (6 rows of 6, 0 = empty), `cursor`, `cursor_cell`, `holding`, `held` and `solved`.
+
+### `grind`
+
+```json
+{"cmd":"grind","until_level":12}
+{"cmd":"grind","battles":2}
+→ {..brief.., "reason":"battles_done", "battles":[{"species":"HOOTHOOT","level":2,"wild":true,"turns":3,"outcome":"win"}, ...],
+   "heals":0, "level_before":6, "level_after":7, "level_band":{"center":4,"min":2,"max":6}}
+```
+
+It walks back and forth between two neighbouring encounter cells near you (`A.encounterCells`: grass, or any floor in a cave or dungeon), or travels to the nearest wild area when this map has none. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25) it runs. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. Other `reason`s: `level_reached`, `battles_done`, `lost`, `no_area`, `max_frames`, `battle_needs_you`. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
+
+### `debug_party`
+
+Dev/test only, like `debug_teleport`: `{"cmd":"debug_party","slot":1,"hp":8,"status":"poison"}` sets a party Pokémon's HP and status (`none` clears it) to set up a test.
 
 ### `debug_screen`
 
@@ -441,7 +509,11 @@ Recheck these when the engine updates. All except the first two and the last are
 | `world.npcs[].def.{trainer, sight, movement, sprite}`, `World:trainerBeaten`, `Trainers.lookup`, `NPC.MOVE`; `data.trainers` | `src/world/gen2/World.lua`, `Trainers.lua`, `Npc.lua` | `nearby_trainers`, route trainer warnings, nurse/clerk lookup |
 | `Permissions.isCounter` | `src/world/gen2/Permissions.lua` | `talk_to` across counters |
 | `game.data.{gen2Maps, gen2Tilesets, pokemon, gen2Encounters}`, `save.modData.map_randomizer.{inputSeed, scope}`, mod `exports.{layout, scope, status, levelFor}` | `src/core/Game2.lua`, the mod | `route_to`, `level_band` |
-| `mod/logic/` (`seed`, `world`, `logic`, `req`, `collision`) and the catalog's grant names | this repo | `route_to` (and the `STORY` flag map in `route.lua`) |
+| `mod/logic/` (`seed`, `world`, `logic`, `req`, `collision`, `manual`) and the catalog's grant names | this repo | `route_to` (and the `STORY` flag map in `route.lua`) |
+| `mod/logic/scaling.lua` `Scaling.preview / party / GYM_LEADERS / BADGE_FLAGS`, mod `exports.scaling.on` | this repo | scaled trainer levels |
+| `UnownPuzzle.{pieces, cursor, holding, held, solved, waiting, puzzle}`, `UnownPuzzle.moveCursor`, `UnownPuzzle.SOLVED` | `src/ui/gen2/UnownPuzzle.lua` | puzzle `screen`, `solve_puzzle` |
+| `Permissions.isEncounterCollision`, `map.def.environment` | `src/world/gen2/Permissions.lua`, `Map.lua` | `grind` |
+| party `status` values `poison` / `toxic` | `src/battle/gen2/Battle.lua` | the HP guard |
 
 ## Traps
 
@@ -449,5 +521,7 @@ Recheck these when the engine updates. All except the first two and the last are
 - **Screens that draw their own text are only partly readable.** `dialogue` reads `TextBox` only. `screen` reads what a screen exposes (`pageText`, `display`, `rows`/`entries`): the clock setter, marts, the PACK. Anything else reports its module name and cursor; take a `screenshot` to see it.
 - **Jingles run on the wall clock.** A "received X" page holds until its sound ends in real time (`TextBox:sfxHeld`), so at `--speed 10` it holds about 1,800 frames. `advance_dialogue` waits on the wall clock there.
 - **A YES/NO box stays up 15 frames after the answer.** `ChoiceBox` holds before popping; reading it again in that window looks like a second question. `advance_dialogue` waits for the box to go.
+- **A catalog change reshuffles existing seeds.** The layout is a function of the logic's catalog as well as the seed. A save keeps its seed, not its layout, so checkpoints taken under an older catalog play a different door layout. Tests should not hard-code doors (the play smoke picks its targets with `route_to`).
+- **The logic ignores standing objects.** For example, Route 30's battle demo (`EVENT_ROUTE_30_BATTLE`, objects at (5,24)–(5,26)) seals the only west corridor. `route_to` may then plan a hop that `walk_to` can't make; `travel_to` reports `no_path` with a note.
 - **The starter's picture is not a screen.** It is a world `waitbutton` under `pokepic` with nothing on the stack and no text box; `brief.picture` shows it.
 - **Stairs walk you one cell.** After a warp the engine steps the player off the stairs a few frames after the map load. `walk_to` waits for 12 calm frames before it reports.

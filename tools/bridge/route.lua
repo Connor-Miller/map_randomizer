@@ -19,18 +19,7 @@ local R = {}
 
 -- ------------------------------------------------------------------ logic
 
-local logicRoot = P.here .. "/../../mod/"
-local loaded = {}
-local function logicReq(name)
-  local hit = loaded[name]
-  if hit ~= nil then return hit end
-  local path = logicRoot .. name:gsub("%.", "/") .. ".lua"
-  local chunk, err = loadfile(path)
-  if not chunk then reject("internal", "cannot load " .. path .. ": " .. tostring(err)) end
-  local v = chunk(logicReq)
-  loaded[name] = v
-  return v
-end
+local function logicReq(name) return P.logic.require(name) end
 
 local worlds, layouts = {}, {}
 
@@ -93,7 +82,21 @@ local STORY = {
   ROCKS_CLEARED = "EVENT_CINNABAR_ROCKS_CLEARED",
   MT_SILVER_OPEN = "EVENT_OPENED_MT_SILVER",
   SNORLAX_AWAKE = "EVENT_FOUGHT_SNORLAX",
+  -- RuinsOfAlph*Chamber.asm: the manual Unown puzzles (logic/manual.lua)
+  UNOWN_PUZZLE_OMANYTE = "EVENT_SOLVED_OMANYTE_PUZZLE",
+  UNOWN_PUZZLE_KABUTO = "EVENT_SOLVED_KABUTO_PUZZLE",
+  UNOWN_PUZZLE_AERODACTYL = "EVENT_SOLVED_AERODACTYL_PUZZLE",
+  UNOWN_PUZZLE_HO_OH = "EVENT_SOLVED_HO_OH_PUZZLE",
 }
+
+-- Manual steps (logic/manual.lua): puzzles the logic counts as solvable once
+-- reached. Their grants not yet held are "pending": the route may cross them
+-- (has = true), and the step that does is marked manual so travel stops.
+local function manualSteps(world)
+  local Manual = P.logic.require("logic.manual", true)
+  if Manual and Manual.steps then return Manual.steps(world), Manual end
+  return {}, nil
+end
 -- catalog name -> item id where they differ
 local ITEM_ALIAS = { SS_TICKET = "S_S_TICKET" }
 local BADGES = { "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL", "GLACIER", "RISING",
@@ -130,13 +133,36 @@ local function liveHas(world, assume)
     if known[fm.move] then has["HM_USER_" .. fm.move] = true end
   end
   for _, name in ipairs(type(assume) == "table" and assume or {}) do has[tostring(name)] = true end
+  local pending = {}
+  for _, step in ipairs((manualSteps(world))) do
+    for _, gname in ipairs(step.grants or {}) do
+      if not has[gname] then
+        has[gname] = true
+        pending[gname] = step
+      end
+    end
+  end
   local Req = logicReq("logic.req")
   local order = {}
   for _, name in ipairs(world.derivedOrder) do
     if not name:match("^HM_USER_") then order[#order + 1] = name end
   end
   Req.derive(has, world.derived, order)
-  return has, unmapped
+  return has, unmapped, pending
+end
+
+-- The pending manual step an edge's requirement crosses, or nil.
+local function manualOn(req, pending)
+  if req == nil or not next(pending) then return nil end
+  for _, name in ipairs(logicReq("logic.req").names(req)) do
+    local step = pending[name]
+    if step then
+      local how = name:match("^UNOWN_PUZZLE_") and "solve_puzzle (or by hand: the panel)" or "by hand"
+      return { id = step.id, label = step.label, map = step.map, panel = step.panel or json.null,
+        how = how, note = step.note or json.null }
+    end
+  end
+  return nil
 end
 
 -- ------------------------------------------------------------------ search
@@ -316,8 +342,10 @@ local function trainersOnWalk(world, map, ax, ay, bx, by)
       end
       if sees then
         local info2 = A.trainerInfo(g, t.class, t.member)
+        local pv = P.logic.trainerPreview(info2)
         out[#out + 1] = { x = obj.x, y = obj.y, sight = obj.sight, facing = facing,
-          name = info2 and info2.name or json.null, party_levels = info2 and info2.levels or {} }
+          name = info2 and info2.name or json.null, party_levels = pv.levels,
+          vanilla_levels = pv.vanilla_levels, scaled = pv.scaled }
       end
     end
   end
@@ -325,7 +353,8 @@ local function trainersOnWalk(world, map, ax, ay, bx, by)
 end
 
 -- Turn the edge list into steps a player can follow.
-local function buildSteps(world, layout, path, has, startX, startY)
+local function buildSteps(world, layout, path, has, startX, startY, pending)
+  pending = pending or {}
   local Req = logicReq("logic.req")
   local steps = {}
   local needs = {}
@@ -334,14 +363,16 @@ local function buildSteps(world, layout, path, has, startX, startY)
     local a, b = world.nodes[e.from], world.nodes[e.to]
     local missing
     if e.req ~= nil and not Req.eval(e.req, has) then missing = Req.show(e.req) end
+    local manual = manualOn(e.req, pending)
     if e.kind == "walk" then
       if e.req ~= nil then
         needs[#needs + 1] = { map = a.map, need = Req.show(e.req), held = missing == nil,
-          at = { x = b.x, y = b.y } }
+          at = { x = b.x, y = b.y }, manual = manual }
       end
     else
       local step = { kind = e.kind, from_map = a.map, to_map = b.map, req = e.req and Req.show(e.req) or json.null,
-        held = missing == nil, needs_before = needs }
+        held = missing == nil, needs_before = needs, manual = manual }
+      for _, n in ipairs(needs) do if n.manual and not step.manual then step.manual = n.manual end end
       needs = {}
       if e.kind == "connection" then
         local cells = edgeCells(world, a.map, a.region, e.to)
@@ -377,9 +408,28 @@ end
 
 -- ------------------------------------------------------------------ plan
 
+local function hasNurse(def)
+  for _, obj in ipairs((def and def.objects) or {}) do
+    if obj.sprite == "SPRITE_NURSE" then return true end
+  end
+  return false
+end
+
 local function goalNodes(world, target)
   local goals, label, keyArea = {}, nil, nil
-  if target.key_area then
+  if target.nearest == "POKECENTER" then
+    for _, mapId in ipairs(world.ids) do
+      if hasNurse(world.maps[mapId]) and not world.outOfScope[mapId] then
+        for _, n in pairs(world.nodeOf[mapId]) do
+          if world.nodes[n].kind == "land" then goals[n] = true end
+        end
+      end
+    end
+    label = "nearest Pokemon Center"
+  elseif target.nearest == "WILD" then
+    for n in pairs(world.wildNodes) do goals[n] = true end
+    label = "nearest wild area"
+  elseif target.key_area then
     for _, k in ipairs(world.keyAreas) do
       if k.id == target.key_area then keyArea = k end
     end
@@ -415,7 +465,7 @@ function R.plan(target, opts)
   local start = world.nodesAt(map, px, py)
   if #start == 0 then reject("no_region", ("(%d,%d) on %s is in no region of the logic graph"):format(px, py, map)) end
   local goals, label, keyArea = goalNodes(world, target)
-  local has, unmapped = liveHas(world, opts.assume)
+  local has, unmapped, pending = liveHas(world, opts.assume)
   local adj = Logic.adjacency(world, layout)
   local path = search(world, adj, start, goals, function(e) return Req.eval(e.req, has) end, opts)
   local out = { target = label, scope = scope, layout = source, from = { map = map, x = px, y = py } }
@@ -430,7 +480,7 @@ function R.plan(target, opts)
     out.ok = false
     out.reason = relaxed and "requirements" or "unreachable"
     if relaxed then
-      local steps, tail = buildSteps(world, layout, relaxed, has, px, py)
+      local steps, tail = buildSteps(world, layout, relaxed, has, px, py, pending)
       local missing, seen = {}, {}
       for _, e in ipairs(relaxed) do
         if e.req ~= nil and not Req.eval(e.req, has) then
@@ -446,10 +496,33 @@ function R.plan(target, opts)
     if #unmapped > 0 then out.unmapped_flags = unmapped end
     return out
   end
-  local steps, tail = buildSteps(world, layout, path, has, px, py)
+  local steps, tail = buildSteps(world, layout, path, has, px, py, pending)
   out.ok = true
   out.hops = #steps
-  out.steps = steps
+  out.to_map = #steps > 0 and steps[#steps].to_map or map
+  if opts.brief then
+    -- one line per hop: { map, door, exit, arrival } (+ warn when a trainer
+    -- may see the walk, or a requirement / puzzle stands on the way)
+    local short = {}
+    for i, st in ipairs(steps) do
+      local ex = st.exit ~= json.null and st.exit or nil
+      local h = { map = st.from_map, door = st.door or st.kind, to = st.to_map,
+        exit = ex and { x = ex.x, y = ex.y, mat = ex.mat ~= json.null and ex.mat or nil, dir = ex.dir } or json.null,
+        arrival = st.arrival or (ex and ex.arrive) or json.null }
+      local warn = {}
+      for _, t in ipairs(st.trainers or {}) do
+        warn[#warn + 1] = ("%s L%s at %d,%d"):format(tostring(t.name),
+          table.concat(t.party_levels or {}, "/"), t.x, t.y)
+      end
+      for _, n in ipairs(st.needs_before or {}) do warn[#warn + 1] = "needs " .. tostring(n.need) end
+      if st.manual then warn[#warn + 1] = "manual: " .. st.manual.how end
+      if #warn > 0 then h.warn = table.concat(warn, "; ") end
+      short[i] = h
+    end
+    out.steps = short
+  else
+    out.steps = steps
+  end
   out.final_needs = tail
   if target.x and target.y then out.final = { x = target.x, y = target.y } end
   if #unmapped > 0 then out.unmapped_flags = unmapped end
@@ -462,10 +535,16 @@ end
 -- world may disagree with the static plan: an NPC, a script). Stops on a
 -- battle, dialogue, a requirement the player does not hold, or anything
 -- unexpected, and says where.
+local function compact(step)
+  if not step then return json.null end
+  return { map = step.from_map, door = step.door or step.kind, to = step.to_map, exit = step.exit,
+    arrival = step.arrival or json.null, req = step.req, manual = step.manual }
+end
+
 function R.travel(target, opts)
   opts = opts or {}
   local done = {}
-  local walkOpts = { on_encounter = opts.on_encounter }
+  local walkOpts = { on_encounter = opts.on_encounter, hp_guard = opts.hp_guard }
   local function stop(reason, extra)
     local r = P.brief()
     r.ok = reason == "arrived"
@@ -478,24 +557,33 @@ function R.travel(target, opts)
     if A.busy(P.game()) then
       return stop("interrupted", { busy_reason = A.busyReason(P.game()) or json.null })
     end
+    local low = P.hpLow(opts.hp_guard)
+    if low then return stop("hp_low", { hp_low = low }) end
     local plan = R.plan(target, opts)
-    if not plan.ok then return stop("no_route", { plan = plan }) end
+    if not plan.ok then
+      return stop("no_route", { missing = plan.missing or json.null, plan_reason = plan.reason })
+    end
     for _, n in ipairs(plan.final_needs or {}) do
-      if not n.held then return stop("needs", { need = n, plan = plan }) end
+      if not n.held then return stop("needs", { need = n }) end
     end
     local step = plan.steps[1]
     if not step then
       if plan.final then
         local w = P.walkTo(plan.final.x, plan.final.y, walkOpts)
         if w.reason == "arrived" or w.reason == "facing_goal" then return stop("arrived", { walk = w }) end
-        return stop("walk_" .. tostring(w.reason), { walk = w })
+        return stop(w.reason, { walk = w })
       end
       return stop("arrived")
     end
-    for _, n in ipairs(step.needs_before or {}) do
-      if not n.held then return stop("needs", { need = n, step = step }) end
+    if step.manual and not opts.ignore_puzzles then
+      return stop("manual_step", { manual = step.manual, step = compact(step),
+        note = "this hop needs " .. tostring(step.manual.label) .. " first: " .. tostring(step.manual.how)
+          .. "; then call travel_to again" })
     end
-    if not step.held then return stop("needs", { need = { need = step.req }, step = step }) end
+    for _, n in ipairs(step.needs_before or {}) do
+      if not n.held then return stop("needs", { need = n, step = compact(step) }) end
+    end
+    if not step.held then return stop("needs", { need = { need = step.req }, step = compact(step) }) end
     local before = A.mapId(P.game())
     local r
     if step.kind == "connection" and step.exit ~= json.null then
@@ -503,26 +591,95 @@ function R.travel(target, opts)
     elseif (step.kind == "door" or step.kind == "warp") and step.exit ~= json.null then
       r = P.takeWarp(step.exit.x, step.exit.y, walkOpts)
     else
-      return stop("manual_step", { step = step,
+      return stop("manual_step", { step = compact(step),
         note = "this hop is an elevator or a script ride; do it by hand, then call travel_to again" })
     end
     local after = A.mapId(P.game())
     done[#done + 1] = { from = before, to = after, kind = step.kind, door = step.door, exit = step.exit,
       result = r.reason, encounters = r.encounters }
-    if r.reason == "battle" or r.reason == "trainer" then
-      return stop(r.reason, { step = step, walk = r })
-    end
     if after == before then
-      return stop("hop_failed", { step = step, walk = r })
+      -- the hop did not happen: say why (the walk's own reason), not just that
+      local cause = r.reason or "hop_failed"
+      if cause == "arrived" or cause == "facing_goal" then cause = "hop_failed" end
+      local note
+      if cause == "no_path" then
+        note = "the logic counts this exit as reachable on foot from here; something it does not model is in the way "
+          .. "(a standing NPC or scene object; see walk.around)"
+      end
+      return stop(cause, { hop_failed = true, step = compact(step), walk = r, hp_low = r.hp_low,
+        trainer = r.trainer, battle = r.battle, note = note })
     end
     if after ~= step.to_map then
-      return stop("unexpected_map", { expected = step.to_map, step = step })
+      return stop("unexpected_map", { expected = step.to_map, step = compact(step) })
+    end
+    if r.reason == "battle" or r.reason == "trainer" then
+      return stop(r.reason, { step = compact(step), walk = r })
     end
     if A.busy(P.game()) then
       return stop("interrupted", { busy_reason = A.busyReason(P.game()) or json.null })
     end
   end
   return stop("max_hops")
+end
+
+-- ------------------------------------------------------------------ trainers left
+
+-- Every unbeaten trainer the player can reach with what they hold now,
+-- nearest first (by door hops), with the levels scaling will give them.
+-- Object visibility flags are not checked (a trainer that only appears
+-- during a story beat is listed too).
+function R.trainersLeft(opts)
+  opts = opts or {}
+  local world, layout = context()
+  local Logic = logicReq("logic.logic")
+  local Req = logicReq("logic.req")
+  local g = P.game()
+  local map, px, py = A.mapId(g), A.pos(g)
+  local start = world.nodesAt(map, px, py)
+  local has = liveHas(world, opts.assume)
+  local adj = Logic.adjacency(world, layout)
+  local dist, h = {}, {}
+  for _, n in ipairs(start) do dist[n] = 0; heapPush(h, { 0, n }) end
+  while #h > 0 do
+    local item = heapPop(h)
+    local d, n = item[1], item[2]
+    if d <= (dist[n] or math.huge) then
+      for _, e in ipairs(adj[n] or {}) do
+        if Req.eval(e.req, has) then
+          local nd = d + (KIND_COST[e.kind] or 1)
+          if nd < (dist[e.to] or math.huge) then dist[e.to] = nd; heapPush(h, { nd, e.to }) end
+        end
+      end
+    end
+  end
+  local out = {}
+  for _, mapId in ipairs(world.ids) do
+    if not world.outOfScope[mapId] then
+      for _, obj in ipairs(world.maps[mapId].objects or {}) do
+        local t = obj.trainer
+        if t and not A.eventById(g, t.event) then
+          local best
+          for _, n in ipairs(world.nodesAt(mapId, obj.x, obj.y)) do
+            if dist[n] and (not best or dist[n] < best) then best = dist[n] end
+          end
+          if best then
+            local info = A.trainerInfo(g, t.class, t.member)
+            local pv = P.logic.trainerPreview(info)
+            out[#out + 1] = { map = mapId, x = obj.x, y = obj.y, name = info and info.name or json.null,
+              levels = pv.levels, vanilla_levels = pv.vanilla_levels, hops = math.floor(best + 0.5) }
+          end
+        end
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.hops ~= b.hops then return a.hops < b.hops end
+    return a.map < b.map
+  end)
+  local limit = opts.limit or 40
+  local shown = {}
+  for i = 1, math.min(limit, #out) do shown[i] = out[i] end
+  return { count = #out, trainers_left = shown, from = { map = map, x = px, y = py } }
 end
 
 return R
