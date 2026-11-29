@@ -54,13 +54,28 @@ return function(mod)
   end
   publishCompletion("full")
 
+  local function liveFlag(name)
+    local value = mod.world and mod.world:getFlag(name)
+    return value == true
+  end
+  -- Completion is sticky (completion.lua): the first time an item's flags
+  -- hold, it goes into this save's record, so the league stays beaten after
+  -- Indigo Plateau's Center clears its flags for a rematch.
+  local function syncCompleted()
+    local stored = mod.save:get("completed")
+    local record, newly = Completion.record(type(stored) == "table" and stored or {}, liveFlag)
+    if #newly > 0 or type(stored) ~= "table" then mod.save:set("completed", record) end
+    local list = {}
+    for _, item in ipairs(Completion.items) do if record[item.id] then list[#list + 1] = item.id end end
+    exports.completed = list
+    return record
+  end
+  exports.completed = {}
+
   local function progressText()
-    local function getFlag(name)
-      local value = mod.world and mod.world:getFlag(name)
-      return value == true
-    end
+    local getFlag = liveFlag
     local scope = exports.scope or "full"
-    local r = Completion.evaluate(getFlag, scope)
+    local r = Completion.evaluate(getFlag, scope, mod.world and syncCompleted() or mod.save:get("completed"))
     local by = { johto = { 0, 0 }, kanto = { 0, 0 }, league = { 0, 0 } }
     local next1
     for _, item in ipairs(r.items) do
@@ -288,8 +303,14 @@ return function(mod)
       if not ok then mod.log:warn("layout after %s failed: %s", why, tostring(err)) end
     end
   end
-  mod.events:on("save.loaded", function() adoptSave("save.loaded") end)
-  mod.events:on("save.created", function() adoptSave("save.created") end)
+  mod.events:on("save.loaded", function() adoptSave("save.loaded"); syncCompleted() end)
+  mod.events:on("save.created", function() adoptSave("save.created"); syncCompleted() end)
+  -- a flag was set: record any completion item that now holds. A script
+  -- write (setevent at the end of a league battle) is the only way these
+  -- flags change, and every one comes through here (gen2 Events:set).
+  mod.events:on("flag.changed", function(payload)
+    if payload and payload.value == true and mod.world then syncCompleted() end
+  end)
 
   -- Level scaling (logic/scaling.lua, ADR 0008). The option is read at every
   -- battle, so switching it only affects battles still to come.

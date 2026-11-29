@@ -413,7 +413,7 @@ function World.build(maps, tilesets, catalog, data, scope)
     keyAreas[#keyAreas + 1] = { id = k.id, map = k.map, x = k.x, y = k.y, nodes = list,
       req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == scopeSpec.goal, optional = k.optional,
       manual = k.manual, label = k.label, panel = k.panel,
-      solved = k.solved, sequence = k.sequence }
+      solved = k.solved, sequence = k.sequence, hole = k.hole, done = k.done }
     ::nextKeyArea::
   end
 

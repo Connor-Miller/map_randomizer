@@ -212,6 +212,14 @@ walk: key areas with `manual = true`.
   passage until talked to. The logic counts the cell as open. Eusine in Burned
   Tower B1F (10,12) is one: he appears when the beasts are released, and
   talking makes him leave for good (`EVENT_EUSINE_IN_BURNED_TOWER`).
+- `Manual.boulders(world, map?)` lists the Strength boulder puzzles, one
+  entry per map and kind:
+  - `hole` puzzles (Ice Path B1F, Blackthorn Gym 2F): each boulder's start
+    cell, its hole, the flag set once it has fallen, and what it grants;
+  - `path` puzzles (Cianwood Gym, Union Cave B1F, Mt. Mortar and others):
+    boulder cells the logic crosses with Strength. They have no done flag,
+    because they reset when the map reloads.
+  - Both carry `catalog.boulderNotes` (push order and the like).
 - `catalog.sceneFixes` skips one command of a scene that misbehaves when a
   shuffled door brings the player in from the other side. Route 43 Gate's
   toll steps the player down when they face down, which from the bottom warps
@@ -308,6 +316,18 @@ names the pret flag its winning script sets. Red's is `EVENT_RED_IN_MT_SILVER`
 after `EVENT_BEAT_ELITE_FOUR`, because there is no `EVENT_BEAT_RED`.
 `evaluate(getFlag)` counts them. The spoiler and proof show the first sphere
 each is possible. In game, the start menu's GOALS row shows the counts.
+
+Completion is **sticky**: "beaten" means beaten at least once.
+
+- Entering Indigo Plateau's Pokémon Center 1F (every entry, a whiteout
+  landing there included) clears `EVENT_BEAT_ELITE_4_*` and
+  `EVENT_BEAT_CHAMPION_LANCE` for the rematch. `EVENT_BEAT_ELITE_FOUR` and
+  the leaders' flags are never cleared.
+- On every `flag.changed` that sets a flag, the mod adds whatever holds now
+  to a per-save record, `completed` (`Completion.record`).
+- `exports.completed` lists the ids, and the GOALS row counts them.
+- `evaluate(getFlag, scope, stored)` ORs the record with the live flags.
+  Leave `stored` off for the old behaviour.
 
 ## Assumptions and simplifications
 

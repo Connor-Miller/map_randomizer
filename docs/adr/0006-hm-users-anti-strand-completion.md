@@ -62,3 +62,14 @@ The mod publishes the list as `exports.completion` and adds a **GOALS** row to t
 - Vanilla calibration: 24 spheres, 64/64 key areas, 0 strandings.
 - On 200 seeds, the sweep alone passes 66% at about 16 ms per attempt. With the anti-strand check, 64% pass at about 76 ms per attempt. The check costs about 60 ms per attempt that reaches it.
 - The HM-user rule rarely changes beatability (2 of 1,500 seeds flipped). It does push progression later: 472 of 1,500 seeds changed sphere counts.
+
+## Amendment (2026-11-29): completion is sticky
+
+- **Why:** the league's flags do not stay set. `IndigoPlateauPokecenter1FPrepareElite4Callback` (MAPCALLBACK_NEWMAP, every entry to the Center, a whiteout landing there included) clears `EVENT_BEAT_ELITE_4_WILL/KOGA/BRUNO/KAREN` and `EVENT_BEAT_CHAMPION_LANCE`. That is how the league is fought again. `EVENT_BEAT_ELITE_FOUR` (set in HallOfFame.asm) and the 16 leaders' flags are never cleared.
+- **Decision:** an item counts once its flags have held at least once.
+  - The mod checks on every `flag.changed` that sets a flag. Every script `setevent` comes through gen2 `Events:set`, and the check is 22 flag reads.
+  - It also checks on save load and creation, and when GOALS opens.
+  - It adds new items to the per-save record `completed = { [id] = true }` (`Completion.record`).
+  - `exports.completed` lists the ids. `Completion.evaluate(getFlag, scope, stored)` ORs the record with the live flags, and the GOALS row uses it.
+  - Without `stored`, `evaluate` behaves as before.
+- **Not covered:** a save that beat the league and was then reset before this build has no record, so those items count only while their flags hold. The flags come back when the league is beaten again.

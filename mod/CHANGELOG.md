@@ -41,6 +41,8 @@
   `catalog.staticBattles`, `logic/forced.lua` (`forMap`) and
   `Scaling.preview("static", ...)` / `Scaling.staticLevel` are there for
   drivers (ADR 0010).
+- `Manual.boulders`: the Strength boulder puzzles as data (hole puzzles with
+  each boulder's hole and done flag; path boulders), with push-order notes.
 - `Manual.solved` (the switch puzzle's shutter flags, the Unown puzzles'
   solved flags), the switch sequence as data, and `Manual.talkBlockers`
   (Eusine in Burned Tower B1F).
@@ -62,6 +64,11 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Completion is sticky. Each item beaten goes into a per-save record
+  (`exports.completed`), so the Elite Four and Lance stay counted after Indigo
+  Plateau's Center clears their flags for a rematch.
+  `Completion.evaluate(getFlag, scope, stored)` merges the record, and the
+  GOALS row uses it (ADR 0006 amendment).
 - Ice is modelled as slides between stop cells, and a slide into a warp tile
   fires it. Ice Path B2F's boulders stop slides only once pushed down from B1F
   (they were Strength boulders standing there from the start), and Blackthorn

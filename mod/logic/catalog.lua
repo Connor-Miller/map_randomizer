@@ -391,17 +391,26 @@ C.keyAreas = {
   { id = "ELITE_FOUR", map = "WILLS_ROOM", x = 5, y = 7, req = "STARTER", grants = { "BEAT_ELITE_FOUR" } },
   { id = "SS_TICKET", map = "ELMS_LAB", x = 5, y = 2, req = "BEAT_ELITE_FOUR", grants = { "SS_TICKET" } },
   -- Strength boulders that fall through a hole and change the floor below
-  -- (the push from where the boulder stands is assumed solvable)
-  { id = "BLACKTHORN_BOULDER_1", map = "BLACKTHORN_GYM_2F", x = 8, y = 2, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_1" } },
-  { id = "BLACKTHORN_BOULDER_2", map = "BLACKTHORN_GYM_2F", x = 2, y = 3, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_2" } },
-  { id = "BLACKTHORN_BOULDER_3", map = "BLACKTHORN_GYM_2F", x = 6, y = 16, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_3" } },
+  -- (the push from where the boulder stands is assumed solvable). x, y is the
+  -- boulder's start cell, hole the warp tile it must go down, done the
+  -- boulder object's event flag (set when it disappears down the hole)
+  { id = "BLACKTHORN_BOULDER_1", map = "BLACKTHORN_GYM_2F", x = 8, y = 2, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_1" },
+    hole = { x = 8, y = 3 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_1" },
+  { id = "BLACKTHORN_BOULDER_2", map = "BLACKTHORN_GYM_2F", x = 2, y = 3, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_2" },
+    hole = { x = 2, y = 5 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_2" },
+  { id = "BLACKTHORN_BOULDER_3", map = "BLACKTHORN_GYM_2F", x = 6, y = 16, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_3" },
+    hole = { x = 8, y = 7 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_3" },
   -- IcePathB1F.asm stonetable: boulder n on hole warp n+2 clears
   -- EVENT_BOULDER_IN_ICE_PATH_<n>A, and that boulder appears on B2F's ice
   -- (catalog.iceStoppers)
-  { id = "ICE_PATH_BOULDER_1", map = "ICE_PATH_B1F", x = 11, y = 7, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_1" } },
-  { id = "ICE_PATH_BOULDER_2", map = "ICE_PATH_B1F", x = 7, y = 8, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_2" } },
-  { id = "ICE_PATH_BOULDER_3", map = "ICE_PATH_B1F", x = 8, y = 9, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_3" } },
-  { id = "ICE_PATH_BOULDER_4", map = "ICE_PATH_B1F", x = 17, y = 7, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_4" } },
+  { id = "ICE_PATH_BOULDER_1", map = "ICE_PATH_B1F", x = 11, y = 7, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_1" },
+    hole = { x = 11, y = 2 }, done = "EVENT_BOULDER_IN_ICE_PATH_1" },
+  { id = "ICE_PATH_BOULDER_2", map = "ICE_PATH_B1F", x = 7, y = 8, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_2" },
+    hole = { x = 4, y = 7 }, done = "EVENT_BOULDER_IN_ICE_PATH_2" },
+  { id = "ICE_PATH_BOULDER_3", map = "ICE_PATH_B1F", x = 8, y = 9, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_3" },
+    hole = { x = 5, y = 12 }, done = "EVENT_BOULDER_IN_ICE_PATH_3" },
+  { id = "ICE_PATH_BOULDER_4", map = "ICE_PATH_B1F", x = 17, y = 7, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_4" },
+    hole = { x = 12, y = 13 }, done = "EVENT_BOULDER_IN_ICE_PATH_4" },
   -- Kanto
   { id = "POWER_PLANT", map = "POWER_PLANT", x = 14, y = 10, grants = { "MET_MANAGER" } },
   { id = "CERULEAN_GRUNT", map = "CERULEAN_GYM", x = 7, y = 13, req = "MET_MANAGER", grants = { "GRUNT_RAN" },
@@ -518,6 +527,15 @@ C.staticBattles = {
     flag = "EVENT_FOUGHT_LUGIA", label = "Lugia" },
   { id = "HO_OH", map = "TIN_TOWER_ROOF", x = 9, y = 5, species = "HO_OH", level = 60, escape = true,
     flag = "EVENT_FOUGHT_HO_OH", label = "Ho-Oh" },
+}
+
+-- Notes for drivers on the Strength boulder puzzles (logic/manual.lua
+-- Manual.boulders). The logic treats every push as possible once the
+-- boulder is reached with Strength.
+C.boulderNotes = {
+  CIANWOOD_GYM = "the boulders at (3..5,7) and (5,1) stand between the door and Chuck; only one push order clears them",
+  ICE_PATH_B1F = "each boulder has its own hole (stone table); the boulder at (8,9) is in the way of the hole at (5,12) (playtest)",
+  UNION_CAVE_B1F = "the boulder at (7,10) stands between the ladders at (3,3) and (3,11)",
 }
 
 -- Objects on ice that are there only some of the time

@@ -34,6 +34,18 @@
 --     A person in a passage who leaves once talked to; the logic counts the
 --     cell as open. Skip a row once getFlag(row.gone) is set.
 --
+--   Manual.boulders(world, mapId?) -> the Strength boulder puzzles, one per
+--     map: { id, map, kind, boulders, note? }
+--       kind "hole": boulders that must go down a hole to change the floor
+--         below (Ice Path B1F, Blackthorn Gym 2F). Each boulder is
+--         { x, y, hole = { x, y }, done = flag, grants = { names } }:
+--         x, y its start cell, done the event flag set when it has fallen.
+--       kind "path": boulders that only stand in the way (Cianwood Gym,
+--         Union Cave B1F, Mt. Mortar, ...). Each is { x, y, req }: the logic
+--         needs req (STRENGTH) to cross its cell. No flag marks them done;
+--         the engine puts them back when the map reloads.
+--     note: catalog.boulderNotes (push order and the like).
+--
 -- A route that crosses a step needs the step done first: stop there with
 -- manual_step and hand over at the step's map and panel.
 
@@ -88,6 +100,49 @@ function Manual.solved(world, id, getFlag)
     end
   end
   return nil
+end
+
+function Manual.boulders(world, mapId)
+  local byMap, order = {}, {}
+  local function puzzle(map, kind)
+    local key = map .. "|" .. kind
+    local p = byMap[key]
+    if not p then
+      p = { id = map .. (kind == "hole" and ":holes" or ":path"), map = map, kind = kind, boulders = {},
+        note = world.catalog.boulderNotes and world.catalog.boulderNotes[map] or nil }
+      byMap[key] = p
+      order[#order + 1] = key
+    end
+    return p
+  end
+  for _, k in ipairs(world.keyAreas) do
+    if k.hole and (mapId == nil or k.map == mapId) then
+      local p = puzzle(k.map, "hole")
+      p.boulders[#p.boulders + 1] = { x = k.x, y = k.y, hole = k.hole, done = k.done, grants = k.grants, id = k.id }
+    end
+  end
+  local inHole = {}
+  for _, p in pairs(byMap) do
+    for _, b in ipairs(p.boulders) do inHole[p.map .. "@" .. b.x .. "," .. b.y] = true end
+  end
+  for map, gates in pairs(world.cellGates or {}) do
+    if mapId == nil or map == mapId then
+      for _, g in ipairs(gates) do
+        if g.id:find("^boulder:") and not inHole[map .. "@" .. g.x .. "," .. g.y] then
+          local p = puzzle(map, "path")
+          p.boulders[#p.boulders + 1] = { x = g.x, y = g.y, req = world.obstacleReq[g.id] }
+        end
+      end
+    end
+  end
+  table.sort(order)
+  local out = {}
+  for _, key in ipairs(order) do
+    local p = byMap[key]
+    table.sort(p.boulders, function(a, b) if a.y ~= b.y then return a.y < b.y end return a.x < b.x end)
+    out[#out + 1] = p
+  end
+  return out
 end
 
 function Manual.talkBlockers(world, mapId)

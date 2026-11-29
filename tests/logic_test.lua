@@ -177,6 +177,20 @@ end
 -- ------------------------------------------------------------ completion
 section("completion")
 do
+  -- sticky: the league beaten once stays beaten after Indigo Plateau's
+  -- Center clears EVENT_BEAT_ELITE_4_* and EVENT_BEAT_CHAMPION_LANCE
+  local flags = { EVENT_BEAT_FALKNER = true, EVENT_BEAT_ELITE_4_WILL = true, EVENT_BEAT_ELITE_4_KOGA = true,
+    EVENT_BEAT_ELITE_4_BRUNO = true, EVENT_BEAT_ELITE_4_KAREN = true, EVENT_BEAT_CHAMPION_LANCE = true }
+  local function gf(n) return flags[n] == true end
+  local rec, newly = Completion.record({}, gf)
+  check(#newly == 6 and rec.WILL and rec.LANCE and rec.FALKNER, "record: six items beaten now go into the record")
+  for _, f in ipairs({ "EVENT_BEAT_ELITE_4_WILL", "EVENT_BEAT_ELITE_4_KOGA", "EVENT_BEAT_ELITE_4_BRUNO",
+      "EVENT_BEAT_ELITE_4_KAREN", "EVENT_BEAT_CHAMPION_LANCE" }) do flags[f] = nil end
+  check(Completion.evaluate(gf, "johto").done == 1, "live flags alone: the cleared league counts 0 (1/13)")
+  check(Completion.evaluate(gf, "johto", rec).done == 6, "with the record: still 6/13 after the league reset")
+  local rec2, newly2 = Completion.record(rec, gf)
+  check(#newly2 == 0 and rec2.LANCE, "record keeps what it had; nothing new")
+  check(rec ~= rec2, "record returns a copy")
   check(#Completion.items == 22, "22 completion items (16 leaders, 4 Elite Four, Lance, Red)")
   local regions = {}
   for _, item in ipairs(Completion.items) do
@@ -435,6 +449,41 @@ do
   check(Manual.solved(w, "UNOWN_PUZZLE_KABUTO", flags({}, { EVENT_SOLVED_KABUTO_PUZZLE = true })) == true
     and Manual.solved(w, "UNOWN_PUZZLE_KABUTO", flags({})) == false, "an Unown puzzle is solved by its EVENT_SOLVED flag")
   check(Manual.solved(w, "NOPE", flags({})) == nil, "unknown step: nil")
+  -- boulder puzzles
+  local puzzles = {}
+  for _, p in ipairs(Manual.boulders(w)) do puzzles[p.id] = p end
+  local ice = puzzles["ICE_PATH_B1F:holes"]
+  check(ice and #ice.boulders == 4 and ice.boulders[1].hole and ice.boulders[1].done:find("^EVENT_BOULDER_IN_ICE_PATH_%d$"),
+    "Ice Path B1F: four boulders, each with its hole and done flag")
+  check(puzzles["BLACKTHORN_GYM_2F:holes"] and #puzzles["BLACKTHORN_GYM_2F:holes"].boulders == 3, "Blackthorn Gym 2F: three hole boulders")
+  check(puzzles["BLACKTHORN_GYM_2F:path"] and #puzzles["BLACKTHORN_GYM_2F:path"].boulders == 3, "and three that only stand in the way")
+  check(puzzles["ICE_PATH_B1F:path"] == nil, "a hole boulder is not listed again as a path boulder")
+  local cw = puzzles["CIANWOOD_GYM:path"]
+  check(cw and #cw.boulders == 4 and cw.boulders[1].req == "STRENGTH" and cw.note, "Cianwood Gym: four Strength boulders, with a note")
+  check(puzzles["UNION_CAVE_B1F:path"] and puzzles["UNION_CAVE_B1F:path"].boulders[1].x == 7, "Union Cave B1F (7,10)")
+  -- and the logic needs Strength for them: Chuck, and Union Cave B1F's ladders
+  local chuck
+  for _, k in ipairs(w.keyAreas) do if k.id == "CHUCK" then chuck = k end end
+  local adjS = {}
+  for _, e in ipairs(w.edges) do adjS[e.from] = adjS[e.from] or {}; table.insert(adjS[e.from], e) end
+  local function reaches(map, fx, fy, targets, has)
+    local seen, q, h = {}, {}, 1
+    for _, n in ipairs(w.nodesAt(map, fx, fy)) do seen[n] = true; q[#q + 1] = n end
+    while h <= #q do
+      local n = q[h]; h = h + 1
+      for _, e in ipairs(adjS[n] or {}) do
+        if w.nodes[e.to].map == map and not seen[e.to] and Req.eval(e.req, has) then seen[e.to] = true; q[#q + 1] = e.to end
+      end
+    end
+    for _, n in ipairs(targets) do if seen[n] then return true end end
+    return false
+  end
+  check(not reaches("CIANWOOD_GYM", 4, 16, chuck.nodes, {}) and reaches("CIANWOOD_GYM", 4, 16, chuck.nodes, { STRENGTH = true }),
+    "Chuck needs Strength past the boulders")
+  local ladder2 = {}
+  for _, r in ipairs(w.info.UNION_CAVE_B1F.exits[2]) do ladder2[#ladder2 + 1] = w.nodeOf.UNION_CAVE_B1F[r] end
+  check(not reaches("UNION_CAVE_B1F", 3, 4, ladder2, {}) and reaches("UNION_CAVE_B1F", 3, 4, ladder2, { STRENGTH = true }),
+    "Union Cave B1F: (3,3) to (3,11) needs Strength")
   local tb = Manual.talkBlockers(w, "BURNED_TOWER_B1F")
   check(#tb == 1 and tb[1].x == 10 and tb[1].y == 12 and tb[1].gone == "EVENT_EUSINE_IN_BURNED_TOWER",
     "Eusine blocks Burned Tower B1F (10,12) until talked to")

@@ -22,7 +22,22 @@
 --   Completion.items                    the full list (unchanged)
 --   Completion.list(scope)              the items in a scope
 --   Completion.flags(scope)             every flag name the scope reads
---   Completion.evaluate(getFlag, scope) { done, total, complete, scope, items }
+--   Completion.evaluate(getFlag, scope, stored?)
+--                                       { done, total, complete, scope, items }
+--     stored: the sticky record { [id] = true } (exports.completed); an item
+--     is done when its flags hold now OR it is in the record. Without it the
+--     result is the live flags alone, as before.
+--   Completion.record(stored, getFlag)  -> stored', newly: adds every item
+--     whose flags hold now (any scope) to a copy of `stored`; `newly` lists
+--     the ids added
+--
+-- Sticky because the league's flags do not stay set: entering Indigo
+-- Plateau's Pokemon Center 1F (IndigoPlateauPokecenter1FPrepareElite4Callback,
+-- MAPCALLBACK_NEWMAP, every entry, a whiteout landing there included) clears
+-- EVENT_BEAT_ELITE_4_WILL/KOGA/BRUNO/KAREN and EVENT_BEAT_CHAMPION_LANCE so
+-- the league can be fought again. EVENT_BEAT_ELITE_FOUR (HallOfFame.asm) and
+-- the gym leaders' flags are never cleared. So "beaten" means beaten at least
+-- once, and the mod keeps the record per save.
 --   Completion.spheres(result, scope)   first sphere each item is possible
 -- `scope` defaults to "full" everywhere, so the old two-argument-free calls
 -- keep working.
@@ -81,13 +96,30 @@ end
 
 -- getFlag(name) -> boolean. Returns { done, total, complete, scope,
 -- items = { { id, label, region, done } } }.
-function Completion.evaluate(getFlag, scope)
+local function live(getFlag, item)
+  local ok = getFlag(item.flag) == true
+  if ok and item.after then ok = getFlag(item.after) == true end
+  return ok
+end
+
+function Completion.record(stored, getFlag)
+  local out, newly = {}, {}
+  for k, v in pairs(stored or {}) do out[k] = v end
+  for _, item in ipairs(Completion.items) do
+    if not out[item.id] and live(getFlag, item) then
+      out[item.id] = true
+      newly[#newly + 1] = item.id
+    end
+  end
+  return out, newly
+end
+
+function Completion.evaluate(getFlag, scope, stored)
   scope = scope or "full"
   local out, done = {}, 0
   local list = Completion.list(scope)
   for _, item in ipairs(list) do
-    local ok = getFlag(item.flag) == true
-    if ok and item.after then ok = getFlag(item.after) == true end
+    local ok = live(getFlag, item) or (type(stored) == "table" and stored[item.id] == true)
     if ok then done = done + 1 end
     out[#out + 1] = { id = item.id, label = item.label, region = item.region, done = ok }
   end
