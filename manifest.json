@@ -1,0 +1,21 @@
+{
+  "id": "map_randomizer",
+  "name": "Map Randomizer",
+  "version": "0.1.0",
+  "api": 3,
+  "entry": "main.lua",
+  "profile": "overhaul",
+  "game_version": ">=0.0.0-dev <1.0.0",
+  "category": "GAMEPLAY",
+  "priority": 100,
+  "dependencies": [],
+  "optional_dependencies": [],
+  "conflicts": [],
+  "incompatible": [],
+  "games": [
+    "gen2"
+  ],
+  "experimental": false,
+  "github": "Connor-Miller/map_randomizer",
+  "description": "Shuffles where Gen 2 doors and warps lead."
+}
