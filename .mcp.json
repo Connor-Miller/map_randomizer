@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "map-randomizer": {
+      "command": "node",
+      "args": ["mcp/dist/main.js"]
+    }
+  }
+}

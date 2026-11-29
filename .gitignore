@@ -7,3 +7,6 @@ baseroms/
 
 # CLI output (tools/proof.lua)
 out/
+
+# Local Claude Code settings (approves the project MCP server on this machine)
+.claude/settings.local.json
