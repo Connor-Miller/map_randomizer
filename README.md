@@ -10,6 +10,7 @@ Mod options:
 
 - **SEED**: 0 = random.
 - **SCOPE**: `FULL GAME` (goal Red) or `JOHTO` (goal Champion Lance; Kanto and everything after the league stay vanilla).
+- **LEVEL SCALING**: `ON` (default) or `OFF`. Wild and trainer levels follow the badges you hold, so any order is playable. It's read at every battle, so it can be switched mid-run.
 
 A save keeps the seed and scope it started with, so changing them takes a new game. The mod builds the layout at boot through `beatable(seed)`, which only accepts layouts that reach Red and cannot strand the player. It publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas, strandings }, completion, status }` for the AI bridge. The start menu's **GOALS** row shows run progress: 16 leaders, the Elite Four, Lance and Red, in any order.
 

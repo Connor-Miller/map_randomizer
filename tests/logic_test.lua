@@ -255,6 +255,50 @@ do
   check(same, "a rebuilt world gives the same layout")
 end
 
+-- ------------------------------------------------------------ level scaling
+section("level scaling")
+do
+  local Scaling = require("logic.scaling")
+  local pokemon = Cache.load("pokemon")
+  for k = 1, 16 do
+    check(Scaling.CURVE[k] >= Scaling.CURVE[k - 1], "curve never falls (" .. k .. ")")
+  end
+  for n = 2, 16 do check(Scaling.GYM_ACES[n] >= Scaling.GYM_ACES[n - 1], "gym aces never fall (" .. n .. ")") end
+  local band = Scaling.levelFor()
+  check(band[0].center == 4 and band[0].min == 2 and band[0].max == 6, "0 badges: 4 +/- 2")
+  check(band[8].center == 31, "8 badges: Victory Road country (31)")
+  -- the league with 8 badges is vanilla's
+  check(Scaling.trainerAce("WILL", 8) == 42 and Scaling.trainerAce("KOGA", 8) == 44
+    and Scaling.trainerAce("BRUNO", 8) == 46 and Scaling.trainerAce("KAREN", 8) == 47
+    and Scaling.trainerAce("CHAMPION", 8) == 50, "8 badges: the league's aces are vanilla's (42 44 46 47 50)")
+  check(Scaling.trainerAce("RED", 16) == 81, "16 badges: Red's ace is vanilla's 81")
+  check(Scaling.trainerAce("FALKNER", 0) == 9 and Scaling.trainerAce("CLAIR", 0) == 9,
+    "the first gym fought plays like Falkner, whoever it is")
+  check(Scaling.trainerAce("FALKNER", 7) == 40, "the eighth gym fought plays like Clair")
+  -- moves
+  local girafarig = Scaling.party("PSYCHIC_T", { { species = "GIRAFARIG", level = 26, moves = { "GROWL", "CONFUSION", "STOMP", "AGILITY" } } }, 0, pokemon)[1]
+  check(girafarig.level == 5 and girafarig.movesChanged, "Nathan's Girafarig drops to 5 and its moves are rebuilt")
+  for _, m in ipairs(girafarig.moves) do
+    check(m ~= "AGILITY" and m ~= "PSYBEAM", "no move above Lv 5 (" .. m .. ")")
+  end
+  local kept, changed = Scaling.movesFor("GIRAFARIG", 30, { "TACKLE", "AGILITY" }, pokemon)
+  check(not changed and #kept == 2, "a set that is still legal is kept")
+  local taught = Scaling.movesFor("GIRAFARIG", 5, { "AGILITY", "THUNDER" }, pokemon)
+  local hasTb, hasAgility = false, false
+  for _, m in ipairs(taught) do
+    if m == "THUNDER" then hasTb = true end
+    if m == "AGILITY" then hasAgility = true end
+  end
+  check(hasTb and not hasAgility, "a taught TM move survives the rebuild, an unlearned level-up move does not")
+  -- species
+  check(Scaling.fitSpecies("PIDGEOTTO", 7, pokemon) == "PIDGEY", "Pidgeotto at 7 is a Pidgey")
+  check(Scaling.fitSpecies("PIDGEY", 40, pokemon) == "PIDGEOT", "Pidgey at 40 is a Pidgeot")
+  check(Scaling.fitSpecies("KINGDRA", 9, pokemon) == "HORSEA", "a trade evolution devolves below Lv 25")
+  check(Scaling.fitSpecies("GIRAFARIG", 5, pokemon) == "GIRAFARIG", "a species with no line stays")
+  local sp, lv = Scaling.wild("GOLBAT", 30, 0, function() return 0 end, pokemon)
+  check(sp == "ZUBAT" and lv == 4, "a wild Lv 30 Golbat at 0 badges is a Lv 4 Zubat")
+end
+
 -- ------------------------------------------------------------ johto scope
 section("scope johto")
 do

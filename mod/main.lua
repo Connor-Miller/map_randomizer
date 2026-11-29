@@ -29,6 +29,9 @@ return function(mod)
     -- Kanto and everything after the Elite Four vanilla and out of the pool
     { key = "scope", label = "SCOPE", type = "choice", default = "full",
       choices = { { "FULL GAME", "full" }, { "JOHTO", "johto" } } },
+    -- ADR 0008: wild and trainer levels follow the badges held (read live)
+    { key = "scaling", label = "LEVEL SCALING", type = "choice", default = "on",
+      choices = { { "ON", "on" }, { "OFF", "off" } } },
   })
 
   -- Published for the AI bridge (mod.find("map_randomizer").exports). The
@@ -141,7 +144,8 @@ return function(mod)
       return false
     end
     data = type(data) == "table" and data or {}
-    state.data = { maps = maps, tilesets = tilesets, pokemon = data.pokemon, encounters = data.gen2Encounters }
+    state.data = { maps = maps, tilesets = tilesets, pokemon = data.pokemon, encounters = data.gen2Encounters,
+      moves = data.moves }
     exports.dataSource = source
     return true
   end
@@ -200,6 +204,92 @@ return function(mod)
     if type(data) == "table" and useData(data.gen2Maps, data.gen2Tilesets, data, "mods.loaded") then
       if math.floor(tonumber(mod.options:get("seed")) or 0) ~= 0 then buildLayout() end
     end
+  end)
+
+  -- Level scaling (logic/scaling.lua, ADR 0008). The option is read at every
+  -- battle, so switching it only affects battles still to come.
+  local Scaling = modRequire("logic.scaling")
+  exports.levelFor = Scaling.levelFor()
+  exports.scaling = { on = true, curve = {}, gymAces = {}, league = {} }
+  for k = 0, 16 do exports.scaling.curve[k] = Scaling.CURVE[k] end
+  for i, v in ipairs(Scaling.GYM_ACES) do exports.scaling.gymAces[i] = v end
+  for k, v in pairs(Scaling.LEAGUE) do exports.scaling.league[k] = v end
+
+  local function scalingOn()
+    local on = mod.options:get("scaling") ~= "off"
+    exports.scaling.on = on
+    return on
+  end
+  local function badges()
+    local n = 0
+    for _, flag in ipairs(Scaling.BADGE_FLAGS) do
+      if mod.world and mod.world:getFlag(flag) == true then n = n + 1 end
+    end
+    return n
+  end
+  local function speciesTable()
+    return state.data and state.data.pokemon
+  end
+  local function randomInt(lo, hi)
+    return lo + math.floor(math.random() * (hi - lo + 1))
+  end
+  local function scaleRoll(enc)
+    if not (enc and enc.species and enc.level) then return enc end
+    local sp, lv = Scaling.wild(enc.species, enc.level, badges(), randomInt, speciesTable())
+    enc.species, enc.level = sp, lv
+    return enc
+  end
+  local function guarded(what, fn, fallback)
+    local ok, result = pcall(fn)
+    if ok then return result end
+    mod.log:warn("level scaling (%s) skipped: %s", what, tostring(result))
+    return fallback
+  end
+
+  mod.hooks:wrap("encounter.roll", function(next, tables, ctx)
+    local enc = next(tables, ctx)
+    if not (enc and scalingOn()) then return enc end
+    return guarded("wild", function() return scaleRoll(enc) end, enc)
+  end)
+  mod.hooks:wrap("encounter.fishing", function(next, rod, mapId, candidates, ctx)
+    local roll = next(rod, mapId, candidates, ctx)
+    if not (roll and scalingOn()) then return roll end
+    return guarded("fishing", function() return scaleRoll(roll) end, roll)
+  end)
+  mod.hooks:wrap("trainer.party", function(next, classId, memberId, party)
+    party = next(classId, memberId, party)
+    if not (type(party) == "table" and scalingOn()) then return party end
+    return guarded("trainer " .. tostring(classId), function()
+      local k = badges()
+      -- a gym leader's own badge does not count against him (a rematch)
+      local own = Scaling.GYM_LEADERS[classId]
+      if own and mod.world and mod.world:getFlag(own) == true then k = math.max(0, k - 1) end
+      local plain = {}
+      for i, mon in ipairs(party) do
+        local names = {}
+        for _, mv in ipairs(mon.moves or {}) do names[#names + 1] = type(mv) == "table" and mv.id or mv end
+        plain[i] = { species = mon.species, level = mon.level, moves = names }
+      end
+      local scaled = Scaling.party(classId, plain, k, speciesTable())
+      local moveData = state.data and state.data.moves or {}
+      for i, mon in ipairs(party) do
+        local s = scaled[i]
+        mon.level = s.level
+        if s.species ~= mon.species then mon.species = s.species end
+        if s.movesChanged then
+          local rows = {}
+          for j, name in ipairs(s.moves) do
+            local pp = moveData[name] and moveData[name].pp
+            rows[j] = pp and { id = name, pp = pp, maxPp = pp } or { id = name }
+          end
+          mon.moves = rows
+        end
+        -- full HP at the new level: the battle's Mon.refreshStats recomputes
+        -- the stats for the new level and caps HP to the real maximum
+        mon.maxHp, mon.hp = 999, 999
+      end
+      return party
+    end, party)
   end)
 
   -- which (map, warp index) a warp row belongs to: warp rows are shared

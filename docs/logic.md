@@ -147,6 +147,12 @@ league-path exceptions). Out of scope means:
 The Johto pool is 468 doors (234 pairs). The Johto vanilla run reaches Lance in
 sphere 14 with 0 strandings.
 
+## Levels
+
+The logic is access-only: it never asks whether a battle is winnable. Level
+scaling (`scaling.lua`, ADR 0008) makes any order the doors allow playable by
+fitting wild and trainer levels to the badges held at battle time.
+
 ## Catching and HM users (`catch.lua`)
 
 `HM_USER_<MOVE>` holds when every starter's family learns the move (the
@@ -228,7 +234,8 @@ each is possible. In game, the start menu's GOALS row shows the counts.
 1. **Monotone reach, proven per seed** (see Stranding). Escape Rope, Dig and
    Teleport are not counted as ways back.
 2. **No battle strength.** The logic does not model levels, trainers or wild
-   battles. It only requires the starter for battles. The start stays vanilla
+   battles (level scaling handles that in game, ADR 0008). It only requires the
+   starter for battles. The start stays vanilla
    so the starter comes first.
 3. **HM users** are modelled (catch.lua). Levelling a starter to evolve it is
    assumed, and so is teaching the HM.

@@ -23,6 +23,7 @@ A gen1recomp mod that randomizes where warps lead in the Gen 2 games (Gold, Silv
 - **HM user**: a party Pokémon that can learn a field move: every starter's family, or a catchable encounter. A field move needs the HM, the badge and an HM user.
 - **Completion**: beating all 16 gym leaders, the Elite Four, Champion Lance and Red, in any order (`johto` scope: the 8 Johto leaders, the Elite Four and Lance). It is measured (`mod/logic/completion.lua`, the GOALS start-menu row), not gated by the logic.
 - **Scope**: how much of the game a seed covers. `full` ends at Red. `johto` ends at Champion Lance, and in it Kanto and everything after the Elite Four stay vanilla, out of the door pool and out of the logic. A save keeps the scope it started with (ADR 0007).
+- **Level scaling**: wild and trainer levels follow the badges held at the moment of the battle, not the map (option `scaling`, ADR 0008). Gym leaders play like vanilla's nth gym, where n is the badges held + 1; the league sits above the last gym's ace.
 - **Bridge**: the dev-only driver that exposes the running game's state and actions over a local socket. The MCP server wraps it for AI agents.
 - **Checkpoint**: a named Gen 2 save that the bridge writes and restores. It's the ordinary save file under another name (SAVE and CONTINUE), so it holds position, party, flags and the mod's state, but not a running script or battle.
 - **Import**: the engine's one-time ROM decode into a private cache. Only canonical US ROMs pass the SHA-1 check.

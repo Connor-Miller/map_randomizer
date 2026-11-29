@@ -1,0 +1,111 @@
+-- Optional integration test for level scaling: load mod/ through gen1recomp's
+-- headless Loader with the real Crystal tables, then call the real
+-- encounter.roll, encounter.fishing and trainer.party dispatch the battle
+-- code uses (src/world/gen2/World.lua, src/battle/gen2/Battle.lua), with a
+-- real Gen 2 Mon built the way Trainers.lua builds one.
+--
+--   cd ~/source/repos/gen1recomp && luajit ~/source/repos/map_randomizer/tests/engine_scaling_test.lua
+--
+-- No world is loaded, so mod.world:getFlag answers nothing: 0 badges.
+
+local REPO = ((debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or ".")) .. "/.."
+local Cache = dofile(REPO .. "/tools/lib/cache.lua")
+local f = io.open("src/mods/Loader.lua", "r")
+if not f then print("[skip] engine_scaling_test: run from the gen1recomp checkout"); os.exit(0) end
+f:close()
+
+package.path = "./?.lua;./?/init.lua;" .. package.path
+love = love or require("tests.love_stub")
+require("src.core.GameVersion").set("crystal")
+local FsIo = require("tests.fs_io")
+local Loader = require("src.mods.Loader")
+local Runtime = require("src.mods.Runtime")
+local Mon = require("src.battle.gen2.Mon")
+
+local ok, maps = pcall(Cache.load, "maps")
+if not ok then print("[skip] engine_scaling_test: " .. tostring(maps)); os.exit(0) end
+local data = { gen2Maps = maps, gen2Tilesets = Cache.load("tilesets"), pokemon = Cache.load("pokemon"),
+  gen2Encounters = Cache.load("encounters"), moves = Cache.load("moves"), items = Cache.load("items") }
+
+local failures = 0
+local function check(cond, msg)
+  if cond then print("ok   " .. msg) else failures = failures + 1; print("FAIL " .. msg) end
+end
+
+local inner = FsIo.new(".")
+if not inner.getInfo("mods/map_randomizer/manifest.json") then
+  print("[skip] engine_scaling_test: mods/map_randomizer is not linked into the engine checkout"); os.exit(0)
+end
+local fs = setmetatable({}, { __index = inner })
+function fs.getDirectoryItems(path)
+  if path == "mods" then return { "map_randomizer" } end
+  return inner.getDirectoryItems(path)
+end
+function fs.write() return true end
+
+local loader = Loader.new({ generation = 2, fs = fs })
+-- the callback layer reads species and moves from the live game's data
+loader.game = { data = data }
+local okLoad, err = pcall(loader.load, loader, data)
+check(okLoad and loader.mods.map_randomizer and loader.mods.map_randomizer.state == "loaded",
+  "map_randomizer loads (" .. tostring(err) .. ")")
+local exports = loader.exports.map_randomizer
+check(exports.scaling and exports.scaling.curve and exports.scaling.curve[0] == 4, "exports.scaling.curve published")
+check(exports.levelFor and exports.levelFor[0] and exports.levelFor[0].center == 4, "exports.levelFor published")
+
+-- trainer.party: Psychic Nathan (Ruins of Alph), GIRAFARIG Lv 26
+local function nathan()
+  local mon = Mon.new(data, "GIRAFARIG", 26, { dvs = { attack = 9, defense = 8, speed = 8, special = 8 } })
+  return { mon }
+end
+local party = nathan()
+local beforeMoves = {}
+for _, m in ipairs(party[1].moves or {}) do beforeMoves[#beforeMoves + 1] = tostring(type(m) == "table" and (m.id or m.move or m[1]) or m) end
+local out = Runtime.call("trainer.party", function(_, _, p) return p end, "PSYCHIC_T", "NATHAN", party)
+local mon = out[1]
+for _, m in ipairs(out) do Mon.refreshStats(m, data) end
+local moveNames = {}
+for _, m in ipairs(mon.moves or {}) do moveNames[#moveNames + 1] = tostring(type(m) == "table" and (m.id or m.move or m[1]) or m) end
+print("  Nathan before: GIRAFARIG 26 " .. table.concat(beforeMoves, ","))
+print(("  Nathan after:  %s %d %s hp %s/%s"):format(tostring(mon.species), mon.level, table.concat(moveNames, ","),
+  tostring(mon.hp), tostring(mon.maxHp)))
+check(mon.level == 5, "Lv 26 Girafarig at 0 badges comes out at the curve's trainer ace (5), got " .. tostring(mon.level))
+local psybeam = false
+for _, n in ipairs(moveNames) do if n == "PSYBEAM" or n == "AGILITY" or n == "BATON_PASS" or n == "CRUNCH" then psybeam = true end end
+check(not psybeam and #moveNames > 0, "no move above Lv 5 survives (" .. table.concat(moveNames, ",") .. ")")
+check(mon.hp == mon.maxHp, "full HP at the new level")
+
+-- a gym leader at 0 badges plays like the first gym (ace 9)
+local clair = {
+  Mon.new(data, "DRAGONAIR", 37, {}), Mon.new(data, "KINGDRA", 40, {}),
+}
+local outC = Runtime.call("trainer.party", function(_, _, p) return p end, "CLAIR", "CLAIR1", clair)
+for _, m in ipairs(outC) do Mon.refreshStats(m, data) end
+print(("  Clair at 0 badges: %s %d, %s %d"):format(tostring(outC[1].species), outC[1].level, tostring(outC[2].species), outC[2].level))
+check(outC[2].level == 9 and outC[1].level == 6, "Clair's team keeps its spread with the ace at 9")
+check(outC[1].species == "DRATINI" and outC[2].species == "HORSEA", "and devolves to fit (Dratini, Horsea)")
+
+-- encounter.roll: a Lv 26 wild roll at 0 badges lands in 4 +/- 2
+local lows, highs = 99, 0
+for _ = 1, 50 do
+  local enc = Runtime.call("encounter.roll", function() return { species = "GIRAFARIG", level = 26 } end, {},
+    { mapId = "ROUTE_36", terrain = "grass", kind = "wild", data = data })
+  if enc.level < lows then lows = enc.level end
+  if enc.level > highs then highs = enc.level end
+end
+check(lows >= 2 and highs <= 6, ("wild Lv 26 rolls land in 2..6 at 0 badges (saw %d..%d)"):format(lows, highs))
+local fish = Runtime.call("encounter.fishing", function() return { species = "GYARADOS", level = 40 } end, "SUPER_ROD",
+  "ROUTE_26", {}, { data = data })
+check(fish and fish.level <= 6 and fish.species == "MAGIKARP", ("a Lv 40 Gyarados on the line comes out a low Magikarp (%s %s)")
+  :format(tostring(fish and fish.species), tostring(fish and fish.level)))
+
+-- off: vanilla levels
+loader.modOptions.map_randomizer = { scaling = "off" }
+local vanilla = Runtime.call("trainer.party", function(_, _, p) return p end, "PSYCHIC_T", "NATHAN", nathan())
+check(vanilla[1].level == 26, "scaling off leaves Nathan at 26")
+local wildOff = Runtime.call("encounter.roll", function() return { species = "GIRAFARIG", level = 26 } end, {}, { data = data })
+check(wildOff.level == 26, "scaling off leaves wild levels alone")
+
+if Loader.endSession then pcall(Loader.endSession) end
+print(failures == 0 and "engine_scaling_test: all passed" or ("engine_scaling_test: " .. failures .. " failed"))
+os.exit(failures == 0 and 0 or 1)
