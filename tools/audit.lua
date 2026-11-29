@@ -2,6 +2,12 @@
 --
 --   luajit tools/audit.lua            every uncovered chokepoint
 --   luajit tools/audit.lua --all      include the ones the catalog covers
+--   luajit tools/audit.lua --groups   objects as the cart places them: every
+--                                     permanent object (no event flag) solid
+--                                     at once, then each event-flag group on
+--                                     top of that; reports the groups that
+--                                     split a map's exits (Route 30's battle
+--                                     demo is three objects in one column)
 --
 -- For each object (and each coord_event cell) it makes that cell solid and
 -- checks whether the map's exits (warp tiles and connection borders) fall
@@ -20,6 +26,7 @@ local Doors = require("logic.doors")
 local catalog = require("logic.catalog")
 
 local showAll = arg[1] == "--all"
+local groupsMode = arg[1] == "--groups"
 local flagNames = constants.eventFlagOrder or {}
 local function flagName(f)
   if not f or f == 65535 then return "-" end
@@ -68,8 +75,83 @@ local function signature(info, def)
   return count
 end
 
+-- directed: how many (entrance, exit) pairs are connected, walking with
+-- ledges one way. Entrances are warp arrivals and connected borders; exits
+-- are warp exit regions and connected borders.
+local function directed(info, def)
+  local adj = {}
+  for _, e in ipairs(info.edges) do
+    adj[e.from] = adj[e.from] or {}
+    table.insert(adj[e.from], e.to)
+  end
+  local entrances, exits = {}, {}
+  for i, list in pairs(info.exits) do if #list > 0 then exits[#exits + 1] = list end end
+  for i, list in pairs(info.arrivals) do if #list > 0 then entrances[#entrances + 1] = list end end
+  for side, list in pairs(info.borders) do
+    if def.connections and def.connections[side] and #list > 0 then
+      local rs = {}
+      for _, c in ipairs(list) do rs[#rs + 1] = c.region end
+      entrances[#entrances + 1] = rs
+      exits[#exits + 1] = rs
+    end
+  end
+  local count = 0
+  for _, ent in ipairs(entrances) do
+    local seen, queue, head = {}, {}, 1
+    for _, r in ipairs(ent) do if not seen[r] then seen[r] = true; queue[#queue + 1] = r end end
+    while head <= #queue do
+      local r = queue[head]; head = head + 1
+      for _, t in ipairs(adj[r] or {}) do if not seen[t] then seen[t] = true; queue[#queue + 1] = t end end
+    end
+    for _, ex in ipairs(exits) do
+      for _, r in ipairs(ex) do if seen[r] then count = count + 1; break end end
+    end
+  end
+  return count
+end
+
 local ids = Doors.sortedIds(maps)
 local found = 0
+if groupsMode then
+  signature = function(info, def) return -directed(info, def) end
+  for _, id in ipairs(ids) do
+    local def = maps[id]
+    local ts = tilesets[def.tileset]
+    local base = signature(Regions.build(def, ts), def)
+    local permanent, groups, order = {}, {}, {}
+    for _, o in ipairs(def.objects or {}) do
+      local key = id .. ":" .. o.x .. "," .. o.y
+      if not catalog.objectRules[o.sprite] and not covered[key] then
+        if not o.eventFlag or o.eventFlag == 65535 then
+          permanent[#permanent + 1] = { x = o.x, y = o.y }
+        else
+          local f = flagName(o.eventFlag)
+          if not groups[f] then groups[f] = {}; order[#order + 1] = f end
+          table.insert(groups[f], { x = o.x, y = o.y })
+        end
+      end
+    end
+    local withPermanent = signature(Regions.build(def, ts, nil, permanent), def)
+    if withPermanent > base then
+      found = found + 1
+      print(("%-36s permanent objects split the exits (%d -> %d)"):format(id, base, withPermanent))
+    end
+    table.sort(order)
+    for _, f in ipairs(order) do
+      local solid = {}
+      for _, c in ipairs(permanent) do solid[#solid + 1] = c end
+      local cellsText = {}
+      for _, c in ipairs(groups[f]) do solid[#solid + 1] = c; cellsText[#cellsText + 1] = c.x .. "," .. c.y end
+      local after = signature(Regions.build(def, ts, nil, solid), def)
+      if after > withPermanent then
+        found = found + 1
+        print(("%-36s %-48s (%s) splits the exits (%d -> %d)"):format(id, f, table.concat(cellsText, " "), withPermanent, after))
+      end
+    end
+  end
+  print(found .. " object groups split exits")
+  os.exit(0)
+end
 for _, id in ipairs(ids) do
   local def = maps[id]
   local ts = tilesets[def.tileset]

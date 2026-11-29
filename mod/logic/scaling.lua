@@ -209,38 +209,7 @@ function Scaling.wild(species, level, k, rng, pokemon)
   local s = Scaling.WILD_SPREAD
   local lv = c + (rng and rng(-s, s) or 0)
   lv = clamp(lv, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
-  -- The band any wild roll lands in at k badges.
-function Scaling.wildBand(k)
-  local c = Scaling.CURVE[badgeIndex(k)]
-  return { center = c, min = math.max(Scaling.MIN_LEVEL, c - Scaling.WILD_SPREAD),
-    max = clamp(c + Scaling.WILD_SPREAD, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL) }
-end
-
--- Deterministic previews (see the header).
-function Scaling.preview(kind, classId, party, k, pokemon)
-  if kind == "wild" then
-    local band = Scaling.wildBand(k)
-    local out, seen = {}, {}
-    for _, row in ipairs(party or {}) do
-      local sp = row.species and Scaling.fitSpecies(row.species, band.center, pokemon)
-      if sp and not seen[sp] then
-        seen[sp] = true
-        out[#out + 1] = { species = sp, min = band.min, max = band.max }
-      end
-    end
-    return out
-  end
-  local rows = {}
-  for i, m in ipairs(party or {}) do rows[i] = { species = m.species, level = m.level, moves = m.moves or {} } end
-  local scaled = Scaling.party(classId, rows, k, pokemon)
-  local out = {}
-  for i, m in ipairs(scaled) do
-    out[i] = { species = m.species, level = m.level, moves = (party[i].moves or m.movesChanged) and m.moves or nil }
-  end
-  return out
-end
-
-return Scaling.fitSpecies(species, lv, pokemon), lv
+  return Scaling.fitSpecies(species, lv, pokemon), lv
 end
 
 -- The ace level a trainer class should field at k badges (k counts the
@@ -248,134 +217,10 @@ end
 -- counted against him).
 function Scaling.trainerAce(classId, k)
   k = badgeIndex(k)
-  if Scaling.GYM_LEADERS[classId] then -- The band any wild roll lands in at k badges.
-function Scaling.wildBand(k)
-  local c = Scaling.CURVE[badgeIndex(k)]
-  return { center = c, min = math.max(Scaling.MIN_LEVEL, c - Scaling.WILD_SPREAD),
-    max = clamp(c + Scaling.WILD_SPREAD, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL) }
-end
-
--- Deterministic previews (see the header).
-function Scaling.preview(kind, classId, party, k, pokemon)
-  if kind == "wild" then
-    local band = Scaling.wildBand(k)
-    local out, seen = {}, {}
-    for _, row in ipairs(party or {}) do
-      local sp = row.species and Scaling.fitSpecies(row.species, band.center, pokemon)
-      if sp and not seen[sp] then
-        seen[sp] = true
-        out[#out + 1] = { species = sp, min = band.min, max = band.max }
-      end
-    end
-    return out
-  end
-  local rows = {}
-  for i, m in ipairs(party or {}) do rows[i] = { species = m.species, level = m.level, moves = m.moves or {} } end
-  local scaled = Scaling.party(classId, rows, k, pokemon)
-  local out = {}
-  for i, m in ipairs(scaled) do
-    out[i] = { species = m.species, level = m.level, moves = (party[i].moves or m.movesChanged) and m.moves or nil }
-  end
-  return out
-end
-
-return Scaling.GYM_ACES[math.min(k + 1, 16)], "gym" end
-  if Scaling.LEAGUE[classId] then -- The band any wild roll lands in at k badges.
-function Scaling.wildBand(k)
-  local c = Scaling.CURVE[badgeIndex(k)]
-  return { center = c, min = math.max(Scaling.MIN_LEVEL, c - Scaling.WILD_SPREAD),
-    max = clamp(c + Scaling.WILD_SPREAD, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL) }
-end
-
--- Deterministic previews (see the header).
-function Scaling.preview(kind, classId, party, k, pokemon)
-  if kind == "wild" then
-    local band = Scaling.wildBand(k)
-    local out, seen = {}, {}
-    for _, row in ipairs(party or {}) do
-      local sp = row.species and Scaling.fitSpecies(row.species, band.center, pokemon)
-      if sp and not seen[sp] then
-        seen[sp] = true
-        out[#out + 1] = { species = sp, min = band.min, max = band.max }
-      end
-    end
-    return out
-  end
-  local rows = {}
-  for i, m in ipairs(party or {}) do rows[i] = { species = m.species, level = m.level, moves = m.moves or {} } end
-  local scaled = Scaling.party(classId, rows, k, pokemon)
-  local out = {}
-  for i, m in ipairs(scaled) do
-    out[i] = { species = m.species, level = m.level, moves = (party[i].moves or m.movesChanged) and m.moves or nil }
-  end
-  return out
-end
-
-return Scaling.GYM_ACES[math.max(k, 1)] + Scaling.LEAGUE[classId], "league" end
-  if Scaling.RIVALS[classId] then -- The band any wild roll lands in at k badges.
-function Scaling.wildBand(k)
-  local c = Scaling.CURVE[badgeIndex(k)]
-  return { center = c, min = math.max(Scaling.MIN_LEVEL, c - Scaling.WILD_SPREAD),
-    max = clamp(c + Scaling.WILD_SPREAD, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL) }
-end
-
--- Deterministic previews (see the header).
-function Scaling.preview(kind, classId, party, k, pokemon)
-  if kind == "wild" then
-    local band = Scaling.wildBand(k)
-    local out, seen = {}, {}
-    for _, row in ipairs(party or {}) do
-      local sp = row.species and Scaling.fitSpecies(row.species, band.center, pokemon)
-      if sp and not seen[sp] then
-        seen[sp] = true
-        out[#out + 1] = { species = sp, min = band.min, max = band.max }
-      end
-    end
-    return out
-  end
-  local rows = {}
-  for i, m in ipairs(party or {}) do rows[i] = { species = m.species, level = m.level, moves = m.moves or {} } end
-  local scaled = Scaling.party(classId, rows, k, pokemon)
-  local out = {}
-  for i, m in ipairs(scaled) do
-    out[i] = { species = m.species, level = m.level, moves = (party[i].moves or m.movesChanged) and m.moves or nil }
-  end
-  return out
-end
-
-return Scaling.CURVE[k] + Scaling.RIVAL_BONUS, "rival" end
-  -- The band any wild roll lands in at k badges.
-function Scaling.wildBand(k)
-  local c = Scaling.CURVE[badgeIndex(k)]
-  return { center = c, min = math.max(Scaling.MIN_LEVEL, c - Scaling.WILD_SPREAD),
-    max = clamp(c + Scaling.WILD_SPREAD, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL) }
-end
-
--- Deterministic previews (see the header).
-function Scaling.preview(kind, classId, party, k, pokemon)
-  if kind == "wild" then
-    local band = Scaling.wildBand(k)
-    local out, seen = {}, {}
-    for _, row in ipairs(party or {}) do
-      local sp = row.species and Scaling.fitSpecies(row.species, band.center, pokemon)
-      if sp and not seen[sp] then
-        seen[sp] = true
-        out[#out + 1] = { species = sp, min = band.min, max = band.max }
-      end
-    end
-    return out
-  end
-  local rows = {}
-  for i, m in ipairs(party or {}) do rows[i] = { species = m.species, level = m.level, moves = m.moves or {} } end
-  local scaled = Scaling.party(classId, rows, k, pokemon)
-  local out = {}
-  for i, m in ipairs(scaled) do
-    out[i] = { species = m.species, level = m.level, moves = (party[i].moves or m.movesChanged) and m.moves or nil }
-  end
-  return out
-end
-
-return Scaling.CURVE[k] + Scaling.TRAINER_BONUS, "trainer"
+  if Scaling.GYM_LEADERS[classId] then return Scaling.GYM_ACES[math.min(k + 1, 16)], "gym" end
+  if Scaling.LEAGUE[classId] then return Scaling.GYM_ACES[math.max(k, 1)] + Scaling.LEAGUE[classId], "league" end
+  if Scaling.RIVALS[classId] then return Scaling.CURVE[k] + Scaling.RIVAL_BONUS, "rival" end
+  return Scaling.CURVE[k] + Scaling.TRAINER_BONUS, "trainer"
 end
 
 -- A trainer party (list of { species, level, moves = { names } }) at k
@@ -406,7 +251,9 @@ function Scaling.wildBand(k)
     max = clamp(c + Scaling.WILD_SPREAD, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL) }
 end
 
--- Deterministic previews (see the header).
+-- Deterministic previews (see the header):
+--   Scaling.preview("trainer", classId, party, badges, pokemon)
+--   Scaling.preview("wild", nil, rows, badges, pokemon)
 function Scaling.preview(kind, classId, party, k, pokemon)
   if kind == "wild" then
     local band = Scaling.wildBand(k)

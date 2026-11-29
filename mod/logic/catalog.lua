@@ -199,6 +199,30 @@ obstacle("SLOWPOKE_WELL_B1F", { { 5, 2 } }, "CLEARED_SLOWPOKE_WELL", "slowpoke_w
 obstacle("OLIVINE_PORT", { { 7, 15 } }, "BEAT_ELITE_FOUR", "olivine_port_sailor")
 -- VermilionPort.asm VermilionPortWalkUpToShipScript turns you back without a ticket
 obstacle("VERMILION_PORT", { { 7, 11 } }, "SS_TICKET", "vermilion_port_gangway")
+-- Object gates found by `luajit tools/audit.lua --groups` (every permanent
+-- object solid, then each event-flag group): objects present at a new game
+-- (their flag is not in InitializeEventsScript) until a script sets the flag.
+-- Route30.asm: Joey's battle demo (Joey 5,26 and two Pokemon) stands in the
+-- west column until ElmAfterTheftScript (giving Elm the egg) sets
+-- EVENT_ROUTE_30_BATTLE. The east path stays open, so this only reroutes.
+obstacle("ROUTE_30", { { 5, 24 }, { 5, 25 }, { 5, 26 } }, "GAVE_EGG", "route30_battle_demo")
+-- AzaleaTown.asm AzaleaTownRocket2 (EVENT_SLOWPOKE_WELL_ROCKETS) until the well is cleared
+obstacle("AZALEA_TOWN", { { 10, 16 } }, "CLEARED_SLOWPOKE_WELL", "azalea_rocket_2")
+-- BlackthornCity.asm: the gramps blocks Dragon's Den until Clair is beaten
+-- (BlackthornGymClairScript), the super nerd blocks the gym until the Radio
+-- Tower is cleared (RadioTower5FRocketBossScript)
+obstacle("BLACKTHORN_CITY", { { 20, 2 } }, "BEAT_CLAIR", "blackthorn_gramps_dragons_den")
+obstacle("BLACKTHORN_CITY", { { 18, 12 } }, "CLEARED_RADIO_TOWER", "blackthorn_super_nerd_gym")
+-- MahoganyTown.asm: the pokefan blocks the gym until the hideout's electrodes
+-- fall (RocketBaseElectrodeScript)
+obstacle("MAHOGANY_TOWN", { { 6, 14 } }, "CLEARED_ROCKET_HIDEOUT", "mahogany_pokefan_gym")
+-- Route5.asm / Route6.asm: the pokefan blocks the Underground Path until the
+-- power is back (PowerPlantManager)
+obstacle("ROUTE_5", { { 17, 16 } }, "POWER_RESTORED", "route5_pokefan_underground")
+obstacle("ROUTE_6", { { 17, 4 } }, "POWER_RESTORED", "route6_pokefan_underground")
+-- WiseTriosRoom.asm WiseTriosRoomWiseTrioCallback: the first trio stands in the
+-- way unless you carry the Clear Bell (then the second trio, who do not block)
+obstacle("WISE_TRIOS_ROOM", { { 6, 2 }, { 6, 7 }, { 7, 5 } }, "CLEAR_BELL", "wise_trio_1")
 -- GoldenrodMagnetTrainStation.asm / SaffronMagnetTrainStation.asm officer in
 -- the turnstile: checks the Pass and EVENT_RESTORED_POWER_TO_KANTO
 obstacle("GOLDENROD_MAGNET_TRAIN_STATION", { { 9, 9 } }, { "PASS", "POWER_RESTORED" }, "goldenrod_train_officer")

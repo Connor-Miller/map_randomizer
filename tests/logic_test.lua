@@ -45,6 +45,29 @@ do
   check(tiles == 1312, "1312 warp tiles (got " .. tiles .. ")")
 end
 
+-- ------------------------------------------------------------ source hygiene
+section("source")
+do
+  -- a module function defined twice (or pasted inside another function body)
+  -- shadows silently; each `function M.name` must appear once per file
+  local pipe = io.popen('ls "' .. REPO .. '/mod/logic"')
+  for file in pipe:lines() do
+    if file:match("%.lua$") then
+      local seen = {}
+      local n = 0
+      for line in io.lines(REPO .. "/mod/logic/" .. file) do
+        n = n + 1
+        local name = line:match("^%s*function%s+([%w_]+%.[%w_.:]+)%s*%(")
+        if name then
+          check(not seen[name], ("%s: %s defined once (lines %s and %d)"):format(file, name, tostring(seen[name]), n))
+          seen[name] = seen[name] or n
+        end
+      end
+    end
+  end
+  pipe:close()
+end
+
 -- ------------------------------------------------------------ req
 section("requirements")
 do

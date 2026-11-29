@@ -40,12 +40,20 @@
   `exports.layoutSource` (`save` / `built`), `exports.logicVersion` (ADR 0007).
 
 ### Changed
+- Object gates from `tools/audit.lua --groups`: Route 30's battle demo
+  (until the egg), Azalea's second Rocket (until the well), Blackthorn's gramps
+  (Dragon's Den, until Clair) and super nerd (gym, until the Radio Tower),
+  Mahogany's gym pokefan (until the hideout), the Route 5/6 Underground Path
+  pokefans (until the power), the first Wise Trio (until the Clear Bell).
 - The Ruins of Alph chambers' pits open only after their Unown puzzle, and
   their walls stay shut (changeblock audit). The pool drops by 8 doors, so
   layouts for a given seed differ from earlier builds.
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- `logic/scaling.lua` defined `Scaling.preview` and `wildBand` six times, some
+  inside other functions' bodies; one definition each now, and a test fails on
+  any duplicate `function M.name` in `mod/logic`.
 - Water-to-water steps were tagged SURF, splitting every water cell into its
   own region; cross-map steps now respect side-wall arms (Cinnabar's cliffs);
   the Ecruteak Gym gate no longer has a way round it.
