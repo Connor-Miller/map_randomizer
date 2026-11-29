@@ -27,7 +27,8 @@ A gen1recomp mod that randomizes where warps lead in the Gen 2 games (Gold, Silv
 - **Static battle**: a scripted wild battle (`loadwildmon`): Suicune, Sudowoodo, the Red Gyarados, Lugia, Ho-Oh, the Rocket Base Electrodes and traps. It keeps its species and scales with the badges held: a legendary to the next gym's ace, anything else to the curve + 4. A **forced** one starts without the player choosing it (ADR 0010).
 - **Scene guard**: a scene or coord event the mod holds back until a flag allows it, because reaching it early through a shuffled door breaks the story (Tin Tower's Suicune until the Clear Bell, Radio Tower 5F until the takeover; ADR 0010).
 - **Manual step**: something the logic treats as free once reached, but a driver cannot do by walking (an Unown puzzle, the Goldenrod switches). It's named in the catalog (`manual = true`) and queried with `mod/logic/manual.lua`.
-- **Whiteout landing**: where a blackout puts the player. While the mod is on, that's inside the last Pokémon Center entered, or home before any (ADR 0009).
+- **Whiteout landing**: where a blackout puts the player. While the mod is on, that's inside the last safe respawn entered, or home before any (ADR 0009).
+- **Safe respawn**: a Pokémon Center the anti-strand proof shows walks home without blacking out (`exports.safeCenters`). Healing at any other Center doesn't move the whiteout landing (ADR 0009 amendment).
 - **Bridge**: the dev-only driver that exposes the running game's state and actions over a local socket. The MCP server wraps it for AI agents.
 - **Checkpoint**: a named Gen 2 save that the bridge writes and restores. It's the ordinary save file under another name (SAVE and CONTINUE), so it holds position, party, flags and the mod's state, but not a running script or battle.
 - **Import**: the engine's one-time ROM decode into a private cache. Only canonical US ROMs pass the SHA-1 check.

@@ -29,7 +29,10 @@
 -- move's own requirement.
 --
 -- Two ways back need no walking: blacking out (where wild battles happen and
--- the player has a party) and Fly (outdoors, with FLY); see `escapes`.
+-- the player has a party; it lands on a safe Center or home) and Fly
+-- (outdoors, with FLY); see `escapes`. `safeCenters` in the result lists the
+-- Centers that walk home without blacking out; the mod only remembers those
+-- as the whiteout landing (ADR 0009).
 --
 -- Limits: conservative. It rejects a layout when the way back needs one of
 -- several alternatives no single name pins down, even if every real player
@@ -131,6 +134,9 @@ local function necessaryTable(world, result)
   return missing
 end
 
+-- for tools and tests: node -> the names any player standing there holds
+Strand.necessary = necessaryTable
+
 -- from `from`, under state `has` (none gates closed), walking and collecting
 -- key areas on the way, does the player reach a node in `target`?
 local function canReach(world, adj, from, target, has, mode)
@@ -213,7 +219,8 @@ local function windowNames(world, adj)
 end
 
 -- Returns { ok, strandings = n, checkedRegions = n, checkedEdges = n,
---           forced = { ... }, failures = { { node, why } } }.
+--           forced = { ... }, failures = { { node, why } },
+--           safeCenters = { map ids, sorted } }.
 function Strand.check(world, result, opts)
   opts = opts or {}
   local adj = result.adj
@@ -271,23 +278,25 @@ function Strand.check(world, result, opts)
     end
     return has, skey
   end
-  -- Ways back that need no walking, both sound by the same induction (the
-  -- player was at the landing spot earlier, when the claim already held):
+  -- Ways back that need no walking:
   --   blackout: wild battles here and a party (STARTER) -> respawn inside
-  --             the last Pokemon Center entered, or at home (the mod's
-  --             world.blacked_out handler makes the engine do exactly that,
-  --             ADR 0009; the engine alone would land on a spawn row or a
-  --             route's first warp, which may never have been visited)
+  --             the last SAFE Pokemon Center entered, or at home. A Center is
+  --             safe when it is proven to get back to the start without
+  --             blacking out (phase 1 below), and the mod only remembers safe
+  --             ones (ADR 0009). So the landing always walks home, whatever
+  --             Center the player healed at last. (Counting any Center was
+  --             circular: a Center in a cut-off area "escaped" by blacking out
+  --             into itself.)
   --   Fly:      outdoors with FLY -> New Bark Town (its fly point is set at
   --             the start)
-  local function escapes(n, has)
-    if world.wildNodes[n] and has.STARTER then return true end
+  local function escapes(n, has, blackout)
+    if blackout and world.wildNodes[n] and has.STARTER then return true end
     if world.outdoorNodes[n] and has.FLY then return true end
     return false
   end
-  local function returns(n, names, mode)
+  local function returns(n, names, mode, blackout)
     local has, skey = stateFor(names)
-    if escapes(n, has) then return true end
+    if escapes(n, has, blackout) then return true end
     local ck = mode .. "|" .. skey
     local back = backCache[ck]
     if not back then
@@ -310,50 +319,82 @@ function Strand.check(world, result, opts)
   -- safe region, or if every used edge into it leads back to its source or to
   -- a safe region under that edge's names. Sound: anyone standing on a safe
   -- region holds that region's necessary names, so its guarantee applies.
+  -- Phase 1 runs without the blackout escape and without the per-edge rule:
+  -- what it proves walks (or flies) home outright, so a Center it proves is a
+  -- safe respawn. Phase 2 adds both (the blackout lands on a safe Center or
+  -- home) and grows the same set further.
   local nodes = {}
   for n in pairs(result.reached) do nodes[#nodes + 1] = n end
   table.sort(nodes)
   local safe, modes = {}, {}
   for _, s0 in ipairs(world.start) do safe[s0] = true end
   local checked, edgeChecks = 0, 0
-  for _, n in ipairs(nodes) do
-    checked = checked + 1
-    modes[n] = modeFor(n)
-    if returns(n, namesAt({ missing[n] or {} }), modes[n]) then safe[n] = true end
-  end
-  local lastFail = {}
-  local changed = true
-  while changed do
-    changed = false
+  for _, n in ipairs(nodes) do modes[n] = modeFor(n) end
+  local lastFail, walkTried = {}, {}
+  local function grow(blackout)
     for _, n in ipairs(nodes) do
       if not safe[n] then
-        local mode = modes[n]
-        local has = stateFor(namesAt({ missing[n] or {} }))
-        if canReach(world, adj, { n }, safe, has, mode) then
-          safe[n] = true; changed = true
-        else
-          local ok, any = true, false
-          for _, e in ipairs(rev[n] or {}) do
-            local a = e.to
-            if a ~= n and result.reached[a] and Req.eval(e.req, result.has) then
-              any = true
-              edgeChecks = edgeChecks + 1
-              local hasE = stateFor(namesAt({ missing[n] or {}, missing[a] or {}, Req.definite(e.req) }))
-              local tset = { [a] = true }
-              for k in pairs(safe) do tset[k] = true end
-              if not (escapes(n, hasE) or canReach(world, adj, { n }, tset, hasE, mode)) then
-                ok = false
-                lastFail[n] = "entered from " .. Strand.node(world, a) .. " [" .. Req.show(e.req) ..
-                  "], cannot get back there or to a safe region"
-                break
+        local names = namesAt({ missing[n] or {} })
+        if blackout and escapes(n, stateFor(names), true) then
+          safe[n] = true
+        elseif not walkTried[n] then
+          walkTried[n] = true
+          checked = checked + 1
+          if returns(n, names, modes[n], false) then safe[n] = true end
+        end
+      end
+    end
+    local changed = true
+    while changed do
+      changed = false
+      for _, n in ipairs(nodes) do
+        if not safe[n] then
+          local mode = modes[n]
+          local has = stateFor(namesAt({ missing[n] or {} }))
+          if canReach(world, adj, { n }, safe, has, mode) then
+            safe[n] = true; changed = true
+          elseif blackout then
+            -- the per-edge rule leans on the player's own trajectory: the
+            -- source was safe for them, by any means, blackout included. So
+            -- it may not prove a Center safe in phase 1 (a cut-off area
+            -- entered over a one-way edge is "safe" only by blacking out).
+            local ok, any = true, false
+            for _, e in ipairs(rev[n] or {}) do
+              local a = e.to
+              if a ~= n and result.reached[a] and Req.eval(e.req, result.has) then
+                any = true
+                edgeChecks = edgeChecks + 1
+                local hasE = stateFor(namesAt({ missing[n] or {}, missing[a] or {}, Req.definite(e.req) }))
+                local tset = { [a] = true }
+                for k in pairs(safe) do tset[k] = true end
+                if not (escapes(n, hasE, blackout) or canReach(world, adj, { n }, tset, hasE, mode)) then
+                  ok = false
+                  lastFail[n] = "entered from " .. Strand.node(world, a) .. " [" .. Req.show(e.req) ..
+                    "], cannot get back there or to a safe region"
+                  break
+                end
               end
             end
+            if ok and any then safe[n] = true; changed = true end
           end
-          if ok and any then safe[n] = true; changed = true end
         end
       end
     end
   end
+  -- a Center is a safe respawn when every node its whiteout lands on is safe
+  -- without blacking out. opts.noSafeCenters skips phase 1 (the seed search
+  -- only needs ok; phase 2 alone reaches the same fixpoint)
+  local safeCenters
+  if not opts.noSafeCenters then
+    grow(false)
+    safeCenters = {}
+    for _, c in ipairs(world.centers or {}) do
+      local ok = #c.nodes > 0
+      for _, n in ipairs(c.nodes) do if not safe[n] then ok = false end end
+      if ok then safeCenters[#safeCenters + 1] = c.map end
+    end
+  end
+  grow(true)
   local failures = {}
   for _, n in ipairs(nodes) do
     if not safe[n] then
@@ -380,7 +421,7 @@ function Strand.check(world, result, opts)
             local hasF = stateFor(namesAt({ missing[a] or {}, Req.definite(f.req) }))
             local tset = { [a] = true }
             for k in pairs(safe) do tset[k] = true end
-            local ok = escapes(t, hasF) or canReach(world, adj, { t }, tset, hasF, modeFor(t))
+            local ok = escapes(t, hasF, true) or canReach(world, adj, { t }, tset, hasF, modeFor(t))
             forced[#forced + 1] = { id = f.id, from = a, to = t, ok = ok }
             if not ok then
               failures[#failures + 1] = { node = t, why = "forced move " .. f.id .. " lands where the start is out of reach" }
@@ -394,7 +435,7 @@ function Strand.check(world, result, opts)
   local states = 0
   for _ in pairs(backCache) do states = states + 1 end
   return { ok = #failures == 0, strandings = #failures, checkedRegions = checked, checkedEdges = edgeChecks,
-    forced = forced, failures = failures, distinctStates = states }
+    forced = forced, failures = failures, distinctStates = states, safeCenters = safeCenters }
 end
 
 -- "MAP.rN" for reports

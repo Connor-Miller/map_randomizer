@@ -47,7 +47,7 @@ function Seed.try(world, derived, opts)
   if not layout then return nil, { beatable = false, reason = "shuffle: " .. why } end
   local result = Logic.run(world, layout)
   if result.beatable and not (opts and opts.noStrandCheck) then
-    local strand = Strand.check(world, result, { stopAtFirst = true })
+    local strand = Strand.check(world, result, { stopAtFirst = true, noSafeCenters = true })
     result.strand = strand
     result.strandings = strand.strandings
     if not strand.ok then

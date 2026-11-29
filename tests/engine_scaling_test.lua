@@ -135,6 +135,23 @@ if okWorld2 and World2.startScriptedBattle then
     ("World:startScriptedBattle builds a Lv 9 Suicune (hp %s)"):format(tostring(built and built.maxHp)))
 end
 
+-- scene fix: Route 43 Gate's shakedown steps the player down (PlayerStepsIn)
+-- when they face down; from the bottom warps that leaves the map at (4,8)
+local function gateStep(y)
+  loader.game.world = { map = { id = "ROUTE_43_GATE" }, player = { cellX = 4, cellY = y, facing = "down" } }
+  local moved = false
+  local vm = Vm.new({ shake = { { op = "applymovement", object = 0, movement = "in" }, { op = "end" } },
+    movements = { ["in"] = { 0x04 } } }, {}, nil, {
+    applyMovement = function(_, _, done) moved = true; done() end,
+    mapId = function() return "ROUTE_43_GATE" end,
+  })
+  vm:start("shake")
+  loader.game.world = nil
+  return moved
+end
+check(gateStep(7) == false, "Route 43 Gate: no step-in from the bottom warps (it would leave the map)")
+check(gateStep(0) == true, "Route 43 Gate: the step-in still runs from the top warps")
+
 -- off: vanilla levels
 loader.modOptions.map_randomizer = { scaling = "off" }
 local offFought = runStatic("SUICUNE", 40)
@@ -144,13 +161,39 @@ check(vanilla[1].level == 26, "scaling off leaves Nathan at 26")
 local wildOff = Runtime.call("encounter.roll", function() return { species = "GIRAFARIG", level = 26 } end, {}, { data = data })
 check(wildOff.level == 26, "scaling off leaves wild levels alone")
 
--- whiteouts (ADR 0009): the last Pokemon Center entered wins over the
--- engine's stored outdoor map and over blackoutmod
-Runtime.emit("map.entered", { mapId = "VIOLET_POKECENTER_1F" })
-Runtime.emit("map.entered", { mapId = "ROUTE_36" })
+-- whiteouts (ADR 0009): the last SAFE Pokemon Center entered wins over the
+-- engine's stored outdoor map and over blackoutmod. Johto seed 12345, the
+-- segment 3 stranding: the player dropped off the Ruins ledge (12,30) before
+-- talking to Kurt, healed at Olivine's Center inside the cut-off area, and a
+-- whiteout landed there with Kurt out of reach. Olivine's Center is not a
+-- safe respawn on this seed, so healing there must not move the landing.
+loader.modOptions.map_randomizer = { scaling = "off", seed = 12345, scope = "johto" }
+do
+  local w1 = maps.ROUTE_30.warps[1]
+  Runtime.call("warp.destination", function(m, x, y) return m, x, y end, w1.destMap, 0, 0,
+    { warp = w1, maps = maps, data = data })
+end
+local safeSet = {}
+for _, id in ipairs(exports.safeCenters or {}) do safeSet[id] = true end
+check(exports.seed == 12345 and exports.scope == "johto", "johto seed 12345 is built (" .. tostring(exports.seed) .. ")")
+check(safeSet.AZALEA_POKECENTER_1F and not safeSet.OLIVINE_POKECENTER_1F,
+  "exports.safeCenters: Azalea's Center is a safe respawn, Olivine's (cut off) is not (" ..
+  table.concat(exports.safeCenters or {}, ",") .. ")")
+-- no safe Center yet: the drop, a heal at Olivine, a whiteout -> home
+Runtime.emit("map.entered", { mapId = "RUINS_OF_ALPH_OUTSIDE" })
+Runtime.emit("map.entered", { mapId = "OLIVINE_POKECENTER_1F" })
+check(exports.unsafeCenter == "OLIVINE_POKECENTER_1F", "healing at Olivine's Center is reported as not moving the respawn")
+local cut = { blackoutMap = "OLIVINE_CITY" }
+Runtime.emit("world.blacked_out", { save = cut })
+check(cut.blackoutMap == nil and exports.lastWhiteout == "home",
+  "drop, heal in the cut-off area, whiteout: the player goes home, not to Olivine (" .. tostring(cut.blackoutMap) .. ")")
+-- a safe Center, then the unsafe one: the safe one is kept
+Runtime.emit("map.entered", { mapId = "AZALEA_POKECENTER_1F" })
+Runtime.emit("map.entered", { mapId = "ROUTE_33" })
+Runtime.emit("map.entered", { mapId = "OLIVINE_POKECENTER_1F" })
 local save = { blackoutMap = "ROUTE_36" }
 Runtime.emit("world.blacked_out", { save = save })
-check(save.blackoutMap == "VIOLET_POKECENTER_1F", "a whiteout points at the last Center entered (" ..
+check(save.blackoutMap == "AZALEA_POKECENTER_1F", "a whiteout lands in the last safe Center, Azalea's (" ..
   tostring(save.blackoutMap) .. ")")
 -- the engine's own healPoint then lands inside it, on its first warp (the exit mat)
 local okWorld, World = pcall(require, "src.world.gen2.World")
@@ -158,8 +201,8 @@ if okWorld and World.healPoint then
   local fake = { maps = maps, game = { save = save },
     landmarks = Cache.load("landmarks") }
   local target = World.healPoint(fake)
-  local w1 = maps.VIOLET_POKECENTER_1F.warps[1]
-  check(target and target.map == "VIOLET_POKECENTER_1F" and target.x == w1.x and target.y == w1.y,
+  local w1 = maps.AZALEA_POKECENTER_1F.warps[1]
+  check(target and target.map == "AZALEA_POKECENTER_1F" and target.x == w1.x and target.y == w1.y,
     ("World.healPoint lands inside the Center at its exit mat (%s %s,%s)"):format(tostring(target and target.map),
       tostring(target and target.x), tostring(target and target.y)))
   local fresh = { blackoutMap = "CHERRYGROVE_CITY" }

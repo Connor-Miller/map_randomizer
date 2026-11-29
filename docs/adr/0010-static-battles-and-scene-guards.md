@@ -77,6 +77,8 @@ Date: 2026-11-29 · Status: accepted
 | Goldenrod Underground rival (scene 0) before Burned Tower | (c) It sets `EVENT_RIVAL_BURNED_TOWER` and arms Burned Tower's rival scene. The rival sprite is hidden, but the coord event still battles and opens the hole: the engine's `beginMovement` skips a missing object. | None. |
 | Victory Road, Mt. Moon, Azalea and Burned Tower rivals | (a) Trainer battles, scaled by `trainer.party`. A loss whiteouts to the last Center (ADR 0009). | None. |
 | Rocket Base B1F exploding traps (coord, once each) | (a) A no-escape `BATTLETYPE_TRAP`. | Scaled; listed as forced. |
+| Route 43 Gate Rocket toll (scene 0, branch by VAR_FACING) | (d) Facing down on the bottom warps, `PlayerStepsIn` walks the player off the 10x8 map to (4,8). Pressing up walks back in, so it is not a strand. | **Scene fix** (`catalog.sceneFixes`): that step is skipped on row 7. |
+| Rivals out of order (Underground before Cherrygrove or Burned Tower) | (c) Only dialogue ("you beat me before"), the Underground rival arming Burned Tower's rival scene, and skipping the Eusine walk-on. Each battle picks its team from the starter flags, and no grant depends on the order. | None. |
 | Route 29 tutorial, Cherrygrove rival, Cianwood Suicune, Rocket B2F/B3F bosses, Lance's room | Armed by the story step before them, not by the map. | None. |
 | Push-back coord events (New Bark teacher, Route 32 cooltrainer, Rage Candy Bar merchant) | (d) They lock the player out of a passage. | Already catalog obstacles. |
 | Elm's lab, Mr. Pokémon, Elite Four rooms, ports, Fast Ship, Ecruteak Gym | (d) Teleport or lock. | Already a vanilla start, key areas, script edges or forced edges (ADR 0005). |

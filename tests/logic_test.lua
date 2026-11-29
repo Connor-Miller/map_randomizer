@@ -410,6 +410,103 @@ do
   end
 end
 
+-- ------------------------------------------------------------ solved checks
+section("manual solved checks and talk blockers")
+do
+  local Manual = require("logic.manual")
+  local w = Seed.world(maps, tilesets, Cache.worldData())
+  local function flags(doors, extra)
+    local set = {}
+    for _, d in ipairs(doors) do set["EVENT_DOOR_" .. d .. "_OPEN"] = true end
+    for k in pairs(extra or {}) do set[k] = true end
+    return function(name) return set[name] == true end
+  end
+  -- switch 3, 2, 1 from all off opens 3,5,6,8,9,11 (positions 3, 5, 6)
+  check(Manual.solved(w, "UG_SWITCHES", flags({ 3, 5, 6, 8, 9, 11 })) == true, "switches 3,2,1: the warehouse path is open")
+  check(Manual.solved(w, "UG_SWITCHES", flags({})) == false, "all shutters shut: not solved")
+  -- switch 1 alone (position 1) opens 1,7,10; switch 3 alone opens 3,7,10
+  check(Manual.solved(w, "UG_SWITCHES", flags({ 1, 7, 10 })) == false, "switch 1 alone: not solved")
+  check(Manual.solved(w, "UG_SWITCHES", flags({ 3, 7, 10 })) == false, "switch 3 alone: not solved")
+  local steps = {}
+  for _, s in ipairs(Manual.steps(w)) do steps[s.id] = s end
+  local seq = steps.UG_SWITCHES and steps.UG_SWITCHES.sequence
+  check(seq and seq[1].flag == "EVENT_SWITCH_3" and seq[2].flag == "EVENT_SWITCH_2" and seq[3].flag == "EVENT_SWITCH_1"
+    and seq[1].x == 2 and seq[3].x == 16, "the switch sequence is 3 (2,1), 2 (10,1), 1 (16,1)")
+  check(Manual.solved(w, "UNOWN_PUZZLE_KABUTO", flags({}, { EVENT_SOLVED_KABUTO_PUZZLE = true })) == true
+    and Manual.solved(w, "UNOWN_PUZZLE_KABUTO", flags({})) == false, "an Unown puzzle is solved by its EVENT_SOLVED flag")
+  check(Manual.solved(w, "NOPE", flags({})) == nil, "unknown step: nil")
+  local tb = Manual.talkBlockers(w, "BURNED_TOWER_B1F")
+  check(#tb == 1 and tb[1].x == 10 and tb[1].y == 12 and tb[1].gone == "EVENT_EUSINE_IN_BURNED_TOWER",
+    "Eusine blocks Burned Tower B1F (10,12) until talked to")
+  -- the logic counts his cell as open: the ladder side is reached from the beasts' floor
+  local same = false
+  local a, b = w.nodesAt("BURNED_TOWER_B1F", 10, 11), w.nodesAt("BURNED_TOWER_B1F", 10, 13)
+  for _, x in ipairs(a) do for _, y in ipairs(b) do if x == y then same = true end end end
+  check(same, "Eusine's passage is one region in the logic (talking clears it)")
+end
+
+-- ------------------------------------------------------------ safe Centers
+section("safe respawns")
+do
+  -- vanilla: every Center walks home
+  local wv = Seed.world(maps, tilesets, Cache.worldData())
+  local rv = Logic.run(wv, World.vanillaLayout(wv))
+  local sv = Strand.check(wv, rv)
+  check(#sv.safeCenters == #wv.centers and #wv.centers == 22, ("vanilla: all %d Centers are safe respawns (%d)")
+    :format(#wv.centers, #sv.safeCenters))
+  for _, c in ipairs(wv.centers) do check(c.map ~= "POKECENTER_2F", "the shared 2F is not a Center") end
+  -- johto seed 12345, segment 3: the Ruins drop (12,30) before Kurt, a heal
+  -- at Olivine's Center in the cut-off area, a whiteout
+  local wd = Cache.worldData()
+  wd.scope = "johto"
+  local wj = Seed.world(maps, tilesets, wd)
+  local derived, layout, proof = Seed.beatable(wj, 12345)
+  local r = Logic.run(wj, layout)
+  local miss = Strand.necessary(wj, r)
+  local set = {}
+  for _, id in ipairs(proof.strand.safeCenters) do set[id] = true end
+  check(not set.OLIVINE_POKECENTER_1F, "johto 12345: Olivine's Center (cut off before Kurt) is not a safe respawn")
+  -- independent check: every safe Center walks home (collecting key areas)
+  -- under the names anyone standing there holds, and Olivine's does not
+  local function walksHome(map)
+    for _, c in ipairs(wj.centers) do
+      if c.map == map then
+        local has = {}
+        for _, g in ipairs(wj.catalog.initial or {}) do has[g] = true end
+        for _, g in ipairs(miss[c.nodes[1]] or {}) do has[g] = true end
+        Req.derive(has, wj.derived, wj.derivedOrder)
+        local seen, q, h = { [c.nodes[1]] = true }, { c.nodes[1] }, 1
+        local grew = true
+        while grew do
+          while h <= #q do
+            local x = q[h]; h = h + 1
+            for _, e in ipairs(r.adj[x] or {}) do
+              if not seen[e.to] and Req.eval(e.req, has, "strict") then seen[e.to] = true; q[#q + 1] = e.to end
+            end
+          end
+          grew = false
+          for _, k in ipairs(wj.keyAreas) do
+            if Req.eval(k.req, has, "strict") then
+              for _, n in ipairs(k.nodes) do
+                if seen[n] then
+                  for _, g in ipairs(k.grants) do if not has[g] then has[g] = true; grew = true end end
+                  break
+                end
+              end
+            end
+          end
+          if grew then Req.derive(has, wj.derived, wj.derivedOrder); h = 1 end
+        end
+        for _, s in ipairs(wj.start) do if seen[s] then return true end end
+        return false
+      end
+    end
+  end
+  for id in pairs(set) do check(walksHome(id), "johto 12345: safe Center " .. id .. " walks home") end
+  check(not walksHome("OLIVINE_POKECENTER_1F"), "johto 12345: from Olivine's Center the start is out of reach on foot")
+  check(proof.strandings == 0, "johto 12345 still strands nowhere: the cut-off area escapes by a whiteout home")
+end
+
 -- ------------------------------------------------------------ johto scope
 section("scope johto")
 do

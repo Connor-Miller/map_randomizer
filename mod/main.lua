@@ -195,6 +195,27 @@ return function(mod)
     publishCompletion(scope)
   end
 
+  -- The Pokemon Centers a whiteout may land in (ADR 0009): the ones the
+  -- anti-strand proof shows walk home without blacking out
+  -- (logic/strand.lua, safeCenters). A stored layout gets them from its own
+  -- sweep, so they always match the layout in play.
+  local function publishSafeCenters(world, layout, proof)
+    local list = proof and proof.strand and proof.strand.safeCenters
+    if not list then
+      local ok, got = pcall(function()
+        local r = modRequire("logic.logic").run(world, layout)
+        return modRequire("logic.strand").check(world, r).safeCenters
+      end)
+      if ok then list = got else mod.log:warn("safe Centers not computed: %s", tostring(got)) end
+    end
+    state.safeCenters = {}
+    exports.safeCenters = {}
+    for i, id in ipairs(list or {}) do
+      state.safeCenters[id] = true
+      exports.safeCenters[i] = id
+    end
+  end
+
   local function buildLayout()
     local input, scope = wantedConfig()
     local saved = storedLayout()
@@ -215,6 +236,7 @@ return function(mod)
         local layout = bothWays(saved.layout)
         state.layout, state.key = layout, key
         publish(world, input, scope, saved.derived, layout, "save", nil, nil)
+        publishSafeCenters(world, layout, nil)
         exports.logicVersion = saved.logicVersion
         mod.log:info("seed %d (%s): stored layout from build %s", input, scope, tostring(saved.logicVersion))
         return layout, world
@@ -236,6 +258,7 @@ return function(mod)
     mod.save:set("savedLayout", { seed = input, derived = derived, scope = scope,
       logicVersion = Seed.LOGIC_VERSION, layout = oneWay })
     publish(world, input, scope, derived, layout, "built", Seed.summary(world, proof), proof.attempts)
+    publishSafeCenters(world, layout, proof)
     exports.logicVersion = Seed.LOGIC_VERSION
     if exports.layoutWarning then exports.status = "ready (" .. exports.layoutWarning .. ")" end
     mod.log:info("seed %d (%s) -> %d (%d attempts, %d spheres)", input, scope, derived, proof.attempts,
@@ -374,7 +397,7 @@ return function(mod)
       if type(def) == "table" and def.index == n then return id end
     end
   end
-  exports.guards = {}
+  exports.guards, exports.sceneFixes = {}, {}
   mod.hooks:wrap("script.command", function(next, ctx, name, args, cmd)
     if not state.failed then
       local keys = ctx and ctx.scriptKey ~= nil and guardsByKey()
@@ -382,6 +405,17 @@ return function(mod)
       if g and mod.world and Forced.guardHolds(g, getFlag) then
         exports.guards[g.id] = (exports.guards[g.id] or 0) + 1
         return "end"
+      end
+    end
+    if ctx and ctx.mapId and type(cmd) == "table" and mod.world then
+      for _, fix in ipairs(Catalog.sceneFixes or {}) do
+        if fix.map == ctx.mapId and fix.command == name and (fix.object == nil or cmd.object == fix.object) then
+          local here = mod.world:current()
+          if here and (fix.skipAt.x == nil or here.x == fix.skipAt.x) and (fix.skipAt.y == nil or here.y == fix.skipAt.y) then
+            exports.sceneFixes[fix.id] = (exports.sceneFixes[fix.id] or 0) + 1
+            return nil
+          end
+        end
       end
     end
     if name == "loadwildmon" and type(cmd) == "table" and cmd.level and scalingOn() then
@@ -410,30 +444,37 @@ return function(mod)
   -- spawn row (a town) or its first warp tile (a route), else at home. With
   -- shuffled doors that can be a part of a town or route the player never
   -- stood in, which the anti-strand rule cannot rely on. So the mod keeps the
-  -- last Pokemon Center 1F the player entered (per save) and, as the whiteout
-  -- is announced (world.blacked_out, emitted before the warp reads
+  -- last SAFE Pokemon Center 1F the player entered (per save; safe = proven
+  -- to walk home without blacking out, exports.safeCenters) and, as the
+  -- whiteout is announced (world.blacked_out, emitted before the warp reads
   -- healPoint), points the engine's blackoutMap at it. A map that is not a
   -- spawn row lands on its own first warp: the Center's exit mat, inside.
-  -- No Center yet means home (the vanilla start). blackoutmod values (Mr.
-  -- Pokemon's house, the ports, the Fast Ship) are replaced the same way.
-  local function isCenter(def)
-    if not (def and def.tileset == "TILESET_POKECENTER" and def.environment == "INDOOR") then return false end
-    for _, w in ipairs(def.warps or {}) do
-      if w.destMap == "POKECENTER_2F" then return true end
-    end
-    return false
-  end
+  -- No safe Center yet means home (the vanilla start). Healing at a Center
+  -- that is not safe (one in an area cut off behind a one-way step) keeps the
+  -- previous landing. blackoutmod values (Mr. Pokemon's house, the ports, the
+  -- Fast Ship) are replaced the same way.
+  local WorldLib = modRequire("logic.world")
   mod.events:on("map.entered", function(payload)
     local id = payload and payload.mapId
     local maps = state.data and state.data.maps
-    if id and maps and isCenter(maps[id]) then mod.save:set("lastCenter", id) end
+    if not (id and maps and WorldLib.isCenter(maps[id])) then return end
+    if state.safeCenters and state.safeCenters[id] then
+      mod.save:set("lastCenter", id)
+      exports.unsafeCenter = nil
+    else
+      exports.unsafeCenter = id
+    end
   end)
   mod.events:on("world.blacked_out", function(payload)
     if not state.data or state.failed then return end
     local save = (payload and type(payload.save) == "table" and payload.save) or (mod.game and mod.game.save)
     if type(save) ~= "table" then return end
     local last = mod.save:get("lastCenter")
-    if last and state.data.maps[last] then save.blackoutMap = last else save.blackoutMap = nil end
+    if last and state.data.maps[last] and state.safeCenters and state.safeCenters[last] then
+      save.blackoutMap = last
+    else
+      save.blackoutMap = nil
+    end
     exports.lastWhiteout = save.blackoutMap or "home"
   end)
 

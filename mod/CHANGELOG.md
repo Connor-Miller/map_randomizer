@@ -41,6 +41,9 @@
   `catalog.staticBattles`, `logic/forced.lua` (`forMap`) and
   `Scaling.preview("static", ...)` / `Scaling.staticLevel` are there for
   drivers (ADR 0010).
+- `Manual.solved` (the switch puzzle's shutter flags, the Unown puzzles'
+  solved flags), the switch sequence as data, and `Manual.talkBlockers`
+  (Eusine in Burned Tower B1F).
 - Scene guards: Tin Tower 1F's forced Suicune waits for the Clear Bell, and
   Radio Tower 5F's fake director waits for the takeover (ADR 0010).
 - A save stores its layout (seed, scope, logic version, door pairs) the first
@@ -59,6 +62,14 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Whiteouts land only in a **safe** Pokémon Center: one the proof shows walks
+  home without blacking out. Healing at a Center in an area cut off behind a
+  one-way step no longer moves the landing there, which on johto 12345 could
+  strand the player away from Kurt. `exports.safeCenters` and
+  `exports.unsafeCenter` are published. The shared Pokémon Center 2F no
+  longer counts as a Center (ADR 0009 amendment).
+- Route 43 Gate's Rocket toll no longer walks the player off the map when a
+  shuffled door brings them in at the bottom facing down (`catalog.sceneFixes`).
 - The logic no longer counts the Rainbow Wing as a Tin Tower 1F reward (it
   needs the Elite Four and all three beasts), so the Tin Tower stairs stay
   closed; `LOGIC_VERSION` 2026-11-29.5 (ADR 0010).

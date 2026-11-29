@@ -7,7 +7,17 @@
 -- Seed.world). For the bridge:
 --
 --   Manual.steps(world)
---     -> { { id, label, map, x, y, panel = { x, y, facing }?, grants, note } }
+--     -> { { id, label, map, x, y, panel = { x, y, facing }?, grants, note,
+--            solved, sequence? } }
+--        solved: the event flag(s) that mean the step is done, as a
+--        requirement over flag names (a name, a list = all, { any = ... })
+--        sequence: for the switch puzzle, the switches in order
+--        { reset = text, { flag, x, y, facing, label }, ... }
+--   Manual.solved(world, id, getFlag) -> true / false (nil: unknown id or no
+--     solved flags). getFlag(name) -> true when the event flag is set.
+--     UG_SWITCHES is solved when the shutters on the path from the switches
+--     to the warehouse door are open (EVENT_DOOR_<n>_OPEN), whatever order
+--     the switches were flipped in.
 --   Manual.forRequirement(world, req)
 --     -> list of step ids whose grants the requirement mentions
 --   Manual.forCell(world, mapId, x, y)
@@ -18,6 +28,11 @@
 --     -> ordered, de-duplicated list of step ids crossed by a route given as
 --        { { map = id, x = n, y = n }, ... } (the cells it steps on, warp
 --        tiles included)
+--
+--   Manual.talkBlockers(world, mapId?) -> catalog.talkBlockers rows (on that
+--     map): { id, map, x, y, gone, talkFrom = { { x, y, facing } }, label }.
+--     A person in a passage who leaves once talked to; the logic counts the
+--     cell as open. Skip a row once getFlag(row.gone) is set.
 --
 -- A route that crosses a step needs the step done first: stop there with
 -- manual_step and hand over at the step's map and panel.
@@ -58,7 +73,27 @@ function Manual.steps(world)
   local out = {}
   for _, k in ipairs(index(world).list) do
     out[#out + 1] = { id = k.id, label = k.label or k.id, map = k.map, x = k.x, y = k.y,
-      panel = k.panel, grants = k.grants, note = k.note }
+      panel = k.panel, grants = k.grants, note = k.note, solved = k.solved, sequence = k.sequence }
+  end
+  return out
+end
+
+function Manual.solved(world, id, getFlag)
+  for _, k in ipairs(index(world).list) do
+    if k.id == id then
+      if k.solved == nil then return nil end
+      local has = {}
+      for _, name in ipairs(Req.names(k.solved)) do has[name] = getFlag(name) == true end
+      return Req.eval(k.solved, has) == true
+    end
+  end
+  return nil
+end
+
+function Manual.talkBlockers(world, mapId)
+  local out = {}
+  for _, b in ipairs(world.catalog and world.catalog.talkBlockers or {}) do
+    if mapId == nil or b.map == mapId then out[#out + 1] = b end
   end
   return out
 end

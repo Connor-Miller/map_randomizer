@@ -295,6 +295,34 @@ for i, d in ipairs({ { 16, 6, 0x2d }, { 10, 6, 0x2d }, { 2, 6, 0x2d }, { 2, 10, 
     x = d[1], y = d[2], block = d[3], mode = "open", req = "UG_SWITCHES" }
 end
 
+-- The switch puzzle (GoldenrodUndergroundSwitchRoomEntrances.asm). Switch
+-- 1/2/3 (bg_event 16,1 / 10,1 / 2,1) add 1/2/3 to wUndergroundSwitchPositions,
+-- and each position opens some shutters and closes others
+-- (_UpdateDoors .Position0-6), leaving the rest as they were, so the result
+-- depends on the order. EVENT_DOOR_<n>_OPEN mirrors each shutter. The path
+-- from the switches (below warp 1) to the warehouse door (22,10) is open when
+-- one of these shutter sets is open (every minimal set, from the region
+-- graph with one name per ugdoor). From all off, the only order that gets
+-- there is 3, 2, 1 (opens 3,5,6,8,9,11); switching every switch off first
+-- closes them all (position 0). The Emergency Switch (20,11) gives the same
+-- set, but it is on the warehouse side.
+local function doorsOpen(...)
+  local out = {}
+  for i, n in ipairs({ ... }) do out[i] = "EVENT_DOOR_" .. n .. "_OPEN" end
+  return out
+end
+local UG_PATH_OPEN = { any = {
+  doorsOpen(1, 6, 11), doorsOpen(2, 6, 7, 11), doorsOpen(3, 6, 7, 8, 11), doorsOpen(2, 5, 9, 11),
+  doorsOpen(1, 5, 7, 9, 11), doorsOpen(3, 5, 8, 9, 11), doorsOpen(3, 4, 5, 6, 7, 10, 11), doorsOpen(3, 4, 9, 10, 11),
+  doorsOpen(2, 4, 8, 9, 10, 11), doorsOpen(1, 4, 7, 8, 9, 10, 11),
+} }
+local UG_SEQUENCE = {
+  reset = "turn every switch that is ON off first (the last one off closes every shutter)",
+  { flag = "EVENT_SWITCH_3", x = 2, y = 1, facing = "up", label = "Switch 3" },
+  { flag = "EVENT_SWITCH_2", x = 10, y = 1, facing = "up", label = "Switch 2" },
+  { flag = "EVENT_SWITCH_1", x = 16, y = 1, facing = "up", label = "Switch 1" },
+}
+
 -- Key areas. Each grants what its script sets.
 C.keyAreas = {
   -- Johto
@@ -342,7 +370,8 @@ C.keyAreas = {
   { id = "PRYCE", map = "MAHOGANY_GYM", x = 5, y = 3, req = "STARTER", grants = { "GLACIER" } },
   { id = "FAKE_DIRECTOR", map = "RADIO_TOWER_5F", x = 0, y = 3, req = "TAKEOVER", grants = { "BASEMENT_KEY" } },
   { id = "UG_SWITCHES", map = "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES", x = 10, y = 1, grants = { "UG_SWITCHES" },
-    manual = true, label = "Underground switch puzzle", note = "the three switches open the shutters (ugdoor_def 1-11)" },
+    manual = true, label = "Underground switch puzzle", note = "the three switches open the shutters (ugdoor_def 1-11)",
+    solved = UG_PATH_OPEN, sequence = UG_SEQUENCE },
   { id = "DIRECTOR", map = "GOLDENROD_UNDERGROUND_WAREHOUSE", x = 12, y = 8, req = "TAKEOVER", grants = { "CARD_KEY" } },
   { id = "RADIO_TOWER", map = "RADIO_TOWER_5F", x = 16, y = 5, req = { "TAKEOVER", "STARTER" },
     grants = { "CLEARED_RADIO_TOWER", "CLEAR_BELL" }, note = "RadioTower5FRocketBossScript" },
@@ -413,6 +442,7 @@ for _, c in ipairs({ { "KABUTO", "RUINS_OF_ALPH_KABUTO_CHAMBER" }, { "OMANYTE", 
   C.keyAreas[#C.keyAreas + 1] = { id = "UNOWN_PUZZLE_" .. c[1], map = c[2], x = 3, y = 4,
     grants = { "UNOWN_PUZZLE_" .. c[1] }, optional = true, manual = true,
     label = "Unown puzzle (" .. c[1]:lower() .. ")", panel = { x = 3, y = 2, facing = "up" },
+    solved = "EVENT_SOLVED_" .. c[1] .. "_PUZZLE",
     note = "slide the panels into the picture; the floor opens into the Inner Chamber" }
 end
 
@@ -472,6 +502,21 @@ C.staticBattles = {
     flag = "EVENT_FOUGHT_HO_OH", label = "Ho-Oh" },
 }
 
+-- People who stand in a one-cell passage until talked to. Talking is always
+-- possible from either side, so the logic treats the cell as open; drivers
+-- read this list (logic/manual.lua, Manual.talkBlockers) and talk instead of
+-- pathing round. `gone` is the object's event flag (set = gone for good).
+C.talkBlockers = {
+  -- BurnedTowerB1F.asm: ReleaseTheBeasts ends with `appear
+  -- BURNEDTOWERB1F_EUSINE` at 10,12, the cell below the only way (10,11)
+  -- from the beasts' floor to the ladder. BurnedTowerB1FEusine: he talks,
+  -- walks off and `disappear`s, which sets EVENT_EUSINE_IN_BURNED_TOWER.
+  -- CianwoodCity.asm sets the same flag when its Suicune scene runs first.
+  { id = "burned_tower_eusine", map = "BURNED_TOWER_B1F", x = 10, y = 12, gone = "EVENT_EUSINE_IN_BURNED_TOWER",
+    talkFrom = { { x = 10, y = 11, facing = "down" }, { x = 10, y = 13, facing = "up" } },
+    label = "Eusine (talk to him; he leaves)" },
+}
+
 -- Scene guards (ADR 0010): a scene or coord event that does harm when a
 -- shuffled door brings the player to it early. The mod ends the script before
 -- its first command until `allow` holds (`flag` equals `is`), so the scene
@@ -490,6 +535,19 @@ C.sceneGuards = {
   -- (InitializeEventsScript sets the flag; the takeover clears it).
   { id = "radio_tower_fake_director", map = "RADIO_TOWER_5F", x = 0, y = 3,
     flag = "EVENT_RADIO_TOWER_ROCKET_TAKEOVER", is = false },
+}
+
+-- Scene fixes: one command of a scene that misbehaves when a shuffled door
+-- brings the player in from an unexpected side. The mod skips the command
+-- when the player stands where `skipAt` says.
+C.sceneFixes = {
+  -- Route43Gate.asm Route43GateRocketTakeoverScript (scene 0, until the
+  -- shakedown is done) picks its branch by VAR_FACING: facing DOWN means
+  -- "came in at the top", and RocketScript_Southbound walks the player one
+  -- step down (PlayerStepsIn). A shuffled door can land the player on the
+  -- bottom warps (4,7)/(5,7) still facing down, and that step leaves the
+  -- 10x8 map at (4,8). Skip the step there; the toll and the rest run.
+  { id = "route43_gate_step_in", map = "ROUTE_43_GATE", command = "applymovement", object = 0, skipAt = { y = 7 } },
 }
 
 -- Forced one-time moves (script warps the player does not choose). The sweep

@@ -69,6 +69,20 @@ function World.outOfScope(maps, catalog, scope)
   return out, spec
 end
 
+-- A Pokemon Center 1F: the Pokecenter tileset, indoors, with stairs to the
+-- shared 2F (a real warp: the 2F's own stairs are a 255 return warp, so the
+-- 2F is not one). A whiteout the mod points here lands on its first warp, the
+-- exit mat (ADR 0009).
+function World.isCenter(def)
+  if not (type(def) == "table" and def.tileset == "TILESET_POKECENTER" and def.environment == "INDOOR") then
+    return false
+  end
+  for _, w in ipairs(def.warps or {}) do
+    if w.destMap == "POKECENTER_2F" and w.destWarp ~= 255 then return true end
+  end
+  return false
+end
+
 function World.build(maps, tilesets, catalog, data, scope)
   scope = scope or "full"
   local outMaps, scopeSpec = World.outOfScope(maps, catalog, scope)
@@ -367,7 +381,8 @@ function World.build(maps, tilesets, catalog, data, scope)
     if #list == 0 then problems[#problems + 1] = "key area " .. k.id .. " has no standing region" end
     keyAreas[#keyAreas + 1] = { id = k.id, map = k.map, x = k.x, y = k.y, nodes = list,
       req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == scopeSpec.goal, optional = k.optional,
-      manual = k.manual, label = k.label, panel = k.panel }
+      manual = k.manual, label = k.label, panel = k.panel,
+      solved = k.solved, sequence = k.sequence }
     ::nextKeyArea::
   end
 
@@ -386,6 +401,14 @@ function World.build(maps, tilesets, catalog, data, scope)
   for n, node in ipairs(nodes) do
     local env = maps[node.map].environment
     if env == "ROUTE" or env == "TOWN" then outdoorNodes[n] = true end
+  end
+  -- Pokemon Centers and the nodes a whiteout into each lands on
+  local centers = {}
+  for _, mapId in ipairs(sortedKeys(maps)) do
+    local def = maps[mapId]
+    if not outMaps[mapId] and World.isCenter(def) and def.warps[1] then
+      centers[#centers + 1] = { map = mapId, nodes = nodesAt(mapId, def.warps[1].x, def.warps[1].y) }
+    end
   end
   local derived = {}
   for k, v in pairs(catalog.derived or {}) do derived[k] = v end
@@ -407,7 +430,7 @@ function World.build(maps, tilesets, catalog, data, scope)
   return {
     maps = maps, info = info, ids = ids,
     nodes = nodes, nodeOf = nodeOf, edges = edges, forced = forced, cellGates = cellGates,
-    wildNodes = wildNodes, outdoorNodes = outdoorNodes,
+    wildNodes = wildNodes, outdoorNodes = outdoorNodes, centers = centers,
     doors = doors, keyAreas = keyAreas, start = start,
     derived = derived, derivedOrder = derivedOrder, learners = catch.learners,
     scope = scope, goal = scopeSpec.goal, outOfScope = outMaps,

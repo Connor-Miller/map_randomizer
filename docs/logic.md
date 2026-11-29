@@ -192,6 +192,24 @@ by block and by the callback it sits in.
 `logic/manual.lua` names the steps the logic treats as free but a driver cannot
 walk: key areas with `manual = true`.
 
+- `Manual.solved(world, id, getFlag)` reads a step's `solved` flags:
+  - the Unown puzzles use `EVENT_SOLVED_<X>_PUZZLE`;
+  - the switch puzzle is solved when one of the shutter sets on the path from
+    the switches to the warehouse door is open (`EVENT_DOOR_<n>_OPEN`; the ten
+    minimal sets come from the region graph with one name per shutter).
+- The switch step also carries `sequence`. From all off it is Switch 3, then
+  2, then 1, which opens 3, 5, 6, 8, 9 and 11. Turning every switch off first
+  resets the room. The order matters because each switch position opens some
+  shutters and closes others, leaving the rest as they were.
+- `Manual.talkBlockers(world, map)` lists people who stand in a one-cell
+  passage until talked to. The logic counts the cell as open. Eusine in Burned
+  Tower B1F (10,12) is one: he appears when the beasts are released, and
+  talking makes him leave for good (`EVENT_EUSINE_IN_BURNED_TOWER`).
+- `catalog.sceneFixes` skips one command of a scene that misbehaves when a
+  shuffled door brings the player in from the other side. Route 43 Gate's
+  toll steps the player down when they face down, which from the bottom warps
+  would leave the map.
+
 - `Manual.forCell(world, map, x, y)` and `Manual.forRoute(world, cells)` say which steps a route crosses.
 - `Manual.steps(world)` lists them with their panels.
 
@@ -257,9 +275,17 @@ proves that for each layout, and `beatable()` rejects the layout if the proof fa
 - **Strandings** are the reached regions that are not safe. A beatable seed has 0.
 
 Blacking out counts as a way back only because the mod makes a whiteout land
-inside the last Pokémon Center entered, or at home (ADR 0009). The engine alone
-would land on a spawn row, or on a route's first warp, that the player may never
-have visited.
+inside the last **safe** Pokémon Center entered, or at home (ADR 0009). The
+engine alone would land on a spawn row, or on a route's first warp, that the
+player may never have visited.
+
+- The check runs in two phases. Phase 1 uses walking and Fly only, without the
+  per-edge rule.
+- A Center whose landing node phase 1 proves is a safe respawn (the result's
+  `safeCenters`, `exports.safeCenters`). The mod remembers only those.
+- Phase 2 then adds blackouts and the per-edge rule. A Center that is safe only
+  by blacking out is not a respawn: that would be circular, as johto 12345
+  showed.
 
 Soundness and limits are in ADR 0006. The proof lists every one-way edge in use
 (all covered by the region check), the forced moves and any failure.
