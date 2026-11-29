@@ -239,6 +239,22 @@ C.patches = {
   -- CeladonDeptStore6F.asm: rooftop stairs always walled off
   { id = "celadon_roof_stairs", map = "CELADON_DEPT_STORE_6F", x = 12, y = 0, block = 0x03, mode = "close" },
 }
+-- RuinsOfAlph{Kabuto,Omanyte,Aerodactyl,HoOh}Chamber.asm *HiddenDoorsCallback:
+-- the floor at blocks (2,2)/(4,2) stays solid until EVENT_SOLVED_*_PUZZLE (then
+-- it is the pit into the Inner Chamber), and the wall at (4,0) stays closed
+-- until EVENT_WALL_OPENED_IN_*_CHAMBER (engine/events/unown_walls.asm: Ho-Oh
+-- in the party, a Water Stone, ...; not modelled, so never: it only leads to
+-- the optional item rooms). The puzzles are manual key areas below.
+for _, c in ipairs({ { "KABUTO", "RUINS_OF_ALPH_KABUTO_CHAMBER" }, { "OMANYTE", "RUINS_OF_ALPH_OMANYTE_CHAMBER" },
+    { "AERODACTYL", "RUINS_OF_ALPH_AERODACTYL_CHAMBER" }, { "HO_OH", "RUINS_OF_ALPH_HO_OH_CHAMBER" } }) do
+  local name, map = c[1], c[2]
+  C.patches[#C.patches + 1] = { id = "ruins_" .. name:lower() .. "_floor_left", map = map, x = 2, y = 2, block = 0x01,
+    mode = "close", req = "UNOWN_PUZZLE_" .. name }
+  C.patches[#C.patches + 1] = { id = "ruins_" .. name:lower() .. "_floor_right", map = map, x = 4, y = 2, block = 0x02,
+    mode = "close", req = "UNOWN_PUZZLE_" .. name }
+  C.patches[#C.patches + 1] = { id = "ruins_" .. name:lower() .. "_wall", map = map, x = 4, y = 0, block = 0x2e,
+    mode = "close", req = "RUINS_WALL_" .. name }
+end
 -- Route19.asm Route19ClearRocksCallback (until EVENT_CINNABAR_ROCKS_CLEARED,
 -- which Route20.asm sets on entry)
 for i, xy in ipairs({ { 6, 6 }, { 8, 6 }, { 10, 6 }, { 12, 8 }, { 4, 8 }, { 10, 10 } }) do
@@ -301,7 +317,8 @@ C.keyAreas = {
     note = "RocketBaseElectrodeScript: Lance gives HM06" },
   { id = "PRYCE", map = "MAHOGANY_GYM", x = 5, y = 3, req = "STARTER", grants = { "GLACIER" } },
   { id = "FAKE_DIRECTOR", map = "RADIO_TOWER_5F", x = 0, y = 3, req = "TAKEOVER", grants = { "BASEMENT_KEY" } },
-  { id = "UG_SWITCHES", map = "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES", x = 10, y = 1, grants = { "UG_SWITCHES" } },
+  { id = "UG_SWITCHES", map = "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES", x = 10, y = 1, grants = { "UG_SWITCHES" },
+    manual = true, label = "Underground switch puzzle", note = "the three switches open the shutters (ugdoor_def 1-11)" },
   { id = "DIRECTOR", map = "GOLDENROD_UNDERGROUND_WAREHOUSE", x = 12, y = 8, req = "TAKEOVER", grants = { "CARD_KEY" } },
   { id = "RADIO_TOWER", map = "RADIO_TOWER_5F", x = 16, y = 5, req = { "TAKEOVER", "STARTER" },
     grants = { "CLEARED_RADIO_TOWER", "CLEAR_BELL" }, note = "RadioTower5FRocketBossScript" },
@@ -359,6 +376,18 @@ optional("MART_INDIGO_PLATEAU", "INDIGO_PLATEAU_POKECENTER_1F", 11, 7, { "BALLS"
 optional("OLD_ROD", "ROUTE_32_POKECENTER_1F", 1, 4, { "OLD_ROD" })
 optional("GOOD_ROD", "OLIVINE_GOOD_ROD_HOUSE", 2, 3, { "GOOD_ROD" })
 optional("SUPER_ROD", "ROUTE_12_SUPER_ROD_HOUSE", 5, 3, { "SUPER_ROD" })
+
+-- Manual steps: puzzles the logic treats as always solvable once reached,
+-- named so a driver can stop and hand over (logic/manual.lua). Each grants
+-- the name its gate needs.
+for _, c in ipairs({ { "KABUTO", "RUINS_OF_ALPH_KABUTO_CHAMBER" }, { "OMANYTE", "RUINS_OF_ALPH_OMANYTE_CHAMBER" },
+    { "AERODACTYL", "RUINS_OF_ALPH_AERODACTYL_CHAMBER" }, { "HO_OH", "RUINS_OF_ALPH_HO_OH_CHAMBER" } }) do
+  -- *ChamberPuzzle (bg_event 3, 2, BGEVENT_UP): read facing up from (3,3)
+  C.keyAreas[#C.keyAreas + 1] = { id = "UNOWN_PUZZLE_" .. c[1], map = c[2], x = 3, y = 4,
+    grants = { "UNOWN_PUZZLE_" .. c[1] }, optional = true, manual = true,
+    label = "Unown puzzle (" .. c[1]:lower() .. ")", panel = { x = 3, y = 2, facing = "up" },
+    note = "slide the panels into the picture; the floor opens into the Inner Chamber" }
+end
 
 -- Travel the warp hook never sees (script warps). The sweep may use these.
 C.scriptEdges = {

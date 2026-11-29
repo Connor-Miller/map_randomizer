@@ -110,6 +110,7 @@ function World.build(maps, tilesets, catalog, data, scope)
     list[#list + 1] = p
   end
 
+  local cellGates = {}            -- map -> list of { x, y, id } gated cells
   -- regions per map; a patched map is built opened, with the patched cells
   -- turned into obstacles so the opening carries its requirement
   local info = {}
@@ -163,6 +164,7 @@ function World.build(maps, tilesets, catalog, data, scope)
       end
       obstacles = extra
     end
+    cellGates[mapId] = obstacles
     local built = Regions.build(def, tileset, obstacles)
     if built.hasIce then
       -- on ice every object stops a slide, so objects are walls here
@@ -364,7 +366,8 @@ function World.build(maps, tilesets, catalog, data, scope)
     end
     if #list == 0 then problems[#problems + 1] = "key area " .. k.id .. " has no standing region" end
     keyAreas[#keyAreas + 1] = { id = k.id, map = k.map, x = k.x, y = k.y, nodes = list,
-      req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == scopeSpec.goal, optional = k.optional }
+      req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == scopeSpec.goal, optional = k.optional,
+      manual = k.manual, label = k.label, panel = k.panel }
     ::nextKeyArea::
   end
 
@@ -403,7 +406,7 @@ function World.build(maps, tilesets, catalog, data, scope)
 
   return {
     maps = maps, info = info, ids = ids,
-    nodes = nodes, nodeOf = nodeOf, edges = edges, forced = forced,
+    nodes = nodes, nodeOf = nodeOf, edges = edges, forced = forced, cellGates = cellGates,
     wildNodes = wildNodes, outdoorNodes = outdoorNodes,
     doors = doors, keyAreas = keyAreas, start = start,
     derived = derived, derivedOrder = derivedOrder, learners = catch.learners,

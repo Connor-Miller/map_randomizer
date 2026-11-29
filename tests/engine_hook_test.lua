@@ -117,6 +117,60 @@ local pc = maps.VIOLET_POKECENTER_1F.warps[3] -- stairs to Pokecenter 2F (return
 local m3, x3, y3 = Runtime.call("warp.destination", warped, pc.destMap, 1, 2, { warp = pc, maps = maps, data = data })
 check(m3 == pc.destMap and x3 == 1 and y3 == 2, "a fixed door (Pokemon Center 2F stairs) is left vanilla")
 
+-- the layout lives in the save (ADR 0007)
+check(exports.layoutSource == "built", "first build: layoutSource is built")
+local bucket = loader.modSave.map_randomizer
+local saved = bucket and bucket.savedLayout
+local entries = 0
+for _ in pairs(saved and saved.layout or {}) do entries = entries + 1 end
+check(saved and saved.seed == SEED and saved.scope == "full" and saved.logicVersion ~= nil,
+  "the save holds seed, scope and logic version")
+check(entries > 0 and entries <= 750, ("the stored layout has %d entries (<= 750)"):format(entries))
+local SaveSerializer = require("src.core.SaveSerializer")
+local encoded = SaveSerializer.encode({ modData = { map_randomizer = bucket } })
+local decoded = SaveSerializer.decode(encoded)
+local same = true
+for a, b in pairs(saved.layout) do
+  if decoded.modData.map_randomizer.savedLayout.layout[a] ~= b then same = false end
+end
+check(same, ("the engine's save serializer round-trips it (%d bytes)"):format(#encoded))
+local firstLayout = {}
+for a, b in pairs(exports.layout) do firstLayout[a] = b end
+
+-- reload with other options and a different logic version: the save wins
+if Loader.endSession then pcall(Loader.endSession) end
+local restored = decoded.modData
+restored.map_randomizer.savedLayout.logicVersion = "an-older-build"
+-- a second load in one process needs fresh tables (the first load
+-- registered its builtins into `data`)
+local function freshData()
+  local d = { gen2Maps = Cache.load("maps"), gen2Tilesets = Cache.load("tilesets"), pokemon = Cache.load("pokemon"),
+    gen2Encounters = Cache.load("encounters") }
+  return d, d.gen2Maps, d.gen2Maps.ROUTE_30.warps[1]
+end
+local data2, maps2, first2 = freshData()
+local loader2 = Loader.new({ generation = 2, fs = fs })
+local ok2, err2 = pcall(loader2.load, loader2, data2)
+loader2.modSave = restored
+loader2.modOptions.map_randomizer = { seed = SEED + 7, scope = "johto" }
+local exports2 = loader2.exports.map_randomizer
+Runtime.call("warp.destination", warped, first2.destMap, 0, 0, { warp = first2, maps = maps2, data = data2 })
+local unchanged = exports2.layout ~= nil
+for a, b in pairs(firstLayout) do if exports2.layout[a] ~= b then unchanged = false end end
+for a, b in pairs(exports2.layout or {}) do if firstLayout[a] ~= b then unchanged = false end end
+check(exports2.layoutSource == "save" and exports2.scope == "full" and exports2.inputSeed == SEED and unchanged,
+  ("reloaded with new options and logic version: the stored layout is used unchanged (%s, %s, %s)")
+    :format(tostring(exports2.layoutSource), tostring(exports2.scope), tostring(exports2.inputSeed)))
+-- an old save with only seed and scope is built once, then stored
+if Loader.endSession then pcall(Loader.endSession) end
+local data3, maps3, first3 = freshData()
+local loader3 = Loader.new({ generation = 2, fs = fs })
+pcall(loader3.load, loader3, data3)
+loader3.modSave = { map_randomizer = { inputSeed = SEED, scope = "full" } }
+Runtime.call("warp.destination", warped, first3.destMap, 0, 0, { warp = first3, maps = maps3, data = data3 })
+check(loader3.exports.map_randomizer.layoutSource == "built" and loader3.modSave.map_randomizer.savedLayout ~= nil,
+  "an old save (seed and scope only) is rebuilt once and its layout stored")
+
 if Loader.endSession then pcall(Loader.endSession) end
 print(failures == 0 and "engine_hook_test: all passed" or ("engine_hook_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)

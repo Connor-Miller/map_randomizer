@@ -299,6 +299,46 @@ do
   check(sp == "ZUBAT" and lv == 4, "a wild Lv 30 Golbat at 0 badges is a Lv 4 Zubat")
 end
 
+-- ------------------------------------------------------------ manual steps / chamber gates
+section("manual steps")
+do
+  local Manual = require("logic.manual")
+  local ids = {}
+  for _, st in ipairs(Manual.steps(world)) do ids[st.id] = st end
+  for _, n in ipairs({ "KABUTO", "OMANYTE", "AERODACTYL", "HO_OH" }) do
+    check(ids["UNOWN_PUZZLE_" .. n] ~= nil, "manual step UNOWN_PUZZLE_" .. n)
+  end
+  check(ids.UG_SWITCHES ~= nil, "manual step UG_SWITCHES")
+  local at = Manual.forCell(world, "RUINS_OF_ALPH_OMANYTE_CHAMBER", 3, 3)
+  check(#at == 1 and at[1] == "UNOWN_PUZZLE_OMANYTE", "the Omanyte pit (3,3) needs the Omanyte puzzle")
+  check(#Manual.forCell(world, "RUINS_OF_ALPH_OMANYTE_CHAMBER", 3, 8) == 0, "the chamber's entrance needs nothing")
+  local route = Manual.forRoute(world, { { map = "RUINS_OF_ALPH_OUTSIDE", x = 10, y = 10 },
+    { map = "RUINS_OF_ALPH_OMANYTE_CHAMBER", x = 3, y = 4 }, { map = "RUINS_OF_ALPH_OMANYTE_CHAMBER", x = 3, y = 3 } })
+  check(#route == 1 and route[1] == "UNOWN_PUZZLE_OMANYTE", "a route through the pit crosses one manual step")
+  -- the pit is gated in the logic too
+  local d = world.doors.byTile.RUINS_OF_ALPH_OMANYTE_CHAMBER[3]
+  local gated = false
+  for _, r in ipairs(d.exitReqs) do
+    for _, n in ipairs(Req.names(r)) do if n == "UNOWN_PUZZLE_OMANYTE" then gated = true end end
+  end
+  check(not d.pairable and gated, "RUINS_OF_ALPH_OMANYTE_CHAMBER#3 is fixed and its exit needs the puzzle")
+end
+
+-- ------------------------------------------------------------ scaling previews
+section("scaling previews")
+do
+  local Scaling = require("logic.scaling")
+  local pokemon = Cache.load("pokemon")
+  local t = Scaling.preview("trainer", "PSYCHIC_T", { { species = "GIRAFARIG", level = 26 } }, 0, pokemon)
+  check(t[1].species == "GIRAFARIG" and t[1].level == 5, "preview: Nathan's Girafarig at 0 badges is Lv 5")
+  local again = Scaling.preview("trainer", "PSYCHIC_T", { { species = "GIRAFARIG", level = 26 } }, 0, pokemon)
+  check(again[1].level == t[1].level, "preview is deterministic")
+  local w = Scaling.preview("wild", nil, { { species = "GOLBAT", level = 30 }, { species = "ZUBAT", level = 28 } }, 0, pokemon)
+  check(#w == 1 and w[1].species == "ZUBAT" and w[1].min == 2 and w[1].max == 6, "preview: a Golbat/Zubat table at 0 badges is Zubat 2-6")
+  local band = Scaling.wildBand(8)
+  check(band.center == 31 and band.min == 29 and band.max == 33, "wildBand(8) is 29-33")
+end
+
 -- ------------------------------------------------------------ johto scope
 section("scope johto")
 do

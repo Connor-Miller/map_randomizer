@@ -167,12 +167,61 @@ return function(mod)
     return built
   end
 
+  -- A save's layout is built once and stored with it (ADR 0007), so a mod
+  -- update can never reshuffle an existing playthrough. Stored under
+  -- `savedLayout` = { seed, derived, scope, logicVersion, layout }, one
+  -- direction per pair (A -> B with A < B; at most 375 entries).
+  local function storedLayout()
+    local saved = mod.save:get("savedLayout")
+    if type(saved) == "table" and type(saved.layout) == "table" then return saved end
+    return nil
+  end
+  local function bothWays(oneWay)
+    local out = {}
+    for a, b in pairs(oneWay) do out[a], out[b] = b, a end
+    return out
+  end
+  local function publish(world, input, scope, derived, layout, source, summary, attempts)
+    exports.status = "ready"
+    exports.seed = derived
+    exports.inputSeed = input
+    exports.scope = scope
+    exports.layoutSource = source
+    local plain = {}
+    for a, b in pairs(layout) do plain[a] = b end
+    exports.layout = plain
+    if summary then exports.summary = summary end
+    exports.attempts = attempts
+    publishCompletion(scope)
+  end
+
   local function buildLayout()
     local input, scope = wantedConfig()
+    local saved = storedLayout()
+    if saved then
+      input, scope = tonumber(saved.seed) or input, saved.scope == "johto" and "johto" or "full"
+    end
     local key = scope .. ":" .. input
     if state.layout and state.key == key then return state.layout, state.worlds[scope] end
     local world = worldFor(scope)
     if not world then return nil end
+    -- a stored layout is used as it is, if every id is still a door here
+    if saved then
+      local bad = 0
+      for a, b in pairs(saved.layout) do
+        if not (world.doors.byId[a] and world.doors.byId[b]) then bad = bad + 1 end
+      end
+      if bad == 0 then
+        local layout = bothWays(saved.layout)
+        state.layout, state.key = layout, key
+        publish(world, input, scope, saved.derived, layout, "save", nil, nil)
+        exports.logicVersion = saved.logicVersion
+        mod.log:info("seed %d (%s): stored layout from build %s", input, scope, tostring(saved.logicVersion))
+        return layout, world
+      end
+      mod.log:warn("stored layout has %d unknown doors on this cart; rebuilding from its seed", bad)
+      exports.layoutWarning = ("stored layout did not fit this cart (%d unknown doors); rebuilt from seed %d"):format(bad, input)
+    end
     local Seed = modRequire("logic.seed")
     local ok, derived, layout, proof = pcall(Seed.beatable, world, input)
     if not ok then
@@ -182,16 +231,13 @@ return function(mod)
       return nil
     end
     state.layout, state.key = layout, key
-    exports.status = "ready"
-    exports.seed = derived
-    exports.inputSeed = input
-    exports.scope = scope
-    local plain = {}
-    for a, b in pairs(layout) do plain[a] = b end
-    exports.layout = plain
-    exports.summary = Seed.summary(world, proof)
-    exports.attempts = proof.attempts
-    publishCompletion(scope)
+    local oneWay = {}
+    for a, b in pairs(layout) do if a < b then oneWay[a] = b end end
+    mod.save:set("savedLayout", { seed = input, derived = derived, scope = scope,
+      logicVersion = Seed.LOGIC_VERSION, layout = oneWay })
+    publish(world, input, scope, derived, layout, "built", Seed.summary(world, proof), proof.attempts)
+    exports.logicVersion = Seed.LOGIC_VERSION
+    if exports.layoutWarning then exports.status = "ready (" .. exports.layoutWarning .. ")" end
     mod.log:info("seed %d (%s) -> %d (%d attempts, %d spheres)", input, scope, derived, proof.attempts,
       exports.summary.spheres)
     return layout, world
@@ -292,6 +338,38 @@ return function(mod)
     end, party)
   end)
 
+  -- Whiteouts (ADR 0009). The engine copies the cart: entering a Pokemon
+  -- Center from an outdoor map stores that map, and a whiteout lands on its
+  -- spawn row (a town) or its first warp tile (a route), else at home. With
+  -- shuffled doors that can be a part of a town or route the player never
+  -- stood in, which the anti-strand rule cannot rely on. So the mod keeps the
+  -- last Pokemon Center 1F the player entered (per save) and, as the whiteout
+  -- is announced (world.blacked_out, emitted before the warp reads
+  -- healPoint), points the engine's blackoutMap at it. A map that is not a
+  -- spawn row lands on its own first warp: the Center's exit mat, inside.
+  -- No Center yet means home (the vanilla start). blackoutmod values (Mr.
+  -- Pokemon's house, the ports, the Fast Ship) are replaced the same way.
+  local function isCenter(def)
+    if not (def and def.tileset == "TILESET_POKECENTER" and def.environment == "INDOOR") then return false end
+    for _, w in ipairs(def.warps or {}) do
+      if w.destMap == "POKECENTER_2F" then return true end
+    end
+    return false
+  end
+  mod.events:on("map.entered", function(payload)
+    local id = payload and payload.mapId
+    local maps = state.data and state.data.maps
+    if id and maps and isCenter(maps[id]) then mod.save:set("lastCenter", id) end
+  end)
+  mod.events:on("world.blacked_out", function(payload)
+    if not state.data or state.failed then return end
+    local save = (payload and type(payload.save) == "table" and payload.save) or (mod.game and mod.game.save)
+    if type(save) ~= "table" then return end
+    local last = mod.save:get("lastCenter")
+    if last and state.data.maps[last] then save.blackoutMap = last else save.blackoutMap = nil end
+    exports.lastWhiteout = save.blackoutMap or "home"
+  end)
+
   -- which (map, warp index) a warp row belongs to: warp rows are shared
   -- tables, so identity finds them (World:warpIndexOf does the same)
   local function ownerOf(maps, warpDef)
@@ -322,7 +400,9 @@ return function(mod)
     local owner = layout and ctx.warp and ctx.maps and ownerOf(ctx.maps, ctx.warp)
     if owner then
       local door = world.doors.byTile[owner.map] and world.doors.byTile[owner.map][owner.index]
-      local targetId = door and door.pairable and layout[door.id]
+      -- route by the layout itself: a stored layout may pair a door this
+      -- build would keep fixed, and the save's pairing wins (ADR 0007)
+      local targetId = door and layout[door.id]
       local target = targetId and world.doors.byId[targetId]
       if target and ctx.maps[target.map] then
         return next(target.map, target.arrivalX, target.arrivalY, ctx)

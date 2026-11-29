@@ -29,7 +29,20 @@
   learnset and species are fitted to the level; `exports.scaling`,
   `exports.levelFor` (ADR 0008).
 
+- Whiteouts land inside the last Pokémon Center entered, or at home before
+  any; the anti-strand rule's blackout escape relies on it (ADR 0009).
+- Manual steps: the four Unown puzzles and the Goldenrod switches are named
+  (`manual = true`); `logic/manual.lua` answers which ones a route crosses.
+- `Scaling.preview` / `Scaling.wildBand` for drivers (no RNG).
+
+- A save stores its layout (seed, scope, logic version, door pairs) the first
+  time it needs one and keeps it across mod updates and option changes;
+  `exports.layoutSource` (`save` / `built`), `exports.logicVersion` (ADR 0007).
+
 ### Changed
+- The Ruins of Alph chambers' pits open only after their Unown puzzle, and
+  their walls stay shut (changeblock audit). The pool drops by 8 doors, so
+  layouts for a given seed differ from earlier builds.
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed

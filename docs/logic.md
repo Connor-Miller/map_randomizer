@@ -153,6 +153,29 @@ The logic is access-only: it never asks whether a battle is winnable. Level
 scaling (`scaling.lua`, ADR 0008) makes any order the doors allow playable by
 fitting wild and trainer levels to the badges held at battle time.
 
+## Changeblock audit and manual steps
+
+Every `changeblock` in pret's map scripts was diffed against `catalog.patches`,
+by block and by the callback it sits in.
+
+- **Modelled:** the Ruins of Alph chambers (Kabuto, Omanyte, Aerodactyl, Ho-Oh).
+  Their floor opens into the Inner Chamber only after the Unown puzzle, and their
+  wall stays shut, since it leads only to the optional item rooms.
+- **Covered by design:**
+  - the Elite Four doors: a fixed chain and one key area;
+  - the Goldenrod switch shutters (`changeugdoor`): `ug_shutter_*`;
+  - Dept. Store B1F's weekday box layouts, kept closed (conservative).
+- **Irrelevant:** the Dept. Store Roof's sale boxes (one warp).
+- **`MAPCALLBACK_CMDQUEUE` stone tables:** Blackthorn Gym 2F (its 1F bridges are
+  patches). Ice Path B1F drops boulders onto B2F, where they become fixed slide
+  stoppers; they are still modelled as Strength boulders, an approximation.
+
+`logic/manual.lua` names the steps the logic treats as free but a driver cannot
+walk: key areas with `manual = true`.
+
+- `Manual.forCell(world, map, x, y)` and `Manual.forRoute(world, cells)` say which steps a route crosses.
+- `Manual.steps(world)` lists them with their panels.
+
 ## Catching and HM users (`catch.lua`)
 
 `HM_USER_<MOVE>` holds when every starter's family learns the move (the
@@ -213,6 +236,11 @@ proves that for each layout, and `beatable()` rejects the layout if the proof fa
   (outdoors with FLY).
 - **forced moves** are checked from their landing under the source's names.
 - **Strandings** are the reached regions that are not safe. A beatable seed has 0.
+
+Blacking out counts as a way back only because the mod makes a whiteout land
+inside the last Pokémon Center entered, or at home (ADR 0009). The engine alone
+would land on a spawn row, or on a route's first warp, that the player may never
+have visited.
 
 Soundness and limits are in ADR 0006. The proof lists every one-way edge in use
 (all covered by the region check), the forced moves and any failure.

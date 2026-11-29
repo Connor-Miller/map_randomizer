@@ -24,3 +24,14 @@ Date: 2026-11-29 · Status: accepted
 
 - Johto vanilla calibration: 18 spheres, 41/41 key areas, Lance in sphere 14, 0 strandings. On 200 seeds, 38.5% pass at about 33 ms per attempt.
 - **Behaviour change**: a non-zero seed option no longer overrides a save that already stored a seed. Before this, it did. To replay with another seed or scope, start a new game.
+
+## Amendment (2026-11-29): the layout is stored in the save
+
+A catalog fix (the Ruins chambers, ADR 0009) changed the layout johto seed 12345 derives. A save that stores only its seed would be reshuffled by a mod update.
+
+- **First build:** the first time a save needs a layout, the mod stores `savedLayout = { seed, derived, scope, logicVersion, layout }` in its per-save storage. `layout` holds one direction per pair, at most 375 entries; the engine's `SaveSerializer` round-trips it in about 22 KB.
+- **Later loads** use it as-is, whatever the options or the build (`Seed.LOGIC_VERSION` only records which build made it). The hook routes by the stored pairing, even for a door this build would keep fixed.
+- **Fallback:** if any stored id is not a door on this cart, the mod says so in `exports.status` / `exports.layoutWarning` and rebuilds from the stored seed and scope.
+- **Old saves** that stored only a seed and scope are rebuilt once from those, and their layout is then stored.
+- `exports.layoutSource` is `"save"` or `"built"`.
+- **Consequence:** a playthrough keeps the layout it started with, including any logic bug a later build fixes. Starting a new game picks up the fix.

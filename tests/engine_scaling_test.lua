@@ -106,6 +106,34 @@ check(vanilla[1].level == 26, "scaling off leaves Nathan at 26")
 local wildOff = Runtime.call("encounter.roll", function() return { species = "GIRAFARIG", level = 26 } end, {}, { data = data })
 check(wildOff.level == 26, "scaling off leaves wild levels alone")
 
+-- whiteouts (ADR 0009): the last Pokemon Center entered wins over the
+-- engine's stored outdoor map and over blackoutmod
+Runtime.emit("map.entered", { mapId = "VIOLET_POKECENTER_1F" })
+Runtime.emit("map.entered", { mapId = "ROUTE_36" })
+local save = { blackoutMap = "ROUTE_36" }
+Runtime.emit("world.blacked_out", { save = save })
+check(save.blackoutMap == "VIOLET_POKECENTER_1F", "a whiteout points at the last Center entered (" ..
+  tostring(save.blackoutMap) .. ")")
+-- the engine's own healPoint then lands inside it, on its first warp (the exit mat)
+local okWorld, World = pcall(require, "src.world.gen2.World")
+if okWorld and World.healPoint then
+  local fake = { maps = maps, game = { save = save },
+    landmarks = Cache.load("landmarks") }
+  local target = World.healPoint(fake)
+  local w1 = maps.VIOLET_POKECENTER_1F.warps[1]
+  check(target and target.map == "VIOLET_POKECENTER_1F" and target.x == w1.x and target.y == w1.y,
+    ("World.healPoint lands inside the Center at its exit mat (%s %s,%s)"):format(tostring(target and target.map),
+      tostring(target and target.x), tostring(target and target.y)))
+  local fresh = { blackoutMap = "CHERRYGROVE_CITY" }
+  loader.modSave.map_randomizer.lastCenter = nil
+  Runtime.emit("world.blacked_out", { save = fresh })
+  local home = World.healPoint({ maps = maps, game = { save = fresh }, landmarks = Cache.load("landmarks") })
+  check(fresh.blackoutMap == nil and home and home.map == "PLAYERS_HOUSE_2F",
+    "no Center yet: blackoutmod is cleared and the whiteout goes home (" .. tostring(home and home.map) .. ")")
+else
+  print("[skip] World.healPoint not loadable headless: " .. tostring(World))
+end
+
 if Loader.endSession then pcall(Loader.endSession) end
 print(failures == 0 and "engine_scaling_test: all passed" or ("engine_scaling_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)

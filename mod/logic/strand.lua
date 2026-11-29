@@ -273,8 +273,11 @@ function Strand.check(world, result, opts)
   end
   -- Ways back that need no walking, both sound by the same induction (the
   -- player was at the landing spot earlier, when the claim already held):
-  --   blackout: wild battles here and a party (STARTER) -> respawn at the
-  --             last Pokemon Center healed at, or home
+  --   blackout: wild battles here and a party (STARTER) -> respawn inside
+  --             the last Pokemon Center entered, or at home (the mod's
+  --             world.blacked_out handler makes the engine do exactly that,
+  --             ADR 0009; the engine alone would land on a spawn row or a
+  --             route's first warp, which may never have been visited)
   --   Fly:      outdoors with FLY -> New Bark Town (its fly point is set at
   --             the start)
   local function escapes(n, has)
