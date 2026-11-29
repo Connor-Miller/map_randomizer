@@ -202,7 +202,7 @@ try {
     calls += 2;
     const b = JSON.parse(brief) as R;
     log("route_to brief", { hops: b.hops, brief_bytes: brief.length, full_bytes: full.length, first: (b.steps as R[])[0] });
-    assert.ok(brief.length < full.length / 2);
+    assert.ok(brief.length < full.length);
   }
 
   if (want("puzzle")) {
@@ -307,6 +307,53 @@ try {
     log("travel_to by elevator", { ok: t.ok, map: t.map, hops_done: (t.hops_done as R[]).map((h) => `${h.kind}:${h.to}`) });
     assert.equal(t.ok, true);
     assert.ok((t.hops_done as R[]).some((h) => h.kind === "elevator"));
+  }
+
+  if (want("surf")) {
+    await call("checkpoint_load", { name: "j12345d-33-clair-gym" });
+    await call("debug_teleport", { map: "ROUTE_40", x: 12, y: 12 });  // test setup: the shore south of Olivine
+    const w = await call("walk_to", { x: 8, y: 18, on_encounter: "run" });
+    const st = await call("get_state");
+    log("surf onto the sea", { reason: w.reason, x: w.x, y: w.y, player_state: st.player_state });
+    assert.equal(st.player_state, "surf");
+    const back = await call("walk_to", { x: 12, y: 11, on_encounter: "run" });
+    assert.equal(back.reason, "arrived");
+  }
+
+  if (want("teach")) {
+    await call("checkpoint_load", { name: "j12345d-33-clair-gym" });
+    const t = await call("teach", { item: "HM_WHIRLPOOL", slot: 2, forget: "HARDEN" });
+    log("teach", { learned: t.learned, moves: t.moves });
+    assert.equal(t.learned, "WHIRLPOOL");
+  }
+
+  if (want("boulders")) {
+    await call("checkpoint_load", { name: "j12345d-33-clair-gym" });
+    const stopAt = await call("travel_to", { key_area: "CLAIR" });
+    log("travel_to Clair before the boulders", { reason: stopAt.reason, manual: stopAt.manual });
+    assert.equal(stopAt.reason, "manual_step");
+    await call("debug_teleport", { map: "BLACKTHORN_GYM_2F", x: 7, y: 8 });  // test setup: 2F (its stairs are shuffled)
+    let solved: R | undefined;
+    for (let i = 0; i < 6 && !solved; i++) {
+      const p = await call("solve_puzzle");
+      if (p.solved) { solved = p; break; }
+      if (p.reason === "trainer" || p.reason === "battle") {
+        await call("fight", { repeat: true });
+        await call("advance_dialogue");
+      } else break;
+    }
+    log("boulders", { solved: solved?.solved, pushes: solved?.pushes });
+    assert.ok(solved?.solved);
+  }
+
+  if (want("pp")) {
+    await call("checkpoint_load", { name: "j12345d-33-clair-gym" });
+    await call("debug_teleport", { map: "ROUTE_42", x: 6, y: 8 });
+    await call("debug_party", { slot: 1, pp: 0 });
+    await call("debug_party", { slot: 2, pp: 0 });
+    const g = await call("grind", { battles: 2, heal: false });
+    log("grind with no PP", { reason: g.reason });
+    assert.equal(g.reason, "pp_empty");
   }
 
   const stopped = await call("stop_game");

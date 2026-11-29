@@ -194,7 +194,8 @@ export function createServer(session = new Session()): McpServer {
   server.registerTool("walk_to", {
     title: "Walk to a cell",
     description:
-      "Walk to (x, y) on the CURRENT map by pathfinding around walls, NPCs and ledges (on foot; no Surf). " +
+      "Walk to (x, y) on the CURRENT map by pathfinding around walls, NPCs and ledges. Water is crossed by SURF when a " +
+      "party Pokemon knows it and you hold the FOG badge (the surf is started for you). " +
       "Results: ok=true with reason arrived; warped (the target was a door/stair and you went through: read the new map); " +
       "facing_goal (the target cell is occupied, e.g. an NPC or sign: you stand next to it facing it, so press a to talk). " +
       "ok=false with reason interrupted (a script, text box or battle took over: see busy_reason, then advance_dialogue), " +
@@ -266,7 +267,9 @@ export function createServer(session = new Session()): McpServer {
   }, (args) => guard(async () => ok(await session.request("buy", args, 240_000))));
 
   const battleArgs = {
-    learn: z.union([z.literal("no"), z.number().int().min(1).max(4)]).optional()
+    // an enum, not a literal: a literal becomes a JSON Schema `const`, which
+    // some MCP clients refuse to validate against
+    learn: z.union([z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4)]).optional()
       .describe("If a Pokemon wants to learn a 5th move: \"no\" (default) keeps the four, or the slot (1-4) to replace."),
     shift: z.boolean().optional().describe("Accept the offer to switch when a trainer sends out the next Pokemon. Default false."),
     on_faint: z.enum(["next", "run"]).optional().describe("Wild battle, your Pokemon fainted: next (default) sends the first healthy one, run tries to flee."),
@@ -325,9 +328,10 @@ export function createServer(session = new Session()): McpServer {
   }, (args) => guard(async () => ok(await session.request("battle_continue", args, 240_000))));
 
   server.registerTool("solve_puzzle", {
-    title: "Solve a Ruins of Alph slider",
+    title: "Solve a puzzle",
     description:
-      "TESTING AID: in the Goldenrod Underground switch room, flip the switches (3, 2, 1 from all off) until the warehouse doors are open. " +
+      "TESTING AID: on Blackthorn Gym 1F/2F, push the three boulders into the 2F pits with STRENGTH (real walks and pushes). " +
+      "In the Goldenrod Underground switch room, flip the switches (3, 2, 1 from all off) until the warehouse doors are open. " +
       "Elsewhere: solve the Unown slider puzzle through its own inputs (cursor moves and A presses, the real UI). " +
       "If it is not open yet it talks to the panel at x, y (default 3, 2 in a Ruins of Alph chamber). Returns solved, the " +
       "inputs used and the text after. get_state.screen shows the board (grid, cursor, held) while it is open.",
@@ -339,18 +343,33 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Walk back and forth on the nearest encounter cells (this map, else the nearest wild area), fight every wild battle " +
       "(fight repeat), run when your Pokemon drops under flee_below %, heal at the nearest Pokemon Center when it drops " +
-      "under heal_below % (heal=false: stop instead), until the lead reaches until_level or battles battles are done. " +
+      "under heal_below % or when no damaging move has PP left (heal=false: stop with hp_low / pp_empty instead), until the " +
+      "lead reaches until_level or battles battles are done. Only encounter cells you can walk to count. " +
       "Returns battles (species, level, outcome, turns), heals, level_before/level_after and the level band. Under level " +
       "scaling trainers give most of the EXP: see route_to trainers_left.",
     inputSchema: {
       until_level: z.number().int().min(2).max(100).optional(),
-      battles: z.number().int().min(1).max(200).optional().describe("Default 5 (30 with until_level)."),
+      battles: z.number().int().min(1).max(500).optional().describe("Default 5 (30 with until_level)."),
+      max_frames: z.number().int().min(1000).max(6000000).optional().describe("Game-frame budget for the whole grind (60/s). Default 600000."),
       heal: z.boolean().optional().describe("Heal at a Center when low. Default true."),
       heal_below: z.number().int().min(0).max(100).optional().describe("Percent. Default 35."),
       flee_below: z.number().int().min(0).max(100).optional().describe("Percent. Default 25."),
       learn: battleArgs.learn,
     },
   }, (args) => guard(async () => ok(await session.request("grind", args, 1_800_000))));
+
+  server.registerTool("teach", {
+    title: "Teach a TM or HM",
+    description:
+      "Teach the move on a TM or HM in the bag to the party Pokemon in slot (the PACK's own teach path: it checks the " +
+      "species can learn it). When it already knows four moves, pass forget = the move slot (1-4) or move name to drop " +
+      "(HM moves can't be dropped). A TM is used up; an HM is not. Returns learned, the new move list and the text.",
+    inputSchema: {
+      item: z.string().describe("HM_SURF, HM_STRENGTH, TM_ROCK_SMASH, ..."),
+      slot: z.number().int().min(1).max(6),
+      forget: z.union([z.number().int().min(1).max(4), z.string()]).optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("teach", args, 240_000))));
 
   server.registerTool("ride_elevator", {
     title: "Ride an elevator",
@@ -393,6 +412,7 @@ export function createServer(session = new Session()): McpServer {
     inputSchema: {
       ...routeTarget,
       avoid_wild: z.boolean().optional().describe("Prefer routes through fewer wild areas."),
+      avoid: z.array(z.string()).optional().describe("Map ids the route must not enter (a puzzle to go round, e.g. ICE_PATH_B2F_MAHOGANY_SIDE)."),
       brief: z.boolean().optional().describe("true (default here): one short line per hop { map, door, to, exit, arrival, warn }. false: full step detail."),
       trainers_left: z.boolean().optional()
         .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Trainers give most of the EXP under level scaling."),
@@ -413,6 +433,7 @@ export function createServer(session = new Session()): McpServer {
       ...routeTarget,
       hp_guard: z.number().int().min(0).optional().describe("As walk_to: stop with hp_low when a poisoned Pokemon is at or under this HP. Default 5."),
       ignore_puzzles: z.boolean().optional().describe("Do not stop before manual puzzle steps."),
+      avoid: z.array(z.string()).optional().describe("Map ids the route must not enter."),
       auto_scenes: z.boolean().optional().describe("Default true: a scene that takes over on the way and asks nothing (Route 32's \"Wait up!\") is read out and the trip goes on; listed in scenes."),
       on_encounter: z.enum(["stop", "run"]).optional().describe("stop (default) or run from wild battles and keep going."),
       max_hops: z.number().int().min(1).max(500).optional(),

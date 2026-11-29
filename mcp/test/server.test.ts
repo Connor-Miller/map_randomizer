@@ -44,6 +44,7 @@ function answer(req: Req): Record<string, unknown> {
     case "use_item":
     case "battle_continue":
       return { ok: true, result: { stopped: "action", outcome: "ongoing", text: ["CYNDAQUIL used EMBER!"], party: ["CYNDAQUIL L9 20/27"] } };
+    case "teach":
     case "ride_elevator":
     case "solve_puzzle":
     case "grind":
@@ -288,5 +289,21 @@ test("MCP ride_elevator sends the floor; debug_party takes pp", async () => {
   assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.floor], ["ride_elevator", "5F"]);
   await client.callTool({ name: "debug_party", arguments: { slot: 1, pp: [0, 5] } });
   assert.deepEqual(seen.at(-1)!.pp, [0, 5]);
+  await client.close();
+});
+
+test("MCP teach, avoid, grind max_frames and learn as a string", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "teach", arguments: { item: "HM_SURF", slot: 2, forget: "HARDEN" } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.item, seen.at(-1)!.slot, seen.at(-1)!.forget], ["teach", "HM_SURF", 2, "HARDEN"]);
+  await client.callTool({ name: "route_to", arguments: { map: "BLACKTHORN_GYM_2F", avoid: ["ICE_PATH_B2F_MAHOGANY_SIDE"] } });
+  assert.deepEqual(seen.at(-1)!.avoid, ["ICE_PATH_B2F_MAHOGANY_SIDE"]);
+  await client.callTool({ name: "grind", arguments: { battles: 300, max_frames: 900000, learn: "no" } });
+  assert.deepEqual([seen.at(-1)!.battles, seen.at(-1)!.max_frames, seen.at(-1)!.learn], [300, 900000, "no"]);
+  const f = await client.callTool({ name: "fight", arguments: { learn: "2" } });
+  assert.ok(!f.isError);
+  const { tools } = await client.listTools();
+  const learn = (tools.find((t) => t.name === "fight")!.inputSchema as { properties: Record<string, unknown> }).properties.learn;
+  assert.ok(!JSON.stringify(learn).includes("const"), "no JSON Schema const in learn");
   await client.close();
 });

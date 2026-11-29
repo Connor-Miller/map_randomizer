@@ -699,9 +699,14 @@ local function walkable(g, map, x, y)
 end
 
 local ignoreNpcs = false
+local surfOk = false
 local function passable(g, map, x, y, gx, gy)
   if x == gx and y == gy then return map:inBounds(x, y) end
-  if not walkable(g, map, x, y) then return false end
+  if not walkable(g, map, x, y) then
+    -- water is passable to a party that can SURF while still on foot: the
+    -- step onto it is where the surf starts (bot.lua Bot:passable)
+    if not (surfOk and A.isWater(map, x, y)) then return false end
+  end
   if not ignoreNpcs and A.npcAt(g, x, y) then return false end
   if A.isWarpTile(map, x, y) then return false end
   return true
@@ -744,6 +749,8 @@ function A.planPath(g, gx, gy, opts)
   local noHop = opts and opts.noHop
   -- opts.ignoreNpcs: plan as if nobody stood anywhere (to name a blocker)
   ignoreNpcs = opts and opts.ignoreNpcs or false
+  surfOk = opts and opts.surf or false
+  local surfing = A.surfing(g)
   local map = A.map(g)
   local sx, sy = A.pos(g)
   if not (map and sx) then return nil end
@@ -775,6 +782,7 @@ function A.planPath(g, gx, gy, opts)
         if nx then
           local nk = key(nx, ny)
           local nd = best.d + steps + ((avoid and avoid[ny * 4096 + nx]) and avoidCost or 0)
+            + ((surfOk and not surfing and A.isWater(map, nx, ny)) and 3 or 0)
           if nd < (dist[nk] or math.huge) then
             dist[nk] = nd
             prev[nk] = { x = best.x, y = best.y, dir = dir }
@@ -794,6 +802,148 @@ function A.npcInfo(g, x, y)
   local sprite = npc.def and npc.def.sprite or "?"
   return { name = tostring(sprite):gsub("^SPRITE_", ""), sprite = sprite, x = npc.cellX, y = npc.cellY,
     trainer = npc.def and npc.def.trainer ~= nil or false }
+end
+
+function A.isWater(map, x, y)
+  local P2 = permissions()
+  return map:inBounds(x, y) and P2.isWater(map:cellCollision(x, y)) or false
+end
+
+-- Every cell the player can get to on this map from where they stand
+-- (planPath's moves, with the same options), as a set keyed y*4096+x.
+function A.reachable(g, opts)
+  local map = A.map(g)
+  local sx, sy = A.pos(g)
+  local out = {}
+  if not (map and sx) then return out end
+  ignoreNpcs = opts and opts.ignoreNpcs or false
+  surfOk = opts and opts.surf or false
+  local q, head = { { sx, sy } }, 1
+  out[sy * 4096 + sx] = true
+  while head <= #q do
+    local c = q[head]
+    head = head + 1
+    for _, dir in ipairs(A.DIRS) do
+      local nx, ny = slideRest(g, map, c[1], c[2], dir, -1, -1)
+      if nx and not out[ny * 4096 + nx] then
+        out[ny * 4096 + nx] = true
+        q[#q + 1] = { nx, ny }
+      end
+    end
+  end
+  return out
+end
+
+-- ================================================================ field moves
+-- World:partyMoveUser is the field-move menu's own "who knows it", and
+-- FieldMoves.hasBadge the badge gate useFieldMove checks (bot.lua A.surfUser).
+function A.fieldMoveUser(g, move)
+  local w = g and g.world
+  local FieldMoves = try("src.world.gen2.FieldMoves")
+  if not (w and w.partyMoveUser and FieldMoves) then return nil end
+  local badge = FieldMoves.BADGE[move]
+  if badge and not FieldMoves.hasBadge(g.save, badge) then return nil, "badge" end
+  local ok, user = pcall(w.partyMoveUser, w, move)
+  if ok and user then return user end
+  return nil, "nobody_knows"
+end
+
+function A.useFieldMove(g, move)
+  local w = g.world
+  local user, why = A.fieldMoveUser(g, move)
+  if not user then return false, why end
+  local ok, result = pcall(w.useFieldMove, w, move, user)
+  if not ok then return false, tostring(result) end
+  return result and result.ok or false, result and result.text
+end
+
+-- Party slots whose species can learn `move` (by TM/HM: BASE_TMHM), and
+-- whether they already know it.
+function A.learners(g, move)
+  local out = {}
+  local pokemon = g.data and g.data.pokemon or {}
+  for i, mon in ipairs((g.save and g.save.party) or {}) do
+    if not mon.isEgg then
+      local def = pokemon[mon.species]
+      local can = false
+      for _, id in ipairs((def and def.tmhm) or {}) do if id == move then can = true end end
+      local knows = false
+      for _, mv in ipairs(mon.moves or {}) do if mv.id == move then knows = true end end
+      if can or knows then
+        out[#out + 1] = { slot = i, name = mon.nickname or mon.name or mon.species, knows = knows }
+      end
+    end
+  end
+  return out
+end
+
+-- ================================================================ teaching
+-- PackMenu:openTeachParty's choose arm (engine/items/tmhm.asm): the species'
+-- BASE_TMHM list, "already knows", then Game2:learnMoveOn, and on success
+-- a TM is spent (HMs are not) with HAPPINESS LEARNMOVE.
+function A.teach(g, itemId, slot, onDone)
+  local def = g.data and g.data.items and g.data.items[itemId]
+  local moveId = def and def.teaches
+  if not moveId then return false, itemId .. " is not a TM or HM" end
+  if A.inventoryCount(g, itemId) <= 0 then return false, "the bag has no " .. itemId end
+  local mon = g.save and g.save.party and g.save.party[slot]
+  if not mon then return false, "no Pokemon in slot " .. tostring(slot) end
+  local can = false
+  local species = g.data.pokemon and g.data.pokemon[mon.species]
+  for _, id in ipairs((species and species.tmhm) or {}) do if id == moveId then can = true end end
+  if not can then return false, ("%s can't learn %s"):format(tostring(mon.species), moveId) end
+  for _, mv in ipairs(mon.moves or {}) do
+    if mv.id == moveId then return false, ("%s already knows %s"):format(tostring(mon.species), moveId) end
+  end
+  if not g.learnMoveOn then return false, "this game has no learnMoveOn" end
+  g:learnMoveOn(mon, moveId, function(learned)
+    if learned and tostring(itemId):sub(1, 3) ~= "HM_" then
+      local H = try("src.core.gen2.Happiness")
+      if H then pcall(H.change, mon, "LEARNMOVE") end
+      if g.consumeItem then pcall(g.consumeItem, g, itemId) end
+    end
+    if onDone then onDone(learned) end
+  end)
+  return true, moveId
+end
+
+-- Boulders on the current map (STRENGTH objects, SPRITE_BOULDER) and the
+-- pits a boulder can drop into (warp tiles whose collision is a pit,
+-- 0x60/0x68 as in pret's constants/collision_constants.asm).
+function A.boulders(g)
+  local out = {}
+  for _, npc in ipairs((g.world and g.world.npcs) or {}) do
+    if npc.def and npc.def.sprite == "SPRITE_BOULDER" and not npc.hidden then
+      out[#out + 1] = { x = npc.cellX, y = npc.cellY, flag = npc.def.eventFlag }
+    end
+  end
+  return out
+end
+
+function A.pits(g)
+  local map = A.map(g)
+  local out = {}
+  for _, w in ipairs((map and map.warps) or {}) do
+    local c = map:cellCollision(w.x, w.y)
+    if c == 0x60 or c == 0x68 then out[#out + 1] = { x = w.x, y = w.y } end
+  end
+  return out
+end
+
+-- Plain floor a boulder or the player can be on (no warp tile, no person).
+function A.floor(g, x, y)
+  local map = A.map(g)
+  if not (map and map:inBounds(x, y)) then return false end
+  local P2 = permissions()
+  return P2.isWalkable(map:cellCollision(x, y)) and not A.isWarpTile(map, x, y)
+end
+
+-- The forget-a-move list (src/ui/gen2/MoveDeleter.lua, layout "forget").
+function A.forgetList(g)
+  local top = A.top(g)
+  local M = try("src.ui.gen2.MoveDeleter")
+  if top and M and getmetatable(top) == M then return top end
+  return nil
 end
 
 -- What sits on a cell, for walk_to's blocker report.
@@ -1242,13 +1392,26 @@ end
 -- A phone call is a script (World:receivePhoneCall -> PhoneRing rows) run
 -- with vm.curPhoneCaller set; the caller box (src/ui/gen2/CallerBox.lua)
 -- sits under its text pages and reads no input.
+-- vm.curPhoneCaller is never cleared after a call, so it alone would mark
+-- every later script (a trainer's intro) as a call: a call is on only while
+-- the caller box is up or its "RING!" page shows.
 function A.phoneCall(g)
   local w = g and g.world
   local vm = w and w.vm
-  if vm and vm.curPhoneCaller ~= nil and vm.running and call(vm.running, vm) then
-    return { caller = tostring(vm.curPhoneCaller) }
+  if not (vm and vm.running and call(vm.running, vm)) then return nil end
+  local ringing = false
+  for _, st in ipairs((g.stack and g.stack.states) or {}) do
+    if A.screenName(st) == "src.ui.gen2.CallerBox" then ringing = true end
   end
-  return nil
+  if not ringing then
+    local d = A.dialogue(g)
+    local page = d and (d.page or table.concat(d.lines or {}, " ")) or ""
+    if page:find("^RING!") then ringing = true end
+  end
+  if not ringing then return nil end
+  local Phone = try("src.core.gen2.Phone")
+  local name = Phone and Phone.contactName and call(Phone.contactName, vm.curPhoneCaller, g.data and g.data.trainers)
+  return { caller = name or tostring(vm.curPhoneCaller), contact = vm.curPhoneCaller }
 end
 
 function A.isCallerBox(state)
@@ -1320,18 +1483,23 @@ end
 -- Cells on the current map where a step rolls a wild encounter: an
 -- encounter collision (grass, CheckGrassCollision) or, in a cave or dungeon,
 -- any floor (CanEncounterWildMon skips the grass check there).
-function A.encounterCells(g)
+-- With opts.water, encounter water (COLL_WATER, surfing encounters) counts
+-- too: Route 42's west and middle sections have only ponds.
+function A.encounterCells(g, opts)
   local map = A.map(g)
   local out = {}
   if not map then return out end
   local P2 = permissions()
   local env = map.def and map.def.environment
   local anyFloor = env == "CAVE" or env == "DUNGEON"
+  local water = opts and opts.water
   for y = 0, map.heightCells - 1 do
     for x = 0, map.widthCells - 1 do
       local coll = map:cellCollision(x, y)
-      if P2.isWalkable(coll) and not A.isWarpTile(map, x, y)
-          and (anyFloor or (P2.isEncounterCollision and P2.isEncounterCollision(coll))) then
+      local enc = P2.isEncounterCollision and P2.isEncounterCollision(coll)
+      local land = P2.isWalkable(coll)
+      if not A.isWarpTile(map, x, y)
+          and ((land and (anyFloor or enc)) or (water and enc and P2.isWater(coll))) then
         out[#out + 1] = { x = x, y = y }
       end
     end

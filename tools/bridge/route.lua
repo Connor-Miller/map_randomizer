@@ -91,6 +91,25 @@ local STORY = {
   -- when doors 3, 5, 8, 9 and 11 are (switches 3 -> 2 -> 1 from all off)
   UG_SWITCHES = { "EVENT_DOOR_3_OPEN", "EVENT_DOOR_5_OPEN", "EVENT_DOOR_8_OPEN",
     "EVENT_DOOR_9_OPEN", "EVENT_DOOR_11_OPEN" },
+  -- BlackthornGym2F.asm / IcePathB1F.asm stonetables: the boulder's own
+  -- "fell in" flag (catalog key areas BLACKTHORN_BOULDER_n, ICE_PATH_BOULDER_n)
+  BLACKTHORN_BOULDER_1 = "EVENT_BOULDER_IN_BLACKTHORN_GYM_1",
+  BLACKTHORN_BOULDER_2 = "EVENT_BOULDER_IN_BLACKTHORN_GYM_2",
+  BLACKTHORN_BOULDER_3 = "EVENT_BOULDER_IN_BLACKTHORN_GYM_3",
+  ICE_PATH_BOULDER_1 = "EVENT_BOULDER_IN_ICE_PATH_1",
+  ICE_PATH_BOULDER_2 = "EVENT_BOULDER_IN_ICE_PATH_2",
+  ICE_PATH_BOULDER_3 = "EVENT_BOULDER_IN_ICE_PATH_3",
+  ICE_PATH_BOULDER_4 = "EVENT_BOULDER_IN_ICE_PATH_4",
+}
+
+-- Boulder pushes (catalog key areas granting <PUZZLE>_BOULDER_n): like the
+-- manual puzzles, a push the player can make (STRENGTH held) is "pending",
+-- so a route through its bridge or ice stop forms and stops there.
+local BOULDER_PUZZLES = {
+  BLACKTHORN = { map = "BLACKTHORN_GYM_2F", label = "Blackthorn Gym boulders",
+    how = "solve_puzzle on BLACKTHORN_GYM_2F (pushes the boulders into the pits; needs STRENGTH)" },
+  ICE_PATH = { map = "ICE_PATH_B1F", label = "Ice Path B1F boulders",
+    how = "push the B1F boulders into the holes (STRENGTH) so they stop slides on B2F" },
 }
 
 -- Manual steps (logic/manual.lua): puzzles the logic counts as solvable once
@@ -160,6 +179,20 @@ local function liveHas(world, assume)
     if not name:match("^HM_USER_") then order[#order + 1] = name end
   end
   Req.derive(has, world.derived, order)
+  local Req0 = Req
+  for _, k in ipairs(world.keyAreas) do
+    local which = tostring(k.id):match("^(%u+)_BOULDER_%d+$") or tostring(k.id):match("^(ICE_PATH)_BOULDER_%d+$")
+    local spec = which and BOULDER_PUZZLES[which]
+    if spec and Req0.eval(k.req, has) then
+      for _, gname in ipairs(k.grants or {}) do
+        if not has[gname] then
+          has[gname] = true
+          pending[gname] = { id = which .. "_BOULDERS", label = spec.label, map = spec.map, how = spec.how }
+        end
+      end
+    end
+  end
+  Req.derive(has, world.derived, order)
   return has, unmapped, pending
 end
 
@@ -168,6 +201,9 @@ local function manualOn(req, pending)
   if req == nil or not next(pending) then return nil end
   for _, name in ipairs(logicReq("logic.req").names(req)) do
     local step = pending[name]
+    if step and step.how then
+      return { id = step.id, label = step.label, map = step.map, how = step.how, panel = json.null, note = json.null }
+    end
     if step then
       local how = name:match("^UNOWN_PUZZLE_") and "solve_puzzle (or by hand: the panel)"
         or name == "UG_SWITCHES" and "solve_puzzle in the switch room (switches 3, 2, 1 from all off)"
@@ -420,6 +456,59 @@ local function buildSteps(world, layout, path, has, startX, startY, pending)
   return steps, needs
 end
 
+-- The player's region: standingNear on land, else (surfing) the water
+-- region the cell itself is in.
+local function startNodes(world, map, x, y)
+  local out = world.nodesAt(map, x, y)
+  if #out == 0 and world.info[map] then
+    local r = world.info[map].regionOf(x, y)
+    local n = r and world.nodeOf[map][r]
+    if n then out = { n } end
+  end
+  return out
+end
+
+-- What a field-move requirement still needs, in words: the HM, the badge,
+-- and who in the party knows it or could learn it.
+local function fieldMoveHelp(world, names)
+  local out = {}
+  local g = P.game()
+  for _, name in ipairs(names) do
+    local fm = world.catalog.fieldMoves and world.catalog.fieldMoves[name]
+    if fm then
+      local inv = A.inventory(g)
+      local learners = A.learners(g, fm.move)
+      local knows, could = {}, {}
+      for _, l in ipairs(learners) do
+        if l.knows then knows[#knows + 1] = l.name .. " (slot " .. l.slot .. ")"
+        else could[#could + 1] = l.name .. " (slot " .. l.slot .. ")" end
+      end
+      local parts = {}
+      if not inv[fm.item] then parts[#parts + 1] = "you don't have " .. fm.item end
+      if fm.badge and not A.flag(g, "ENGINE_" .. fm.badge .. "BADGE") then parts[#parts + 1] = "needs the " .. fm.badge .. " badge" end
+      if #knows == 0 then
+        if #could > 0 then parts[#parts + 1] = "nobody knows " .. fm.move .. ": teach " .. fm.item .. " to " .. table.concat(could, " or ")
+        else parts[#parts + 1] = "no party Pokemon can learn " .. fm.move end
+      end
+      out[name] = #parts > 0 and table.concat(parts, "; ") or "ready"
+    end
+  end
+  return out
+end
+R.fieldMoveHelp = fieldMoveHelp
+
+-- A press sequence across a sliding floor (logic/ice.lua Ice.route) with
+-- what the player holds now, or nil.
+function R.iceRoute(mapId, from, to)
+  local Ice = P.logic.require("logic.ice", true)
+  if not (Ice and Ice.route) then return nil end
+  local world = context()
+  if not (world.info[mapId] and world.info[mapId].hasIce) then return nil end
+  local has = liveHas(world)
+  local ok, dirs = pcall(Ice.route, world, mapId, from, to, has)
+  return ok and dirs or nil
+end
+
 -- ------------------------------------------------------------------ plan
 
 local function hasNurse(def)
@@ -590,12 +679,16 @@ function R.plan(target, opts)
   local Req = logicReq("logic.req")
   local g = P.game()
   local map, px, py = A.mapId(g), A.pos(g)
-  local start = world.nodesAt(map, px, py)
+  local start = startNodes(world, map, px, py)
   if #start == 0 then reject("no_region", ("(%d,%d) on %s is in no region of the logic graph"):format(px, py, map)) end
   local goals, label, keyArea = goalNodes(world, target)
   local has, unmapped, pending = liveHas(world, opts.assume)
   local adj = Logic.adjacency(world, layout)
-  local path = search(world, adj, start, goals, function(e) return Req.eval(e.req, has) end, opts)
+  -- avoid: maps the route must not enter (a puzzle you'd rather go round)
+  local avoidMap = {}
+  for _, m in ipairs(type(opts.avoid) == "table" and opts.avoid or {}) do avoidMap[tostring(m)] = true end
+  local function allowed(e) return not avoidMap[world.nodes[e.to].map] end
+  local path = search(world, adj, start, goals, function(e) return allowed(e) and Req.eval(e.req, has) end, opts)
   local out = { target = label, scope = scope, layout = source, from = { map = map, x = px, y = py } }
   if keyArea then
     out.key_area = { id = keyArea.id, map = keyArea.map, x = keyArea.x or json.null, y = keyArea.y or json.null,
@@ -604,7 +697,7 @@ function R.plan(target, opts)
   end
   if not path then
     -- what is in the way: the same search with every requirement waived
-    local relaxed = search(world, adj, start, goals, function() return true end, opts)
+    local relaxed = search(world, adj, start, goals, function(e) return allowed(e) end, opts)
     out.ok = false
     out.reason = relaxed and "requirements" or "unreachable"
     if relaxed then
@@ -618,6 +711,8 @@ function R.plan(target, opts)
         end
       end
       out.missing = missing
+      local help = fieldMoveHelp(world, missing)
+      if next(help) then out.help = help end
       out.steps = opts.brief and R.briefSteps(steps) or steps
       out.final_needs = tail
     end
@@ -675,6 +770,8 @@ function R.plan(target, opts)
   end
   out.final_needs = tail
   if target.x and target.y then out.final = { x = target.x, y = target.y } end
+  -- a key area: all the way to its cell (its person: stand by and face them)
+  if keyArea and keyArea.x and keyArea.y then out.final = { x = keyArea.x, y = keyArea.y } end
   if #unmapped > 0 then out.unmapped_flags = unmapped end
   return out
 end
@@ -694,7 +791,9 @@ function R.briefSteps(steps)
         warn[#warn + 1] = ("%s L%s at %d,%d"):format(tostring(t.name),
           table.concat(t.party_levels or {}, "/"), t.x, t.y)
       end
-      for _, n in ipairs(st.needs_before or {}) do warn[#warn + 1] = "needs " .. tostring(n.need) end
+      for _, n in ipairs(st.needs_before or {}) do
+        warn[#warn + 1] = (n.held and "uses " or "needs ") .. tostring(n.need)
+      end
       if st.manual then warn[#warn + 1] = "manual: " .. st.manual.how end
       if st.cut_off then warn[#warn + 1] = "CUT OFF: " .. st.cut_off end
       if #warn > 0 then h.warn = table.concat(warn, "; ") end
@@ -711,6 +810,36 @@ end
 -- world may disagree with the static plan: an NPC, a script). Stops on a
 -- battle, dialogue, a requirement the player does not hold, or anything
 -- unexpected, and says where.
+local puzzleFor
+local function world0() return (context()) end
+
+-- A walk that failed on a puzzle map: the puzzle, as a manual step. The
+-- logic counts these as walkable (Blackthorn Gym's bridges once STRENGTH is
+-- held, Ice Path B2F's ice); the bridge knows better once the walk fails.
+local PUZZLE_MAPS = {
+  BLACKTHORN_GYM_1F = { id = "BLACKTHORN_BOULDERS", label = "Blackthorn Gym boulders",
+    how = "solve_puzzle (pushes the three boulders on 2F into the pits; needs STRENGTH)",
+    done = { "EVENT_BOULDER_IN_BLACKTHORN_GYM_1", "EVENT_BOULDER_IN_BLACKTHORN_GYM_2", "EVENT_BOULDER_IN_BLACKTHORN_GYM_3" } },
+  BLACKTHORN_GYM_2F = { id = "BLACKTHORN_BOULDERS", label = "Blackthorn Gym boulders",
+    how = "solve_puzzle (needs STRENGTH)",
+    done = { "EVENT_BOULDER_IN_BLACKTHORN_GYM_1", "EVENT_BOULDER_IN_BLACKTHORN_GYM_2", "EVENT_BOULDER_IN_BLACKTHORN_GYM_3" } },
+  ICE_PATH_B2F_MAHOGANY_SIDE = { id = "ICE_PATH_B2F", label = "Ice Path B2F sliding ice",
+    how = "by hand (slide cell by cell; boulders pushed down from B1F make stops), or route_to with avoid" },
+  ICE_PATH_B2F_BLACKTHORN_SIDE = { id = "ICE_PATH_B2F", label = "Ice Path B2F sliding ice",
+    how = "by hand, or route_to with avoid" },
+}
+puzzleFor = function(r)
+  if not (r and (r.reason == "no_path" or r.reason == "blocked" or r.reason == "timeout")) then return nil end
+  local p = PUZZLE_MAPS[A.mapId(P.game())]
+  if not p then return nil end
+  if p.done then
+    local all = true
+    for _, f in ipairs(p.done) do if not A.flag(P.game(), f) then all = false end end
+    if all then return nil end
+  end
+  return { id = p.id, label = p.label, map = A.mapId(P.game()), how = p.how }
+end
+
 local function compact(step)
   if not step then return json.null end
   return { map = step.from_map, door = step.door or step.kind, to = step.to_map, exit = step.exit,
@@ -779,13 +908,15 @@ function R.travel(target, opts)
       return stop("no_route", { missing = plan.missing or json.null, plan_reason = plan.reason })
     end
     for _, n in ipairs(plan.final_needs or {}) do
-      if not n.held then return stop("needs", { need = n }) end
+      if not n.held then return stop("needs", { need = n, help = fieldMoveHelp(world0(), { n.need }) }) end
     end
     local step = plan.steps[1]
     if not step then
       if plan.final then
         local w = P.walkTo(plan.final.x, plan.final.y, walkOpts)
         if w.reason == "arrived" or w.reason == "facing_goal" then return stop("arrived", { walk = w }) end
+        local manual = puzzleFor(w)
+        if manual then return stop("manual_step", { manual = manual, walk = w }) end
         return stop(w.reason, { walk = w })
       end
       return stop("arrived")
@@ -796,9 +927,11 @@ function R.travel(target, opts)
           .. "; then call travel_to again" })
     end
     for _, n in ipairs(step.needs_before or {}) do
-      if not n.held then return stop("needs", { need = n, step = compact(step) }) end
+      if not n.held then return stop("needs", { need = n, step = compact(step), help = fieldMoveHelp(world0(), { n.need }) }) end
     end
-    if not step.held then return stop("needs", { need = { need = step.req }, step = compact(step) }) end
+    if not step.held then
+      return stop("needs", { need = { need = step.req }, step = compact(step), help = fieldMoveHelp(world0(), { step.req }) })
+    end
     local before = A.mapId(P.game())
     local r
     if step.kind == "connection" and step.exit ~= json.null then
@@ -825,6 +958,10 @@ function R.travel(target, opts)
       -- the hop did not happen: say why (the walk's own reason), not just that
       local cause = r.reason or "hop_failed"
       if cause == "arrived" or cause == "facing_goal" then cause = "hop_failed" end
+      local manual = puzzleFor(r)
+      if manual and not opts.ignore_puzzles then
+        return stop("manual_step", { manual = manual, step = compact(step), walk = r })
+      end
       local note
       if cause == "no_path" then
         note = "the logic counts this exit as reachable on foot from here; something it does not model is in the way "
@@ -857,7 +994,7 @@ function R.trainersLeft(opts)
   local Req = logicReq("logic.req")
   local g = P.game()
   local map, px, py = A.mapId(g), A.pos(g)
-  local start = world.nodesAt(map, px, py)
+  local start = startNodes(world, map, px, py)
   local has = liveHas(world, opts.assume)
   local adj = Logic.adjacency(world, layout)
   local dist, h = {}, {}

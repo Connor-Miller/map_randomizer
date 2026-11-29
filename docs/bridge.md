@@ -8,6 +8,7 @@ The bridge (`tools/bridge/`) is a gen1recomp `POKEPORT_DRIVER` that serves the r
 | `tools/bridge/adapter.lua` | Every engine-internal read and write. The upgrade-risk surface. |
 | `tools/bridge/play.lua` | Composite commands for an AI player: walking, dialogue, battles, talking, services, travel. Timing and policy only; it reaches the game through the adapter. |
 | `tools/bridge/logic.lua` | The bridge's read-only loader for `mod/logic/` (shared by routing and the level previews), and the scaled trainer preview. |
+| `tools/bridge/sokoban.lua` | A pure multi-boulder Sokoban search for STRENGTH puzzles (Blackthorn Gym 2F). |
 | `tools/bridge/route.lua` | Route planning over the randomized world, built from `mod/logic/` (dev-only read, like `progress`). |
 | `tools/bridge/json.lua` | JSON codec (pure Lua, with a `null` sentinel). |
 | `tools/bridge/preset.lua` | Pre-launch writer for the identity's `options.lua` (seed, mod on/off). |
@@ -164,7 +165,7 @@ Plans a path on the current map on foot and walks it one press at a time, re-pla
 - one-way side walls, ledge hops and ice slides;
 - warp tiles: it avoids them unless one is the goal.
 
-It doesn't Surf. It steers around `coord_event` cells (scene triggers like Route 32's "Wait up!") at the same extra cost, unless the cell is the goal. By default it prefers paths outside unbeaten trainers' current sight lines: those cells cost 40 extra steps, so the direct way is still taken when there is no other (`avoid_trainers: false` turns this off). `on_encounter` is `stop` (default) or `run`: with `run`, a wild battle on the way is run from (up to 5 tries) and the walk carries on, and each one is listed in `encounters`.
+Water is crossed by SURF when a party Pokémon knows it and you hold the FOG badge (`World:partyMoveUser`, `FieldMoves.hasBadge`). The step onto water faces it, uses the field move (`World:useFieldMove`, the field-move menu's path), reads the text answering yes, and lets the surf script carry you on; water cells cost 3 extra steps while you're on foot. When a planned walk fails on a sliding-ice map, it falls back to the logic's own ice planner (`mod/logic/ice.lua` `Ice.route`, with what you hold) and presses that sequence. It steers around `coord_event` cells (scene triggers like Route 32's "Wait up!") at the same extra cost, unless the cell is the goal. By default it prefers paths outside unbeaten trainers' current sight lines: those cells cost 40 extra steps, so the direct way is still taken when there is no other (`avoid_trainers: false` turns this off). `on_encounter` is `stop` (default) or `run`: with `run`, a wild battle on the way is run from (up to 5 tries) and the walk carries on, and each one is listed in `encounters`.
 
 ```json
 {"cmd":"walk_to","x":45,"y":12,"on_encounter":"run"}
@@ -184,6 +185,7 @@ On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps
 - `no_path`: comes with `goal_cell` and `around` (the four neighbouring cells as `{x, y, kind: floor|wall|water|npc|warp|out_of_bounds, collision}`).
 - `blocked`: the same cell refused three times. Comes with `blocker`.
 - `hp_low`: see `hp_guard`.
+- Calls are recognised by the caller box or the "RING!" page. `vm.curPhoneCaller` is never cleared after a call, so a later script such as a trainer's intro is not a call.
 - A phone call that rings mid-walk is read out, declining any "register my number?" prompt, and the walk goes on. Calls are listed in `calls`.
 - When the walk fails with `no_path` or `blocked` because someone stands in the way, `blocked_by_npc: { name, sprite, x, y, trainer, hint: "talk_to" }` names the first NPC on the path you'd take if nobody stood anywhere (Eusine at Burned Tower B1F (10,12), say). `money_change` appears when money moved.
 - `map_changed`, `timeout`.
@@ -367,7 +369,7 @@ A move with no PP falls back to the strongest move with PP (`chose.fallback` say
 
 `brief: true` (the MCP tool's default) gives one short line per hop: `{ map, door, to, exit {x, y, mat?, dir?}, arrival, warn? }`. `warn` collects the trainers that may see the walk (scaled levels), unheld requirements and manual steps. A 37-hop plan is about 5.5 KB brief against 11.8 KB in full.
 
-`nearest: "POKECENTER"` targets the nurses and `nearest: "HEAL"` every heal point (see `heal`); either picks the cheapest. Plans carry `warn` (and `cut_off` on the hop, `CUT OFF:` in brief) when a step crosses an edge after which no heal point is reachable without blacking out, or a one-way edge (no way straight back) that raises the distance to the nearest heal by 4 or more hops. Example: the Ruins of Alph drop at (6,27) takes the nearest heal from 4 to 12 hops. The distance comes from a reverse search from every heal point over the edges you can use now. A hop into a map with a forced battle carries `forced: [{ species, level, vanilla_level, escape }]`. It reads the logic's forced-battle data when there is some (`mod/logic/forced.lua` `forMap`, or `catalog.forcedBattles`); the level is the scaled one (`scaledLevel`, or `Scaling.preview("static", ...)`), else vanilla. Without such data there is no `forced` field. `trainers_left: true` returns, instead of a plan, every unbeaten trainer that has spawned (its object's event flag, `Events:objectVisible`) and that is reachable with what you hold through the logic's gates (Route 30's battle demo, for instance), nearest first by door hops, with `levels` (scaled) and `vanilla_levels`:
+A `key_area` target goes all the way to the key area's cell (next to it and facing it when a person stands there), not just its map. `nearest: "POKECENTER"` targets the nurses and `nearest: "HEAL"` every heal point (see `heal`); either picks the cheapest. Plans carry `warn` (and `cut_off` on the hop, `CUT OFF:` in brief) when a step crosses an edge after which no heal point is reachable without blacking out, or a one-way edge (no way straight back) that raises the distance to the nearest heal by 4 or more hops. Example: the Ruins of Alph drop at (6,27) takes the nearest heal from 4 to 12 hops. The distance comes from a reverse search from every heal point over the edges you can use now. A hop into a map with a forced battle carries `forced: [{ species, level, vanilla_level, escape }]`. It reads the logic's forced-battle data when there is some (`mod/logic/forced.lua` `forMap`, or `catalog.forcedBattles`); the level is the scaled one (`scaledLevel`, or `Scaling.preview("static", ...)`), else vanilla. Without such data there is no `forced` field. `trainers_left: true` returns, instead of a plan, every unbeaten trainer that has spawned (its object's event flag, `Events:objectVisible`) and that is reachable with what you hold through the logic's gates (Route 30's battle demo, for instance), nearest first by door hops, with `levels` (scaled) and `vanilla_levels`:
 
 ```json
 → {"count":152,"trainers_left":[{"map":"RUINS_OF_ALPH_OUTSIDE","name":"PSYCHIC NATHAN","x":4,"y":20,"levels":[5],"vanilla_levels":[26],"hops":0}, ...]}
@@ -401,6 +403,8 @@ What each step carries:
 
 **Trainer levels** (`trainers`, `nearby_trainers`, `trainers_left`) are what the mod will field. They come from the mod's read-only `Scaling.preview("trainer", class, party, badges, pokemon)` in `mod/logic/scaling.lua` (with `Scaling.party` as the fallback), counting the 16 `EVENT_BEAT_*` badge flags and not counting a gym leader's own badge. When `exports.scaling.on` is false, or the mod has no scaling, they are vanilla. `vanilla_levels` is always there.
 
+Boulder pushes the player can make (STRENGTH held) count as pending manual steps the same way: a route across Blackthorn Gym 1F's bridges forms, and `travel_to` stops with `manual_step` at the gym. A walk that fails on a known puzzle map (Blackthorn Gym, Ice Path B2F) is also reported as `manual_step`. `avoid: [map ids]` keeps a route out of those maps.
+
 **Manual steps** are puzzles the logic counts as solvable once reached (`mod/logic/manual.lua`: the Unown sliders, the Goldenrod switch puzzle). Each grants a name (`UNOWN_PUZZLE_OMANYTE`) that a gate needs. A grant not yet done (for the sliders, `EVENT_SOLVED_*_PUZZLE` unset) is treated as passable for planning. The step that crosses it carries `manual` (`id`, `label`, `map`, `panel`, `how`). `travel_to` stops there with `reason: "manual_step"` unless you pass `ignore_puzzles`.
 
 When nothing is reachable with what you hold, `ok:false` and `reason:"requirements"`, with `missing` (the names in the way) and the `steps` of the route that would work.
@@ -419,6 +423,17 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 - `max_hops`.
 
 `hops_done` lists each hop with its door and any encounters run from. Elevator hops are ridden (`ride_elevator`). `money_change` is the net change over the trip, and each scene that moved money carries its own `money_change` (the Route 43 Gate toll is −1000). A scene that takes over on the way and asks nothing (Route 32's "Wait up!") is read out and the trip goes on (`auto_scenes`, default true; listed in `scenes`). A scene that asks a question stops it with `choice`, and the same scene firing more than 3 times stops it with `interrupted`. `warn` collects the plans' one-way warnings.
+
+### `teach`
+
+```json
+{"cmd":"teach","item":"HM_WHIRLPOOL","slot":2,"forget":"HARDEN"}
+→ {..brief.., "ok":true, "learned":"WHIRLPOOL", "moves":["SURF","ICY_WIND","VICEGRIP","WHIRLPOOL"], "pages":[...]}
+```
+
+It takes the PACK's teach path (`PackMenu:openTeachParty`'s choose arm): the species' TM/HM list, "already knows", then `Game2:learnMoveOn`. When the Pokémon knows four moves, `forget` (a move slot 1–4 or a move name) is required. The flow answers yes to "delete an older move?" and picks that row in the forget list (`src/ui/gen2/MoveDeleter.lua`); HM moves can't be dropped. A TM is used up and HAPPINESS LEARNMOVE applied; an HM is kept.
+
+In battle, `learn: <slot>` on `fight` and the other battle commands replaces that move when a level-up offers a fifth. `learn` takes `"no"`, `"1"`–`"4"` or 1–4: the MCP schema uses an enum, because a JSON Schema `const` trips some clients.
 
 ### `ride_elevator`
 
@@ -443,6 +458,8 @@ While the panel is open, `state.screen` shows `kind: "elevator"` and `floors: [{
 → {..brief.., "ok":true, "solved":true, "presses":143, "map":"RUINS_OF_ALPH_INNER_CHAMBER", "pages":["There is a strange presence here…"]}
 ```
 
+On Blackthorn Gym 2F (or from 1F, via `travel_to` to 2F) it does the boulder puzzle. It uses STRENGTH, solves the whole board with `tools/bridge/sokoban.lua` (a boulder in the way of the first pit has to be moved first), and carries the solution out with real walks and pushes. Each push is checked, the "fell through" scene is read, and it re-solves if a push surprises it. When a gym trainer stops a walk it returns `reason: "trainer"`: fight (the intro is read for you), then call `solve_puzzle` again. Live it took 18 pushes over three calls with two trainer fights between. The logic models the three pushes as key areas granting `BLACKTHORN_BOULDER_n` (done = `EVENT_BOULDER_IN_BLACKTHORN_GYM_n`). Ice Path B1F's pushes (`ICE_PATH_BOULDER_n`, `EVENT_BOULDER_IN_ICE_PATH_n`) are recognised for planning, but there is no solver for them.
+
 In GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES it does the switch puzzle instead. Switches 1–3 are at (16,1), (10,1) and (2,1). It turns any that are on off, then flips 3 → 2 → 1 (answering yes), which opens doors 3, 5, 8, 9 and 11, the warehouse path. It returns `flips` and `doors_open` (1–11). Route planning counts the puzzle as done when `Manual.solved` says so; while the logic has no such function, it counts it done when those five `EVENT_DOOR_n_OPEN` flags are set, so a solved puzzle no longer stops `travel_to`.
 
 A testing aid that plays the real UI. If no puzzle is open, it talks to the panel at `x, y` (default (3, 2) in a `RUINS_OF_ALPH_*_CHAMBER`). Then it moves each panel to its solved cell through `src/ui/gen2/UnownPuzzle.lua`'s own inputs: cursor presses along `UnownPuzzle.moveCursor`, and A to pick up and put down. It parks a stray panel on a free ring cell first, presses A on the solved fanfare, and reads the text after. After a solve the game itself drops the player into the Inner Chamber. While the puzzle is open, `state.screen` shows `kind: "unown_puzzle"`, `grid` (6 rows of 6, 0 = empty), `cursor`, `cursor_cell`, `holding`, `held` and `solved`.
@@ -456,7 +473,7 @@ A testing aid that plays the real UI. If no puzzle is open, it talks to the pane
    "heals":0, "level_before":6, "level_after":7, "level_band":{"center":4,"min":2,"max":6}}
 ```
 
-It walks back and forth between two neighbouring encounter cells near you (`A.encounterCells`: grass, or any floor in a cave or dungeon), or travels to the nearest wild area when this map has none. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25) it runs. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. Other `reason`s: `level_reached`, `battles_done`, `lost`, `no_area`, `max_frames`, `battle_needs_you`. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
+It walks back and forth between two neighbouring encounter cells you can reach from where you stand (`A.reachable`). That includes surfing encounter water when the party can SURF: Route 42's west and middle sections have only ponds. When no damaging move has PP left it heals (or stops with `pp_empty`). `battles` goes up to 500, and `max_frames` (default 600000) is the frame budget for the whole grind. Encounter cells are grass, any floor in a cave or dungeon, or encounter water (`A.encounterCells`); with none here it travels to the nearest wild area. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25) it runs. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. Other `reason`s: `level_reached`, `battles_done`, `pp_empty`, `lost`, `no_area`, `max_frames`, `battle_needs_you`. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
 
 ### `debug_party`
 
@@ -553,6 +570,10 @@ Recheck these when the engine updates. All except the first two and the last are
 | `mod/logic/` (`seed`, `world`, `logic`, `req`, `collision`, `manual`) and the catalog's grant names | this repo | `route_to` (and the `STORY` flag map in `route.lua`) |
 | `mod/logic/scaling.lua` `Scaling.preview / party / GYM_LEADERS / BADGE_FLAGS`, mod `exports.scaling.on` | this repo | scaled trainer levels |
 | `UnownPuzzle.{pieces, cursor, holding, held, solved, waiting, puzzle}`, `UnownPuzzle.moveCursor`, `UnownPuzzle.SOLVED` | `src/ui/gen2/UnownPuzzle.lua` | puzzle `screen`, `solve_puzzle` |
+| `World:partyMoveUser`, `World:useFieldMove` (queued; its text opens a few frames later), `FieldMoves.hasBadge/BADGE`, `Permissions.isWater`, `World.playerState` | `src/world/gen2/World.lua`, `FieldMoves.lua` | surfing, STRENGTH |
+| `Game2:learnMoveOn`, `Game2:consumeItem`, species `tmhm`, item `teaches`, `MoveDeleter.row` | `src/core/Game2.lua`, `src/ui/gen2/MoveDeleter.lua` | `teach` |
+| boulder objects (`SPRITE_BOULDER`, `eventFlag`), pit collision 0x60/0x68 | map objects, `Permissions` | boulder `solve_puzzle` |
+| `mod/logic/ice.lua` `Ice.route`, catalog `BLACKTHORN_BOULDER_n` / `ICE_PATH_BOULDER_n` key areas | this repo | ice walks, boulder planning |
 | `vm.curPhoneCaller` (the call script), the `CallerBox` screen | `src/world/gen2/World.lua` `receivePhoneCall`, `src/ui/gen2/CallerBox.lua` | phone calls |
 | `ElevatorMenu.{floors, floorNames, index, origin}`, `ElevatorMenu.floorName`; the cars' panel (3,0) and door (1,3) | `src/ui/gen2/ElevatorMenu.lua`, `World:openElevator` | `ride_elevator`, elevator `screen` |
 | `EVENT_SWITCH_1..3`, `EVENT_DOOR_1..11_OPEN`, switch panels (16,1) (10,1) (2,1) | GoldenrodUndergroundSwitchRoomEntrances.asm | switch `solve_puzzle`, the solved check |

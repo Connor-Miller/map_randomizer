@@ -207,8 +207,25 @@ function P.walkTo(gx, gy, opts)
       -- coord_event cells start scenes (Route 32's "Wait up!"): walk round
       -- them when there is a way
       for k in pairs(A.coordCells(g)) do avoid[k] = true end
-      local path = A.planPath(g, gx, gy, { avoid = avoid, noHop = opts.no_hop })
+      local path = A.planPath(g, gx, gy, { avoid = avoid, noHop = opts.no_hop,
+        surf = A.fieldMoveUser(g, "SURF") ~= nil })
       if not path then
+        -- a sliding floor: the logic's ice planner knows the stop cells
+        local ok, dirs = pcall(function() return P.route().iceRoute(map0, { x = px, y = py }, { x = gx, y = gy }) end)
+        if ok and dirs and #dirs > 0 then
+          for _, dir in ipairs(dirs) do
+            if A.busy(game()) or A.mapId(game()) ~= map0 then break end
+            P.stepDir(dir)
+            steps = steps + 1
+          end
+          local ix, iy = A.pos(game())
+          if A.mapId(game()) == map0 and ix == gx and iy == gy then return result(true, "arrived", { ice = dirs }) end
+          if A.mapId(game()) ~= map0 then
+            P.settle(400, 12)
+            return result(goalIsWarp, goalIsWarp and "warped" or "map_changed", { ice = dirs })
+          end
+          goto replan
+        end
         local around = {}
         for _, dir in ipairs(A.DIRS) do
           local d = A.DELTA[dir]
@@ -247,6 +264,7 @@ function P.walkTo(gx, gy, opts)
         end
       end
     end
+    ::replan::
   end
 end
 
@@ -1253,13 +1271,16 @@ end
 function C.route_to(req)
   P.needReady()
   if req.trainers_left == true then return route().trainersLeft({ assume = req.assume }) end
-  return route().plan(routeTarget(req), { assume = req.assume, avoid_wild = req.avoid_wild, brief = req.brief == true })
+  if req.avoid ~= nil and type(req.avoid) ~= "table" then reject("bad_request", "avoid is a list of map ids") end
+  return route().plan(routeTarget(req), { assume = req.assume, avoid_wild = req.avoid_wild, brief = req.brief == true,
+    avoid = req.avoid })
 end
 
 function C.travel_to(req)
   P.needReady()
   return route().travel(routeTarget(req), {
     assume = req.assume,
+    avoid = type(req.avoid) == "table" and req.avoid or nil,
     on_encounter = req.on_encounter or "stop",
     max_hops = int(req.max_hops, 50, 1, 500, "max_hops"),
     hp_guard = req.hp_guard and int(req.hp_guard, 5, 0, 999, "hp_guard") or nil,
@@ -1398,27 +1419,43 @@ end
 -- ------------------------------------------------------------------ grind
 
 -- Two neighbouring encounter cells near the player on this map, or nil.
+-- (Only cells reachable from here on foot count: a map like Route 42 has
+-- grass in pockets the walk cannot get to.)
 local function grindPair()
   local g = game()
-  local cells = A.encounterCells(g)
-  local set = {}
-  for _, c in ipairs(cells) do set[c.y * 4096 + c.x] = c end
+  local surf = A.fieldMoveUser(g, "SURF") ~= nil or A.surfing(g)
+  local reach = A.reachable(g, { surf = surf })
+  local cells, set = {}, {}
+  for _, c in ipairs(A.encounterCells(g, { water = surf })) do
+    local k = c.y * 4096 + c.x
+    if reach[k] then cells[#cells + 1] = c; set[k] = c end
+  end
   local px, py = A.pos(g)
   table.sort(cells, function(a, b)
     return math.abs(a.x - px) + math.abs(a.y - py) < math.abs(b.x - px) + math.abs(b.y - py)
   end)
-  local tried = 0
   for _, c in ipairs(cells) do
     for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }) do
       local n = set[(c.y + d[2]) * 4096 + c.x + d[1]]
-      if n and not A.npcAt(g, c.x, c.y) and not A.npcAt(g, n.x, n.y) then
-        tried = tried + 1
-        if (c.x == px and c.y == py) or A.planPath(g, c.x, c.y) then return c, n end
-        if tried > 12 then return nil end
-      end
+      if n and not A.npcAt(g, c.x, c.y) and not A.npcAt(g, n.x, n.y) then return c, n end
     end
   end
   return nil
+end
+
+-- Has the party any damaging move with PP left?
+local function attackPpLeft()
+  local g = game()
+  local defs = g.data and g.data.moves or {}
+  for _, mon in ipairs((g.save and g.save.party) or {}) do
+    if not mon.isEgg and (mon.hp or 0) > 0 then
+      for _, mv in ipairs(mon.moves or {}) do
+        local def = defs[mv.id]
+        if (mv.pp or 0) > 0 and def and (def.power or 0) > 0 then return true end
+      end
+    end
+  end
+  return false
 end
 
 local function lead()
@@ -1437,7 +1474,9 @@ end
 function C.grind(req)
   P.needReady()
   local untilLevel = req.until_level and int(req.until_level, nil, 2, 100, "until_level") or nil
-  local maxBattles = int(req.battles, untilLevel and 30 or 5, 1, 200, "battles")
+  local maxBattles = int(req.battles, untilLevel and 30 or 5, 1, 500, "battles")
+  -- frame budget for the whole grind (60 per second of game time)
+  local maxFrames = int(req.max_frames, 600000, 1000, 6000000, "max_frames")
   local healBelow = int(req.heal_below, 35, 0, 100, "heal_below") / 100
   local fleeBelow = int(req.flee_below, 25, 0, 100, "flee_below")
   local allowHeal = req.heal ~= false
@@ -1475,11 +1514,12 @@ function C.grind(req)
   local frames0 = frame()
   while #battles < maxBattles do
     if untilLevel and lead() and lead().level >= untilLevel then return finish("level_reached") end
-    if frame() - frames0 > (int(req.max_frames, 60000, 1000, 600000, "max_frames")) then return finish("max_frames") end
+    if frame() - frames0 > maxFrames then return finish("max_frames") end
     local mon = lead()
     if not mon then return finish("no_pokemon") end
-    if (mon.hp or 0) < healBelow * (mon.maxHp or 1) or P.hpLow(5) then
-      if not healTrip() then return finish("hp_low") end
+    local noPp = not attackPpLeft()
+    if (mon.hp or 0) < healBelow * (mon.maxHp or 1) or P.hpLow(5) or noPp then
+      if not healTrip() then return finish(noPp and "pp_empty" or "hp_low") end
       a, b = grindPair()
       if not a then return finish("lost_area") end
     end
@@ -1629,4 +1669,248 @@ function C.checkpoint_save(req)
     P.settle(120, 6)
   end
   return baseSave(req)
+end
+
+
+-- ------------------------------------------------------------------ surfing
+
+-- One press onto water starts a SURF instead of a step: face the water, use
+-- the field move (World:useFieldMove, the field-move menu's own path, which
+-- checks FOGBADGE and finds the user), read its text answering yes, and let
+-- the surf script carry the player onto the water (bot.lua Bot:stepDir).
+local baseStep = P.stepDir
+function P.stepDir(dir)
+  local g = game()
+  local map = A.map(g)
+  local x, y = A.pos(g)
+  local d = A.DELTA[dir]
+  if map and x and not A.surfing(g) and A.isWater(map, x + d[1], y + d[2]) then
+    P.face(dir)
+    local ok = A.useFieldMove(game(), "SURF")
+    if ok then
+      for _ = 1, 30 do
+        if A.busy(game()) then break end
+        wait(1)
+      end
+      P.advanceDialogue({ answers = { "yes" }, max_presses = 10 })
+      for _ = 1, 300 do
+        if not A.moving(game()) and not A.busy(game()) then break end
+        wait(1)
+      end
+      local nx, ny = A.pos(game())
+      if nx ~= x or ny ~= y then return "moved" end
+    end
+  end
+  return baseStep(dir)
+end
+
+-- ------------------------------------------------------------------ teach
+
+-- Teach a TM or HM to party slot `slot` (the PACK's teach path), forgetting
+-- move slot `forget` (1-4, or a move name) when the Pokemon already knows
+-- four. HM moves cannot be forgotten.
+function C.teach(req)
+  P.needReady()
+  local item = type(req.item) == "string" and req.item:upper():gsub("[^%w_]", "_") or nil
+  if not item then reject("bad_request", "teach needs item (HM_SURF, TM_ROCK_SMASH, ...)") end
+  local slot = int(req.slot, nil, 1, 6, "slot")
+  if not slot then reject("bad_request", "teach needs slot (party slot 1-6)") end
+  local g = game()
+  if A.busy(g) then reject("busy", "the game is busy (" .. tostring(A.busyReason(g)) .. ")") end
+  local mon = g.save and g.save.party and g.save.party[slot]
+  local forget = req.forget
+  if forget ~= nil and mon then
+    local n = tonumber(forget)
+    if not n then
+      local key = tostring(forget):upper():gsub("[^%w]", "")
+      for i, mv in ipairs(mon.moves or {}) do
+        if tostring(mv.id):upper():gsub("[^%w]", "") == key then n = i end
+      end
+      if not n then reject("bad_request", "slot " .. slot .. " has no move " .. tostring(forget)) end
+    end
+    forget = n
+  end
+  if mon and #(mon.moves or {}) >= 4 and not forget then
+    local names = {}
+    for _, mv in ipairs(mon.moves or {}) do names[#names + 1] = mv.id end
+    reject("bad_request", "it already knows four moves (" .. table.concat(names, ", ") .. "): pass forget = the slot (1-4) or the move to drop")
+  end
+  local learned
+  local ok, info = A.teach(g, item, slot, function(l) learned = l end)
+  if not ok then reject("teach_refused", info) end
+  local pages = {}
+  for _ = 1, 40 do
+    if learned ~= nil and not A.busy(game()) then break end
+    local list = A.forgetList(game())
+    if list then
+      -- the list settles its cursor on its first update: set it after that
+      list.row = forget
+      wait(2)
+      list.row = forget
+      tap("a", 2, 6)
+    else
+      local d = P.advanceDialogue({ answers = { "yes" }, max_presses = 12 })
+      for _, p in ipairs(d.pages or {}) do pages[#pages + 1] = p end
+      if d.reason == "done" and learned ~= nil then break end
+      if d.reason ~= "screen" and d.reason ~= "choice" then wait(2) end
+    end
+  end
+  local r = P.brief()
+  r.ok = learned == true
+  r.learned = learned == true and info or json.null
+  r.pages = pages
+  r.moves = {}
+  for i, mv in ipairs((game().save.party[slot] or {}).moves or {}) do r.moves[i] = mv.id end
+  return r
+end
+
+
+-- ------------------------------------------------------------------ boulders
+
+-- Push a boulder into a pit (Blackthorn Gym 2F's three, which drop to make
+-- 1F's bridges: BlackthornGym2F.asm, EVENT_BOULDER_IN_BLACKTHORN_GYM_1..3).
+-- Solved as a whole by tools/bridge/sokoban.lua (other boulders may have to
+-- be moved first: one blocks the way to the first pit), then carried out
+-- with real walks and STRENGTH pushes, each checked; re-solved on a surprise.
+function P.solveBoulders()
+  local Sokoban = dofile(P.here .. "/sokoban.lua")
+  local log, pushes, resolves = {}, 0, 0
+  local function spec()
+    local g = game()
+    local bs = {}
+    for _, b in ipairs(A.boulders(g)) do
+      bs[#bs + 1] = { x = b.x, y = b.y,
+        want = b.flag ~= nil and b.flag ~= 0xFFFF and not A.eventById(g, b.flag) }
+    end
+    local pits = {}
+    for _, p in ipairs(A.pits(g)) do pits[#pits + 1] = { p.x, p.y } end
+    local px, py = A.pos(g)
+    return {
+      floor = function(x, y)
+        if not A.floor(g, x, y) then return false end
+        local npc = A.npcAt(g, x, y)
+        return not npc or (npc.def and npc.def.sprite == "SPRITE_BOULDER")
+      end,
+      pits = pits, boulders = bs, player = { x = px, y = py },
+    }
+  end
+  local function wanted()
+    local n = 0
+    for _, b in ipairs(spec().boulders) do if b.want then n = n + 1 end end
+    return n
+  end
+  -- the field move is queued (World.queuedFieldMove) and its text opens a
+  -- few frames later: wait for it, then read it
+  if A.useFieldMove(game(), "STRENGTH") then
+    for _ = 1, 30 do
+      if A.busy(game()) then break end
+      wait(1)
+    end
+    for _ = 1, 3 do
+      if not A.busy(game()) then break end
+      local d = P.advanceDialogue({ answers = { "yes" }, max_presses = 10 })
+      for _, p in ipairs(d.pages or {}) do log[#log + 1] = p end
+      P.settle(60, 6)
+    end
+  end
+  if A.busy(game()) and A.dialogue(game()) then P.advanceDialogue({ max_presses = 10 }) end
+  while wanted() > 0 and resolves < 4 do
+    resolves = resolves + 1
+    local plan = Sokoban.solve(spec())
+    if not plan then log[#log + 1] = "no push sequence found from here"; break end
+    local ok = true
+    for _, push in ipairs(plan) do
+      -- a boulder dropping into a pit runs a short script ("...fell
+      -- through!"): let it finish before walking on
+      local function calm()
+        for _ = 1, 4 do
+          P.settle(90, 10)
+          if not A.busy(game()) then return end
+          local d = P.advanceDialogue({ max_presses = 10 })
+          for _, p in ipairs(d.pages or {}) do log[#log + 1] = p end
+        end
+      end
+      calm()
+      local w = P.walkTo(push.x, push.y, { max_frames = 2000, avoid_trainers = false })
+      if w.reason == "interrupted" then
+        calm()
+        w = P.walkTo(push.x, push.y, { max_frames = 2000, avoid_trainers = false })
+      end
+      local cx, cy = A.pos(game())
+      -- arriving can put us in a trainer's sight (Cody at 4,1 beside 5,1)
+      for _ = 1, 6 do
+        if A.busy(game()) then break end
+        wait(1)
+      end
+      if A.battleState(game()) or A.battleStarting(game()) or (A.busy(game()) and spottedBy(game())) then
+        w = { reason = "trainer", trainer = spottedBy(game()) }
+        cx = nil
+      end
+      if not (cx == push.x and cy == push.y) then
+        if w.reason == "trainer" or w.reason == "battle" then
+          -- a gym trainer saw us: that is the player's fight, not the solver's
+          local r = P.brief()
+          r.ok, r.solved, r.reason, r.pushes, r.pages = false, false, w.reason, pushes, log
+          r.trainer = w.trainer
+          r.note = "a trainer stopped the walk: fight (it reads the intro), then call solve_puzzle again"
+          return r
+        end
+        log[#log + 1] = ("could not reach %d,%d to push (%s)"):format(push.x, push.y, tostring(w.reason))
+        ok = false
+        break
+      end
+      local before = #A.boulders(game())
+      P.face(push.dir)
+      A.press(game(), push.dir)
+      wait(2)
+      A.releaseDirs(game())
+      for _ = 1, 180 do
+        if A.dialogue(game()) then
+          local d = P.advanceDialogue({ answers = { "yes" }, max_presses = 8 })
+          for _, p in ipairs(d.pages or {}) do log[#log + 1] = p end
+        end
+        if not A.busy(game()) and not A.moving(game()) then break end
+        wait(1)
+      end
+      wait(24)
+      pushes = pushes + 1
+      -- the boulder should now be one cell on, or gone into the pit
+      local d = A.DELTA[push.dir]
+      local moved = false
+      for _, b in ipairs(A.boulders(game())) do
+        if b.x == push.from[1] + d[1] and b.y == push.from[2] + d[2] then moved = true end
+      end
+      if not moved and #A.boulders(game()) >= before then
+        local still = false
+        for _, b in ipairs(A.boulders(game())) do
+          if b.x == push.from[1] and b.y == push.from[2] then still = true end
+        end
+        if still then
+          log[#log + 1] = ("the boulder at %d,%d did not move"):format(push.from[1], push.from[2])
+          ok = false
+          break
+        end
+      end
+    end
+    if ok and wanted() == 0 then break end
+  end
+  local left = wanted()
+  local r = P.brief()
+  r.ok, r.solved, r.pushes, r.boulders_left, r.pages = left == 0, left == 0, pushes, left, log
+  return r
+end
+
+local baseSolve2 = C.solve_puzzle
+function C.solve_puzzle(req)
+  local g = game()
+  if not A.puzzle(g) and A.mapId(g) == "BLACKTHORN_GYM_1F" then
+    -- the boulders are upstairs: go up, solve, come back to the ladder
+    local t = P.route().travel({ map = "BLACKTHORN_GYM_2F" }, { on_encounter = "stop", ignore_puzzles = true })
+    if not t.ok then t.note = "could not reach BLACKTHORN_GYM_2F for the boulders"; return t end
+  end
+  g = game()
+  if not A.puzzle(g) and #A.pits(g) > 0 and #A.boulders(g) > 0 then
+    return P.solveBoulders()
+  end
+  return baseSolve2(req)
 end
