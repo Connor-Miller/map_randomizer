@@ -71,7 +71,7 @@ npm run smoke     # launches the real game hidden, plays a few steps through MCP
 npm run smoke:play  # the player tools on johto seed 12345 (see test/smoke-play.ts)
 ```
 
-`smoke:play` covers the starter flow, a battle, `heal`, `buy`, `travel_to`, poison and `hp_low`, `fight` repeat, scaled levels, brief routes, `solve_puzzle` and `grind`. Its later segments start from playtest checkpoints (`j12345-02-cherrygrove`, `j12345b-07`/`-08`) in the crystal-dev identity. Test setups use `debug_teleport` and `debug_party`, and targets are picked with `route_to`, so the seed's door layout doesn't matter. Set `SMOKE_ONLY=heal,buy` to pick segments.
+`smoke:play` covers the starter flow, a battle, `heal`, `buy`, `travel_to`, poison and `hp_low`, `fight` repeat, scaled levels, brief routes, `solve_puzzle` and `grind`, and (round 6) a faint in Karen's room, an Egg hatching mid-grind, stairs you stand on, the PC, a vending machine's menu and the Cianwood, Ice Path and Union Cave boulders. Its later segments start from playtest checkpoints (`j12345-02-cherrygrove`, `j12345b-07`/`-08`) in the crystal-dev identity. Test setups use `debug_teleport` and `debug_party`, and targets are picked with `route_to`, so the seed's door layout doesn't matter. Set `SMOKE_ONLY=heal,buy` to pick segments.
 
 Add it to Claude Code with this command:
 
@@ -96,9 +96,11 @@ The tools fall into these groups:
 
 - **Game and state:** `launch_game`, `stop_game`, `get_state`, `get_flags`, `get_progress`, `screenshot`, `checkpoint_save`, `checkpoint_load`, `list_checkpoints`, `set_speed`.
 - **Raw input:** `press`, `step`.
-- **Moving:** `walk_to` (with `on_encounter: "run"` and a poison HP guard), `take_warp`, `ride_elevator`, `route_to` / `travel_to` (planning and walking over the randomized door layout; `nearest: "POKECENTER"`; `trainers_left`).
-- **People and services:** `talk_to`, `advance_dialogue` (with `answers`), `heal` (with `go`: Centers, Elm's lab machine, the Route 26 heal house), `buy`.
-- **Battles:** `fight` (with `repeat`), `run`, `switch`, `use_item`, `battle_continue`, `grind`.
-- **Party:** `teach` (TMs and HMs).
-- **Testing aids:** `solve_puzzle` (Unown sliders, the Underground switch room, Blackthorn Gym's boulders).
-- **Tests only:** `debug_teleport`, `debug_party`. If a bridge is already running on the port (you started `run.sh` yourself), the tools attach to it instead of launching their own game.
+- **Moving:** `walk_to` (with `on_encounter: "run"` and a poison HP guard), `take_warp`, `ride_elevator`, `route_to` / `travel_to` (planning and walking over the randomized door layout; `nearest: "POKECENTER"`; `trainers_left`; `key_area: "ELITE_FOUR"`), `league_next` (the next Elite Four member).
+- **People and services:** `talk_to`, `advance_dialogue` (with `answers` for YES/NO boxes and script menus; no to nicknames and phone numbers by default), `heal` (with `go`: Centers, Elm's lab machine, the Route 26 heal house), `buy`.
+- **Battles:** `fight` (with `repeat`; stops at `fainted` for `switch`), `run`, `switch`, `use_item`, `battle_continue`, `grind`.
+- **Party:** `teach` (TMs and HMs), `pc_deposit`, `pc_withdraw`, `pc_box`.
+- **Testing aids:** `solve_puzzle` (Unown sliders, the Underground switch room, Strength boulders on any map: holes, or a path to `x, y`).
+- **Tests only:** `debug_teleport`, `debug_party` (with `hatch`), `debug_map`, `grant_audit`.
+
+Long tools carry a wall-clock budget a little under their MCP timeout and return `time_budget` instead of hanging; checkpoints keep the current map's pushed boulders. If a bridge is already running on the port (you started `run.sh` yourself), the tools attach to it instead of launching their own game.

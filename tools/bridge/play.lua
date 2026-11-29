@@ -201,6 +201,8 @@ function P.walkTo(gx, gy, opts)
       stuck, lastX, lastY = 0, nil, nil
     elseif frame() - start >= budget then
       return result(false, "timeout", { blocker = blocker or json.null })
+    elseif P.timeUp() then
+      return result(false, "time_budget")
     else
       px, py = A.pos(g)
       local avoid = opts.avoid_trainers ~= false and A.sightSet(g) or {}
@@ -282,7 +284,8 @@ function P.npcOnWay(gx, gy)
     for k = 1, 2 do
       local info = A.npcInfo(g, x + d[1] * k, y + d[2] * k)
       if info then
-        info.hint = "talk_to"
+        info.hint = info.sprite == "SPRITE_BOULDER"
+          and ("solve_puzzle({x=%d,y=%d})"):format(gx, gy) or "talk_to"
         return info
       end
       if k == 1 and not A.npcAt(g, x + d[1], y + d[2]) then break end
@@ -316,6 +319,18 @@ function P.takeWarp(x, y, opts)
   local map = A.map(g)
   local map0 = A.mapId(g)
   local carpet = map and A.carpetDir(map, x, y)
+  -- standing on the door already (arrived on it, or a scene left us there):
+  -- a door fires on the step onto it, so step off and back on
+  local px, py = A.pos(g)
+  if px == x and py == y and not carpet then
+    for _, dir in ipairs(A.DIRS) do
+      local d = A.DELTA[dir]
+      if A.standable(g, x + d[1], y + d[2]) then
+        P.stepDir(dir)
+        break
+      end
+    end
+  end
   local r = P.walkTo(x, y, opts)
   if r.reason == "warped" or not carpet then return r end
   if r.reason ~= "arrived" then return r end
@@ -411,13 +426,16 @@ function P.advanceDialogue(opts)
     if not A.busy(g) then return result("done") end
     if presses >= maxPresses then return result("max_presses") end
     if frame() - start >= budget then return result("timeout") end
+    if P.timeUp() then return result("time_budget") end
     local choice = d and d.choice ~= json.null and not d.choice.pending and d.choice or nil
     if choice then
       local ans = table.remove(answers, 1)
       -- "register my number?" / "want my phone number?": no, unless asked
       if ans == nil and not opts.no_auto_no then
         local q = (lastPage or ""):lower()
-        if q:find("number") or q:find("phone") or q:find("register") then ans = "no" end
+        -- safe defaults: no nickname (an Egg hatching mid-grind asks), no
+        -- phone number
+        if q:find("nickname") or q:find("number") or q:find("phone") or q:find("register") then ans = "no" end
       end
       if ans == nil then return result("choice") end
       local row = ans == "yes" and 1 or ans == "no" and 2 or tonumber(ans)
@@ -433,8 +451,42 @@ function P.advanceDialogue(opts)
         if A.top(game()) ~= top then break end
         wait(1)
       end
-    elseif top ~= nil and not d and A.isCallerBox(top) then
-      wait(2)  -- a phone call's caller box between pages: no input, wait
+    elseif A.scriptMenu(g) then
+      -- a script's own menu (the Dragon Shrine quiz): answer from `answers`
+      -- by row number or label text
+      local menu = A.scriptMenu(g)
+      local labels = A.menuLabels(menu)
+      local ans = table.remove(answers, 1)
+      if ans == nil then
+        local r = result("choice")
+        r.menu = labels
+        return r
+      end
+      local row = tonumber(ans)
+      if not row then
+        -- the label, or its start ("FRESH WATER" for "FRESH WATER  ¥200")
+        local want = tostring(ans):upper():gsub("[^%w]", "")
+        local prefix
+        for i, l in ipairs(labels) do
+          local norm = tostring(l):upper():gsub("[^%w]", "")
+          if norm == want then row = i end
+          if want ~= "" and norm:sub(1, #want) == want and not prefix then prefix = i end
+        end
+        row = row or prefix
+      end
+      if not row then
+        local r = result("choice")
+        r.menu, r.note = labels, "no menu row matches " .. tostring(ans)
+        return r
+      end
+      answered[#answered + 1] = { question = lastPage, answer = labels[row] or row }
+      A.pickScriptMenu(menu, row)
+      presses = presses + 1
+      wait(4)
+    elseif top ~= nil and not d and (A.isCallerBox(top) or A.screenName(top) == "src.ui.gen2.EggHatchAnim") then
+      -- a phone call's caller box between pages, an Egg's hatch animation:
+      -- no input, wait
+      wait(2)
     elseif top ~= nil and not d then
       return result("screen")
     elseif not d and top == nil and A.pictureWait(g) then
@@ -504,7 +556,10 @@ end
 local function decide(what, opts, g)
   if what == "nickname" then return opts.nickname == true end
   if what == "switch_offer" then return opts.shift == true end
-  if what == "use_next_mon" then return opts.on_faint ~= "run" end
+  if what == "use_next_mon" then
+    if opts.on_faint == "stop" then return nil end  -- the player chooses
+    return opts.on_faint ~= "run"
+  end
   if what == "forget_a_move" then return type(opts.learn) == "number" end
   if what == "stop_learning" then return type(opts.learn) ~= "number" end
   if what == "choice_box" then
@@ -565,6 +620,7 @@ function P.battleLoop(opts)
       if d then note(d.page) end
       local w, detail = A.battleWaiting(g, st)
       if frame() - start > budget then return "timeout", log, battle, wild end
+      if P.timeUp() then return "time_budget", log, battle, wild end
       if w == "action" then
         return "action", log, battle, wild
       elseif w == "move" then
@@ -573,7 +629,9 @@ function P.battleLoop(opts)
         tap("a", 2, 3)
       elseif w == "yes_no" then
         local yes = decide(detail, opts, g)
-        if yes == nil then return "yes_no", log, battle, wild end
+        if yes == nil then
+          return detail == "use_next_mon" and "fainted" or "yes_no", log, battle, wild
+        end
         if detail == "choice_box" then
           A.top(g).index = yes and 1 or 2
         else
@@ -589,6 +647,10 @@ function P.battleLoop(opts)
         end
       elseif w == "party" then
         local menu = A.partyMenu(g)
+        -- your Pokemon fainted: with on_faint = "stop" the player picks
+        if detail == "forced" and opts.on_faint == "stop" and not opts.next_mon then
+          return "fainted", log, battle, wild
+        end
         local slot = opts.next_mon or firstHealthy(menu and menu.party, st.battle and st.battle.player)
         if not (menu and slot) then return "party", log, battle, wild end
         local ok = A.partyMenuChoose(menu, slot)
@@ -665,7 +727,10 @@ local function battleOpts(req)
     learn = tonumber(learn),
     nickname = req.nickname == true,
     shift = req.shift == true,
-    on_faint = req.on_faint,
+    -- after your Pokemon faints: "stop" (default: return stopped "fainted"
+    -- at the switch prompt; answer it with switch(slot)), "next" (send the
+    -- first healthy one) or "run" (wild: try to flee)
+    on_faint = req.on_faint or "stop",
     next_mon = req.next_mon and int(req.next_mon, nil, 1, 6, "next_mon") or nil,
     max_frames = int(req.max_frames, 8000, 1, MAX, "max_frames"),
   }
@@ -708,7 +773,7 @@ function moveIndex(st, want)
   end
   local known = {}
   for _, mv in ipairs(moves) do known[#known + 1] = mv.id end
-  reject("bad_request", "the active Pokemon has no move " .. tostring(want) .. " (has " .. table.concat(known, ", ") .. ")")
+  reject("move_unavailable", "the active Pokemon has no move " .. tostring(want) .. " (has " .. table.concat(known, ", ") .. ")")
 end
 
 -- One action, then play the turn out to the next decision.
@@ -734,7 +799,16 @@ local function act(req, doIt)
       note = "the battle stopped before the action menu (" .. stop .. "); nothing was chosen" })
   end
   local st = A.battleState(game())
-  local chosen = doIt(st)
+  local okDo, chosen = pcall(doIt, st)
+  if not okDo then
+    local e = chosen
+    if type(e) == "table" and e.bridge and e.code == "move_unavailable" then
+      -- the named move is not on the Pokemon now out (a faint brought in
+      -- another): keep this turn's text and say so
+      return battleResult("move_unavailable", log, battle, wild, { acted = false, note = e.message })
+    end
+    error(e, 0)
+  end
   wait(1)
   -- refused (No PP left, disabled): the list reopens; leave it for the menu
   local st2 = A.battleState(game())
@@ -803,9 +877,11 @@ function C.fight(req)
   local last, stoppedBy
   local lethalGuard = req.lethal_risk ~= false
   for i = 1, maxTurns do
+    if P.timeUp() then stoppedBy = "time_budget" break end
     local before = A.battle(game())
     local hpBefore = before ~= json.null and before.player and before.player.hp or nil
     local monBefore = before ~= json.null and before.player and before.player.species or nil
+    local enemyBefore = before ~= json.null and before.enemy and before.enemy.species or nil
     local r = fightOnce(req)
     last = r
     for _, line in ipairs(r.text or {}) do text[#text + 1] = line end
@@ -815,6 +891,12 @@ function C.fight(req)
       text = table.concat(r.text or {}, " / ") }
     if r.stopped ~= "action" then stoppedBy = r.stopped break end
     local me = b and b.player
+    -- a named move was chosen for the Pokemon that was out: re-decide when
+    -- the trainer sends in another
+    local enemyNow = b and b.enemy and b.enemy.species
+    if req.move ~= nil and enemyBefore and enemyNow and enemyNow ~= enemyBefore then
+      stoppedBy = "enemy_switched" break
+    end
     -- the damage your Pokemon took this turn (same Pokemon still out)
     local hit = (me and hpBefore and me.species == monBefore and hpBefore - (me.hp or 0)) or 0
     turns[#turns].hit_taken = hit > 0 and hit or 0
@@ -830,6 +912,11 @@ function C.fight(req)
       stoppedBy = "lethal_risk" break
     end
     if i == maxTurns then stoppedBy = "max_turns" end
+  end
+  if not last then
+    local r = P.brief()
+    r.stopped_by, r.turns = stoppedBy, turns
+    return r
   end
   last.turns = turns
   last.text = nil  -- every line is in turns[].text
@@ -864,6 +951,30 @@ end
 function C.switch(req)
   local slot = int(req.slot, nil, 1, 6, "slot")
   if not slot then reject("bad_request", "switch needs slot (1-6)") end
+  -- at the prompt after a faint ("Use next POKEMON?" / the forced list),
+  -- answer it with this slot, then play on
+  local st = A.battleState(game())
+  if st then
+    local w, detail = A.battleWaiting(game(), st)
+    if (w == "yes_no" and detail == "use_next_mon") or (w == "party" and detail == "forced") then
+      if w == "yes_no" then
+        A.battleSetYesNo(st, true)
+        tap("a", 2, 3)
+        for _ = 1, 60 do
+          if A.partyMenu(game()) then break end
+          wait(1)
+        end
+      end
+      local menu = A.partyMenu(game())
+      if not menu then reject("battle_refused", "the party list did not open") end
+      local ok, why = A.partyMenuChoose(menu, slot)
+      if not ok then reject("battle_refused", why) end
+      wait(2)
+      local opts = battleOpts(req)
+      local stop, log, battle, wild = P.battleLoop(opts)
+      return battleResult(stop, log, battle, wild, { acted = true, chose = { switch_to = slot, after_faint = true } })
+    end
+  end
   return act(req, function(st)
     A.battleChooseMenu(st, "party")
     for _ = 1, 30 do
@@ -1512,7 +1623,10 @@ function C.grind(req)
   end
   local toggle = false
   local frames0 = frame()
+  local stuck = 0
   while #battles < maxBattles do
+    if P.timeUp() then return finish("time_budget") end
+    if stuck > 6 then return finish("stuck", { busy_reason = A.busyReason(game()) or json.null }) end
     if untilLevel and lead() and lead().level >= untilLevel then return finish("level_reached") end
     if frame() - frames0 > maxFrames then return finish("max_frames") end
     local mon = lead()
@@ -1528,7 +1642,8 @@ function C.grind(req)
       local st = A.battleState(game())
       local enemy = A.battle(game()).enemy
       local wild = st and st.battle and st.battle.wild
-      local r = C.fight({ ["repeat"] = true, ["until"] = "hp_below:" .. fleeBelow .. "%", learn = req.learn })
+      local r = C.fight({ ["repeat"] = true, ["until"] = "hp_below:" .. fleeBelow .. "%", learn = req.learn,
+        on_faint = "next" })
       local entry = { species = enemy and enemy.species, level = enemy and enemy.level, wild = wild == true,
         turns = #(r.turns or {}), outcome = r.outcome }
       if r.stopped == "action" and wild then
@@ -1537,15 +1652,31 @@ function C.grind(req)
       end
       battles[#battles + 1] = entry
       if entry.outcome == "lose" then return finish("lost") end
+      if r.stopped == "time_budget" or r.stopped_by == "time_budget" then
+        return finish("time_budget", { battle = A.battle(game()) })
+      end
       if r.stopped ~= "action" and r.stopped ~= "ended" then return finish("battle_needs_you", { battle = A.battle(game()) }) end
       P.settle(300, 8)
-      if A.busy(game()) and not A.battleState(game()) then P.advanceDialogue({ max_presses = 20 }) end
+      if A.busy(game()) and not A.battleState(game()) then
+        local d = P.advanceDialogue({ max_presses = 20 })
+        if d.reason == "choice" or d.reason == "screen" then
+          return finish(d.reason, { dialogue = d.pages, screen = A.screen(game()) })
+        end
+      end
     else
       toggle = not toggle
       local goal = toggle and a or b
       local w = P.walkTo(goal.x, goal.y, { max_frames = 600, hp_guard = 0 })
       if w.reason == "trainer" or w.reason == "interrupted" then
-        if A.busy(game()) and not A.battleState(game()) then P.advanceDialogue({ max_presses = 30 }) end
+        if A.busy(game()) and not A.battleState(game()) then
+          -- an Egg hatching, a phone call, a scene: read it (safe answers);
+          -- a question with no safe answer ends the grind, never loops
+          local d = P.advanceDialogue({ max_presses = 30 })
+          if d.reason == "choice" or d.reason == "screen" then
+            return finish(d.reason, { dialogue = d.pages, screen = A.screen(game()) })
+          end
+          if A.busy(game()) and not A.battleState(game()) then stuck = stuck + 1 else stuck = 0 end
+        end
       elseif w.reason == "no_path" or w.reason == "blocked" or w.reason == "map_changed" then
         a, b = grindPair()
         if not a then return finish("lost_area", { walk = w }) end
@@ -1772,29 +1903,71 @@ end
 -- Solved as a whole by tools/bridge/sokoban.lua (other boulders may have to
 -- be moved first: one blocks the way to the first pit), then carried out
 -- with real walks and STRENGTH pushes, each checked; re-solved on a surprise.
-function P.solveBoulders()
+-- target ({x, y}, optional): a "path" puzzle, solved when the player can
+-- walk to target; without it, a "hole" puzzle (flagged boulders into pits).
+function P.solveBoulders(target)
   local Sokoban = dofile(P.here .. "/sokoban.lua")
   local log, pushes, resolves = {}, 0, 0
+  local surf = A.fieldMoveUser(game(), "SURF") ~= nil or A.surfing(game())
   local function spec()
     local g = game()
     local bs = {}
+    local holes = P.route().boulderHoles(A.mapId(g))
     for _, b in ipairs(A.boulders(g)) do
       bs[#bs + 1] = { x = b.x, y = b.y,
-        want = b.flag ~= nil and b.flag ~= 0xFFFF and not A.eventById(g, b.flag) }
+        want = b.flag ~= nil and b.flag ~= 0xFFFF and not A.eventById(g, b.flag),
+        hole = holes[tostring(b.home_x) .. "," .. tostring(b.home_y)] }
     end
     local pits = {}
     for _, p in ipairs(A.pits(g)) do pits[#pits + 1] = { p.x, p.y } end
     local px, py = A.pos(g)
+    -- the floor is fixed for one search: read each cell from the engine once
+    local cache, moves = {}, {}
     return {
       floor = function(x, y)
-        if not A.floor(g, x, y) then return false end
-        local npc = A.npcAt(g, x, y)
-        return not npc or (npc.def and npc.def.sprite == "SPRITE_BOULDER")
+        local ck = y * 4096 + x
+        local v = cache[ck]
+        if v == nil then
+          v = A.floor(g, x, y) and true or false
+          if v then
+            local npc = A.npcAt(g, x, y)
+            v = not npc or (npc.def and npc.def.sprite == "SPRITE_BOULDER") or false
+          end
+          cache[ck] = v
+        end
+        return v
       end,
-      pits = pits, boulders = bs, player = { x = px, y = py },
+      -- with SURF the player crosses water to reach a boulder (Union Cave
+      -- B1F); a boulder never goes on water
+      -- the player walks by the planner's rules (SURF across water, Union
+      -- Cave B1F; ledges; the target may be a ladder); a boulder moves on
+      -- plain floor only
+      move = function(x, y, dir)
+        local mk = (y * 4096 + x) * 4 + (dir == "up" and 0 or dir == "down" and 1 or dir == "left" and 2 or 3)
+        local m = moves[mk]
+        if m == nil then
+          local nx, ny = A.moveFrom(g, x, y, dir, { surf = surf, gx = target and target.x, gy = target and target.y })
+          -- people stay where they are (a gym trainer); boulders are the
+          -- solver's own business
+          local npc = nx and A.npcAt(g, nx, ny)
+          if npc and not (npc.def and npc.def.sprite == "SPRITE_BOULDER") then nx = nil end
+          m = nx and { nx, ny } or false
+          moves[mk] = m
+        end
+        if m then return m[1], m[2] end
+        return nil
+      end,
+      pits = pits, boulders = bs, player = { x = px, y = py }, target = target,
+      -- the search runs inside the driver: give the game a frame now and
+      -- then, and stop when the command's wall-clock budget runs low
+      tick = function() wait(1); return P.timeUp() end,
     }
   end
   local function wanted()
+    if target then
+      -- planPath, not reachable(): the target may be a ladder or a door
+      return A.planPath(game(), target.x, target.y, { surf = surf, noHop = false }) and 0 or 1
+    end
     local n = 0
     for _, b in ipairs(spec().boulders) do if b.want then n = n + 1 end end
     return n
@@ -1814,21 +1987,72 @@ function P.solveBoulders()
     end
   end
   if A.busy(game()) and A.dialogue(game()) then P.advanceDialogue({ max_presses = 10 }) end
-  while wanted() > 0 and resolves < 4 do
+  -- a boulder dropping into a pit runs a short script ("...fell
+  -- through!"): let it finish before walking on or reading the floor
+  local function calm()
+    for _ = 1, 4 do
+      P.settle(90, 10)
+      if not A.busy(game()) then return end
+      local d = P.advanceDialogue({ max_presses = 10 })
+      for _, p in ipairs(d.pages or {}) do log[#log + 1] = p end
+    end
+  end
+  local maxResolves = wanted() + 4
+  local unsolved
+  while wanted() > 0 and resolves < maxResolves do
     resolves = resolves + 1
-    local plan = Sokoban.solve(spec())
-    if not plan then log[#log + 1] = "no push sequence found from here"; break end
+    -- a hole puzzle a boulder at a time (Ice Path B1F's four are separate
+    -- drops), then the whole puzzle when that finds nothing
+    calm()
+    local s1 = spec()
+    local plan, why
+    if not target then
+      -- each boulder on its own first, the others left where they are (a
+      -- detour that shoves another boulder can strand it), then any one
+      -- drop with all of them free
+      s1.one = true
+      for i, b in ipairs(s1.boulders) do
+        if b.want and not plan and why ~= "stopped" then
+          s1.only = i
+          plan, why = Sokoban.solve(s1, 20000)
+        end
+      end
+      s1.only = nil
+      if not plan and why ~= "stopped" then plan, why = Sokoban.solve(s1, 20000) end
+      s1.one = nil
+    end
+    if not plan and why ~= "stopped" then plan, why = Sokoban.solve(s1) end
+    if why == "stopped" then
+      local r = P.brief()
+      r.ok, r.solved, r.reason, r.pushes, r.pages = false, false, "time_budget", pushes, log
+      return r
+    end
+    if not plan then
+      log[#log + 1] = why == "limit" and "the search gave up (too many positions) from here"
+        or "no push sequence found from here"
+      -- which boulders are left, and whether you can get beside them at all
+      -- from here (another entrance of the floor may be the way)
+      local reach = A.reachable(game(), { surf = surf })
+      local left = {}
+      for _, b in ipairs(s1.boulders) do
+        if b.want or target then
+          local sides = 0
+          for _, d in pairs(A.DELTA) do
+            if reach[(b.y + d[2]) * 4096 + (b.x + d[1])] then sides = sides + 1 end
+          end
+          left[#left + 1] = { x = b.x, y = b.y, hole = b.hole and { x = b.hole.x, y = b.hole.y } or json.null,
+            sides_reachable = sides }
+        end
+      end
+      unsolved = left
+      break
+    end
     local ok = true
     for _, push in ipairs(plan) do
-      -- a boulder dropping into a pit runs a short script ("...fell
-      -- through!"): let it finish before walking on
-      local function calm()
-        for _ = 1, 4 do
-          P.settle(90, 10)
-          if not A.busy(game()) then return end
-          local d = P.advanceDialogue({ max_presses = 10 })
-          for _, p in ipairs(d.pages or {}) do log[#log + 1] = p end
-        end
+      if P.timeUp() then
+        local r = P.brief()
+        r.ok, r.solved, r.reason, r.pushes, r.pages = false, false, "time_budget", pushes, log
+        return r
       end
       calm()
       local w = P.walkTo(push.x, push.y, { max_frames = 2000, avoid_trainers = false })
@@ -1843,7 +2067,8 @@ function P.solveBoulders()
         wait(1)
       end
       if A.battleState(game()) or A.battleStarting(game()) or (A.busy(game()) and spottedBy(game())) then
-        w = { reason = "trainer", trainer = spottedBy(game()) }
+        local who = spottedBy(game())
+        w = { reason = who and "trainer" or "battle", trainer = who }
         cx = nil
       end
       if not (cx == push.x and cy == push.y) then
@@ -1852,7 +2077,9 @@ function P.solveBoulders()
           local r = P.brief()
           r.ok, r.solved, r.reason, r.pushes, r.pages = false, false, w.reason, pushes, log
           r.trainer = w.trainer
-          r.note = "a trainer stopped the walk: fight (it reads the intro), then call solve_puzzle again"
+          r.note = w.reason == "trainer"
+            and "a trainer stopped the walk: fight (it reads the intro), then call solve_puzzle again"
+            or "a battle (a wild Pokemon) stopped the walk: fight or run, then call solve_puzzle again"
           return r
         end
         log[#log + 1] = ("could not reach %d,%d to push (%s)"):format(push.x, push.y, tostring(w.reason))
@@ -1894,15 +2121,35 @@ function P.solveBoulders()
     end
     if ok and wanted() == 0 then break end
   end
+  calm()
   local left = wanted()
   local r = P.brief()
   r.ok, r.solved, r.pushes, r.boulders_left, r.pages = left == 0, left == 0, pushes, left, log
+  if left > 0 and unsolved then
+    r.unsolved = unsolved
+    local cut = false
+    for _, b in ipairs(unsolved) do if b.sides_reachable == 0 then cut = true end end
+    if cut then r.note = "a boulder you cannot get next to from here: come in by another entrance of this floor, then solve_puzzle again" end
+  end
   return r
 end
 
 local baseSolve2 = C.solve_puzzle
 function C.solve_puzzle(req)
   local g = game()
+  -- a path puzzle: push boulders until (x, y) can be walked to (Cianwood
+  -- Gym's row, Union Cave B1F, Mt. Mortar, ...)
+  if not A.puzzle(g) and req.x ~= nil and req.y ~= nil and #A.boulders(g) > 0 then
+    local tx, ty = int(req.x, nil, 0, 4095, "x"), int(req.y, nil, 0, 4095, "y")
+    local surf = A.fieldMoveUser(g, "SURF") ~= nil or A.surfing(g)
+    local here = { A.pos(g) }
+    if (here[1] == tx and here[2] == ty) or A.planPath(g, tx, ty, { surf = surf }) then
+      local r = P.brief()
+      r.ok, r.solved, r.note = true, true, "already reachable"
+      return r
+    end
+    return P.solveBoulders({ x = tx, y = ty })
+  end
   if not A.puzzle(g) and A.mapId(g) == "BLACKTHORN_GYM_1F" then
     -- the boulders are upstairs: go up, solve, come back to the ladder
     local t = P.route().travel({ map = "BLACKTHORN_GYM_2F" }, { on_encounter = "stop", ignore_puzzles = true })
@@ -1910,7 +2157,152 @@ function C.solve_puzzle(req)
   end
   g = game()
   if not A.puzzle(g) and #A.pits(g) > 0 and #A.boulders(g) > 0 then
-    return P.solveBoulders()
+    local pending = false
+    for _, b in ipairs(A.boulders(g)) do
+      if b.flag and b.flag ~= 0xFFFF and not A.eventById(g, b.flag) then pending = true end
+    end
+    if pending then return P.solveBoulders() end
+  end
+  if not A.puzzle(g) and #A.boulders(g) > 0 and A.mapId(g) ~= "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES" then
+    reject("bad_request", "boulders stand in the way here: pass x, y (the cell you need to reach) and solve_puzzle "
+      .. "pushes them aside with STRENGTH")
   end
   return baseSolve2(req)
 end
+
+
+-- ------------------------------------------------------------------ league
+
+-- The Elite Four chain (fixed rooms, doors opened by script after each win;
+-- WillsRoom.asm .. LancesRoom.asm): from the Indigo Plateau Center or any
+-- room, go to the next member and talk to them (the battle starts; `fight`
+-- reads it). A beaten member's room is left by its north door.
+local LEAGUE = {
+  { map = "WILLS_ROOM", flag = "EVENT_BEAT_ELITE_4_WILL", member = { 5, 7 }, exit = { 4, 2 } },
+  { map = "KOGAS_ROOM", flag = "EVENT_BEAT_ELITE_4_KOGA", member = { 5, 7 }, exit = { 4, 2 } },
+  { map = "BRUNOS_ROOM", flag = "EVENT_BEAT_ELITE_4_BRUNO", member = { 5, 7 }, exit = { 4, 2 } },
+  { map = "KARENS_ROOM", flag = "EVENT_BEAT_ELITE_4_KAREN", member = { 5, 7 }, exit = { 4, 2 } },
+  { map = "LANCES_ROOM", flag = "EVENT_BEAT_CHAMPION_LANCE", member = { 5, 3 }, exit = { 4, 1 } },
+}
+local LEAGUE_ENTRY = { map = "INDIGO_PLATEAU_POKECENTER_1F", door = { 14, 3 } }
+
+function P.inLeague(mapId)
+  if mapId == LEAGUE_ENTRY.map then return true end
+  for _, room in ipairs(LEAGUE) do if room.map == mapId then return true end end
+  return false
+end
+
+function P.leagueNext()
+  P.needReady()
+  local log = {}
+  for _ = 1, 8 do
+    if P.timeUp() then break end
+    local g = game()
+    if A.busy(g) and not A.battleState(g) then
+      local d = P.advanceDialogue({ max_presses = 40 })
+      for _, p in ipairs(d.pages or {}) do log[#log + 1] = p end
+      if d.reason == "battle" then break end
+      if d.reason == "choice" then
+        local r = P.brief(); r.reason, r.pages = "choice", log; return r
+      end
+    end
+    if A.battleState(game()) or A.battleStarting(game()) then break end
+    local map = A.mapId(game())
+    local room
+    for _, rm in ipairs(LEAGUE) do if rm.map == map then room = rm end end
+    if map == LEAGUE_ENTRY.map then
+      local w = P.takeWarp(LEAGUE_ENTRY.door[1], LEAGUE_ENTRY.door[2])
+      if A.mapId(game()) == map then
+        local r = P.brief(); r.reason, r.walk, r.pages = "entry_failed", w, log; return r
+      end
+    elseif room and not A.flag(game(), room.flag) then
+      local t = P.talkTo(room.member[1], room.member[2], { max_presses = 40 })
+      for _, p in ipairs(t.pages or {}) do log[#log + 1] = p end
+      break
+    elseif room then
+      if room.map == "LANCES_ROOM" then
+        local r = P.brief(); r.reason, r.pages = "champion", log; return r
+      end
+      local w = P.takeWarp(room.exit[1], room.exit[2])
+      if A.mapId(game()) == map then
+        local r = P.brief(); r.reason, r.walk, r.pages = "exit_failed", w, log; return r
+      end
+    else
+      reject("not_in_league", "league_next works at the Indigo Plateau Center or in the Elite Four rooms (travel_to INDIGO_PLATEAU_POKECENTER_1F first)")
+    end
+  end
+  local r = P.brief()
+  r.ok = A.battleState(game()) ~= nil or A.battleStarting(game())
+  r.reason = r.ok and "battle" or "stopped"
+  r.pages = log
+  local status = {}
+  for _, rm in ipairs(LEAGUE) do status[#status + 1] = { room = rm.map, beaten = A.flag(game(), rm.flag) == true } end
+  r.league = status
+  return r
+end
+
+function C.league_next() return P.leagueNext() end
+
+-- travel_to ELITE_FOUR / a league room from inside the chain: the rooms are
+-- outside the shuffle and their doors open by script, so walk the chain
+local baseTravel = C.travel_to
+function C.travel_to(req)
+  local here = A.mapId(game())
+  local leagueTarget = req.key_area == "ELITE_FOUR" or (type(req.map) == "string" and P.inLeague(req.map)
+    and req.map ~= LEAGUE_ENTRY.map)
+  if leagueTarget and P.inLeague(here) then return P.leagueNext() end
+  local r = baseTravel(req)
+  if leagueTarget and r.ok and P.inLeague(A.mapId(game())) and A.mapId(game()) == LEAGUE_ENTRY.map then
+    return P.leagueNext()
+  end
+  return r
+end
+
+-- ------------------------------------------------------------------ Bill's PC
+
+-- Deposit / withdraw through the PC's own box code (src/core/gen2/Boxes.lua),
+-- at a Pokemon Center or the player's room, where a PC stands.
+local function atPc()
+  local map = tostring(A.mapId(game()))
+  return A.npcBySprite(game(), "SPRITE_NURSE") ~= nil or map == "PLAYERS_HOUSE_2F"
+end
+
+function C.pc_deposit(req)
+  P.needReady()
+  if not atPc() then reject("no_pc", "go to a Pokemon Center (or your room) first") end
+  local slot = int(req.slot, nil, 1, 6, "slot")
+  if not slot then reject("bad_request", "pc_deposit needs slot (party slot 1-6)") end
+  local ok, info = A.pcDeposit(game(), slot)
+  if not ok then reject("pc_refused", tostring(info)) end
+  local r = P.brief()
+  r.ok, r.box = true, info
+  r.box_contents = A.pcBox(game(), info)
+  return r
+end
+
+function C.pc_withdraw(req)
+  P.needReady()
+  if not atPc() then reject("no_pc", "go to a Pokemon Center (or your room) first") end
+  local slot = int(req.slot, nil, 1, 20, "slot")
+  if not slot then reject("bad_request", "pc_withdraw needs slot (box slot); pc_box lists the box") end
+  local box = req.box and int(req.box, nil, 1, 14, "box") or nil
+  local ok, info = A.pcWithdraw(game(), slot, box)
+  if not ok then reject("pc_refused", tostring(info)) end
+  local r = P.brief()
+  r.ok, r.box = true, info
+  r.box_contents = A.pcBox(game(), info)
+  return r
+end
+
+function C.pc_box(req)
+  local box = req.box and int(req.box, nil, 1, 14, "box") or nil
+  local list, b = A.pcBox(game(), box)
+  return { box = b, contents = list }
+end
+
+-- ------------------------------------------------------------------ grant audit
+
+-- Every grant in the logic's catalog and how the bridge tells whether the
+-- player holds it (route.lua STORY flags, items, badges, ...); `unmapped`
+-- lists the ones it cannot read.
+function C.grant_audit() return P.route().grantAudit() end

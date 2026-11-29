@@ -373,11 +373,14 @@ function A.progress(g, Completion)
   local exports = loader and type(loader.exports) == "table" and loader.exports[MOD_ID] or nil
   local scope = type(exports) == "table" and exports.scope or nil
   local unknown = {}
+  -- the sticky record (exports.completed): Indigo Plateau clears the Elite
+  -- Four flags on entry, so a league loss must not drop them from progress
+  local stored = type(exports) == "table" and exports.completed or nil
   local result = Completion.evaluate(function(name)
     local v = flagValue(g, events, engine, name)
     if v == nil then unknown[#unknown + 1] = name end
     return v == true
-  end, scope)
+  end, scope, stored)
   result.unknown_flags = unknown
   result.scope_source = scope and "mod" or "default"
   return result
@@ -496,6 +499,9 @@ function A.brief(g)
     picture = A.pictureWait(g) or json.null,
     choice = d and d.choice or json.null,
     in_battle = b ~= json.null,
+    -- a script's own menu (a vending machine, the Dragon Shrine quiz):
+    -- answer it with advance_dialogue answers (row number or label)
+    menu = A.scriptMenu(g) and A.menuLabels(A.scriptMenu(g)) or nil,
   }
 end
 
@@ -518,6 +524,7 @@ function A.state(g, opts)
     busy_reason = A.busyReason(g) or json.null,
     screen = A.screen(g),
     dialogue = A.dialogue(g) or json.null,
+    menu = A.scriptMenu(g) and A.menuLabels(A.scriptMenu(g)) or nil,
     battle = A.battle(g),
     party = A.party(g),
     bag = A.bag(g),
@@ -625,6 +632,23 @@ function A.checkpointSave(g, name)
   if not Serializer then return false, "src.core.SaveSerializer missing" end
   local ok, snap = pcall(g.snapshotSave, g)
   if not (ok and type(snap) == "table") then return false, tostring(snap) end
+  -- The save format holds object visibility, not positions: a pushed STRENGTH
+  -- boulder reloads at its map position (the cart keeps wMapObjects in the
+  -- save, this port does not). The bridge records moved boulders beside the
+  -- save in its own copy (the live save table is not touched).
+  local moved = {}
+  for _, npc in ipairs((g.world and g.world.npcs) or {}) do
+    local def = npc.def
+    if def and def.sprite == "SPRITE_BOULDER" and (npc.cellX ~= def.x or npc.cellY ~= def.y) then
+      moved[#moved + 1] = { from = { def.x, def.y }, to = { npc.cellX, npc.cellY } }
+    end
+  end
+  if #moved > 0 then
+    local copy = {}
+    for k, v in pairs(snap) do copy[k] = v end
+    copy.bridgeBoulders = { map = g.world.map and g.world.map.id, moved = moved }
+    snap = copy
+  end
   local encoded
   ok, encoded = pcall(Serializer.encode, snap)
   if not ok then return false, tostring(encoded) end
@@ -642,11 +666,32 @@ function A.checkpointLoad(g, name)
   if not (Serializer and Save) then return false, "save modules missing" end
   local ok, save = pcall(Serializer.decode, raw)
   if not (ok and type(save) == "table") then return false, tostring(save) end
+  local boulders = save.bridgeBoulders
+  save.bridgeBoulders = nil
   if Save.migrate then Save.migrate(save) end
   if Save.normalize then Save.normalize(save) end
   local started, err = pcall(g.continueGame, g, save)
   if not started then return false, tostring(err) end
+  A.pendingBoulders = boulders
   return true, A.saveDir() .. "/" .. A.checkpointFile(name)
+end
+
+-- Put pushed boulders back (NPC:placeAt) once the loaded map is up.
+function A.restoreBoulders(g)
+  local b = A.pendingBoulders
+  A.pendingBoulders = nil
+  if not (b and g.world and g.world.map and g.world.map.id == b.map) then return 0 end
+  local n = 0
+  for _, m in ipairs(b.moved or {}) do
+    for _, npc in ipairs(g.world.npcs or {}) do
+      local def = npc.def
+      if def and def.sprite == "SPRITE_BOULDER" and def.x == m.from[1] and def.y == m.from[2] and npc.placeAt then
+        npc:placeAt(m.to[1], m.to[2])
+        n = n + 1
+      end
+    end
+  end
+  return n
 end
 
 function A.checkpointList()
@@ -735,6 +780,18 @@ local function slideRest(g, map, x, y, dir, gx, gy, noHop)
     cx, cy, steps = nx, ny, steps + 1
   end
   return cx, cy, steps
+end
+
+-- Where one press of dir from (x, y) takes the player, by the planner's own
+-- rules (step permissions, ledge hops, ice), people ignored: for the boulder
+-- solver, which tracks boulders itself. (gx, gy) may be a warp tile.
+function A.moveFrom(g, x, y, dir, opts)
+  local map = A.map(g)
+  if not map then return nil end
+  ignoreNpcs, surfOk = true, opts and opts.surf or false
+  local nx, ny = slideRest(g, map, x, y, dir, opts and opts.gx or -1, opts and opts.gy or -1)
+  ignoreNpcs, surfOk = false, false
+  return nx, ny
 end
 
 -- Cheapest list of press directions from the player to (gx, gy), or nil.
@@ -914,7 +971,8 @@ function A.boulders(g)
   local out = {}
   for _, npc in ipairs((g.world and g.world.npcs) or {}) do
     if npc.def and npc.def.sprite == "SPRITE_BOULDER" and not npc.hidden then
-      out[#out + 1] = { x = npc.cellX, y = npc.cellY, flag = npc.def.eventFlag }
+      out[#out + 1] = { x = npc.cellX, y = npc.cellY, flag = npc.def.eventFlag,
+        home_x = npc.def.x, home_y = npc.def.y }
     end
   end
   return out
@@ -930,12 +988,104 @@ function A.pits(g)
   return out
 end
 
+function A.debugMap(g)
+  local map = A.map(g)
+  if not map then return { rows = {} } end
+  local P2 = permissions()
+  local px, py = A.pos(g)
+  local rows, other = {}, {}
+  for y = 0, map.heightCells - 1 do
+    local row = {}
+    for x = 0, map.widthCells - 1 do
+      local c = map:cellCollision(x, y)
+      local npc = A.npcAt(g, x, y)
+      local ch
+      if x == px and y == py then ch = "@"
+      elseif npc then ch = (npc.def and npc.def.sprite == "SPRITE_BOULDER") and "B" or "N"
+      elseif A.isWarpTile(map, x, y) then ch = "W"
+      elseif P2.isWater(c) then ch = "~"
+      elseif P2.isWalkable(c) then ch = "."
+      elseif c == 0x07 then ch = "#"
+      else ch = "?"; other[("%d,%d"):format(x, y)] = c end
+      row[#row + 1] = ch
+    end
+    rows[#rows + 1] = table.concat(row)
+  end
+  return { map = map.id, rows = rows, other = other }
+end
+
 -- Plain floor a boulder or the player can be on (no warp tile, no person).
 function A.floor(g, x, y)
   local map = A.map(g)
   if not (map and map:inBounds(x, y)) then return false end
   local P2 = permissions()
   return P2.isWalkable(map:cellCollision(x, y)) and not A.isWarpTile(map, x, y)
+end
+
+-- A script's own menu (src/ui/gen2/ScriptMenu.lua: the Dragon Shrine quiz,
+-- `verticalmenu`/`2dmenu`): its labels, and how to pick a row (finish(index)
+-- is what A on that row does).
+function A.scriptMenu(g)
+  local top = A.top(g)
+  local M = try("src.ui.gen2.ScriptMenu")
+  if top and M and getmetatable(top) == M then return top end
+  return nil
+end
+
+function A.menuLabels(menu)
+  local out = {}
+  for i, label in ipairs(menu.items or {}) do out[i] = type(label) == "string" and label or tostring(label) end
+  return out
+end
+
+function A.pickScriptMenu(menu, index)
+  if not (menu and menu.finish) then return false end
+  menu:finish(index)
+  return true
+end
+
+-- ================================================================ Bill's PC
+-- src/core/gen2/Boxes.lua: what the PC's DEPOSIT / WITHDRAW rows call.
+function A.pcDeposit(g, partySlot)
+  local Boxes = try("src.core.gen2.Boxes")
+  if not Boxes then return false, "no Boxes module" end
+  local save = g.save
+  local box = save.currentBox or 1
+  if Boxes.canDeposit then
+    local ok, why = call(Boxes.canDeposit, save, partySlot, box)
+    if ok == false then return false, Boxes.reasonText and call(Boxes.reasonText, why, g.data) or tostring(why) end
+  end
+  local ok, a, b = pcall(Boxes.deposit, save, partySlot, box, g.data)
+  if not ok then return false, tostring(a) end
+  if a == false then return false, tostring(b) end
+  return true, box
+end
+
+function A.pcWithdraw(g, slot, box)
+  local Boxes = try("src.core.gen2.Boxes")
+  if not Boxes then return false, "no Boxes module" end
+  local save = g.save
+  box = box or save.currentBox or 1
+  if Boxes.canWithdraw then
+    local ok, why = call(Boxes.canWithdraw, save, box, slot)
+    if ok == false then return false, Boxes.reasonText and call(Boxes.reasonText, why, g.data) or tostring(why) end
+  end
+  local ok, a, b = pcall(Boxes.withdraw, save, box, slot)
+  if not ok then return false, tostring(a) end
+  if a == false then return false, tostring(b) end
+  return true, box
+end
+
+function A.pcBox(g, box)
+  local Boxes = try("src.core.gen2.Boxes")
+  local save = g.save
+  box = box or save.currentBox or 1
+  local list = Boxes and call(Boxes.box, save, box) or {}
+  local out = {}
+  for i, mon in ipairs(list or {}) do
+    out[i] = { slot = i, species = mon.species, name = mon.nickname or mon.name, level = mon.level }
+  end
+  return out, box
 end
 
 -- The forget-a-move list (src/ui/gen2/MoveDeleter.lua, layout "forget").
@@ -1020,7 +1170,10 @@ function A.battleWaiting(g, st)
     if isClass(top, "src.ui.gen2.PartyMenu") then
       -- an item's result line (HP bar, "recovered 20 HP") waits for A
       if top.itemResult then return "button", "item_result" end
-      return "party", top.prompt == "which" and "forced" or "choose"
+      -- the menu keeps the prompt's string key ("WhichPKMNString" for the
+      -- forced list, BattleState.lua:3362), not the "which" option it was given
+      local forced = top.prompt == "WhichPKMNString" or top.prompt == "which"
+      return "party", forced and "forced" or "choose"
     end
     if isClass(top, "src.ui.gen2.PackMenu") then return "pack" end
     if isClass(top, "src.ui.gen2.EvolutionAnim") then
@@ -1372,10 +1525,19 @@ function A.debugScreen(g, depth)
   return out
 end
 
--- Dev/test only: set a party Pokemon's HP and status (save.party rows).
-function A.debugParty(g, slot, hp, status, pp)
+-- Dev/test only: set a party Pokemon's HP, status and PP, or make an Egg
+-- hatch on the next step (save.party rows).
+function A.debugParty(g, slot, hp, status, pp, hatch)
   local mon = g and g.save and g.save.party and g.save.party[slot]
   if not mon then return false, "no Pokemon in slot " .. tostring(slot) end
+  if hatch then
+    -- the Egg hatches on the next step: one cycle left, and the step counter
+    -- one short of the tick (Breeding.step)
+    local Breeding = require("src.core.gen2.Breeding")
+    if not Breeding.isEgg(mon) then return false, "slot " .. tostring(slot) .. " is not an Egg" end
+    mon.eggSteps = 1
+    g.save.stepCount = (Breeding.EGG_STEP_PHASE - 1) % Breeding.STEP_CYCLE
+  end
   if pp then
     for i, mv in ipairs(mon.moves or {}) do
       local v

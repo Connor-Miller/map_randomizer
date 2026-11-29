@@ -10,6 +10,14 @@ import { DEFAULT_PORT, GameProcess, type LaunchOptions } from "./game.ts";
 const BUTTON = z.enum(["a", "b", "start", "select", "up", "down", "left", "right"]);
 const CHECKPOINT = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).describe("1-64 characters of A-Z a-z 0-9 _ -");
 
+/** The bridge's own wall-clock budget (seconds) for a call we wait `ms` for:
+ * a little under it, so a long command always answers (reason time_budget)
+ * before we give up on it. */
+export function budgetFor(ms: number): number {
+  const s = Math.floor(ms / 1000);
+  return Math.max(5, s - Math.max(10, Math.floor(s / 20)));
+}
+
 /** One game at a time: the one we launched, or a bridge someone started by hand. */
 export class Session {
   game: GameProcess | undefined;
@@ -29,7 +37,8 @@ export class Session {
 
   async request<T = Record<string, unknown>>(cmd: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     const c = await this.client();
-    return c.request<T>(cmd, args, timeoutMs);
+    const ms = timeoutMs ?? 120_000;
+    return c.request<T>(cmd, { ...args, budget_s: budgetFor(ms) }, ms);
   }
 
   async launch(opts: LaunchOptions): Promise<Record<string, unknown>> {
@@ -102,8 +111,11 @@ export function createServer(session = new Session()): McpServer {
         "People: talk_to(x, y) walks next to someone (across a counter too), faces them and reads the conversation; heal (inside a Pokemon Center) and buy (inside a mart) do the whole service.",
         "Battles: fight(move), run(), switch(slot), use_item(item, target) each play one turn out and return the battle text and both sides' HP; fight(repeat=true) plays turns until the battle ends; battle_continue plays to the next decision. get_state.battle.waiting_for says what the battle wants.",
         "Health and levels: walks stop with hp_low when poison is about to faint a Pokemon; heal(go=true) travels to the nearest Pokemon Center and heals; grind fights wild battles for EXP; route_to(trainers_left=true) lists the trainers you can still fight (scaled levels).",
-        "Puzzles: travel_to stops with manual_step before an Unown slider; solve_puzzle solves it through the real UI.",
-        "Text: when get_state.dialogue is set, call advance_dialogue (answers answers YES/NO boxes in order); use press for menus.",
+        "Puzzles: travel_to stops with manual_step before an Unown slider or a Strength boulder puzzle; solve_puzzle solves it through the real UI.",
+        "Text: when get_state.dialogue is set, call advance_dialogue (answers answers YES/NO boxes and script menus such as a vending machine, in order; nickname and phone-number questions get no by default); use press for other menus.",
+        "Your Pokemon fainting stops a battle command with stopped fainted at the switch prompt: pick the next one with switch(slot).",
+        "Long commands carry a wall-clock budget and return reason time_budget before the tool call times out; the game is left where it stopped, so call again.",
+        "Elite Four: travel_to(key_area=\"ELITE_FOUR\") or league_next walks to the next member you have not beaten.",
         "The game runs at 60 frames per second of game time and keeps running between calls.",
         "Save a checkpoint before anything risky and checkpoint_load to retry.",
       ].join(" "),
@@ -221,7 +233,8 @@ export function createServer(session = new Session()): McpServer {
     title: "Go through a door",
     description:
       "Walk onto the warp at (x, y) and go through it: a door, stair or cave mouth fires on arrival; an exit mat is held " +
-      "toward its edge until it fires. Returns reason warped (with the new map and position) or why not.",
+      "toward its edge until it fires. Standing on the door already (you just came out of it)? It steps off and back on. " +
+      "Returns reason warped (with the new map and position) or why not.",
     inputSchema: {
       x: z.number().int().min(0), y: z.number().int().min(0),
       on_encounter: z.enum(["stop", "run"]).optional(),
@@ -232,12 +245,12 @@ export function createServer(session = new Session()): McpServer {
     title: "Talk to someone",
     description:
       "Walk next to the person or object at (x, y) (or to the far side of a counter in front of it, like a nurse or clerk), " +
-      "face it, press A, and read the whole conversation. answers answers YES/NO boxes in order (\"yes\", \"no\" or a row " +
-      "number); without one it stops at the first choice (reason choice). Returns pages (all the text), reason " +
-      "(done, choice, battle, screen) and talked_to.",
+      "face it, press A, and read the whole conversation. answers answers YES/NO boxes and script menus in order (\"yes\", " +
+      "\"no\", a row number, or a menu label); without one it stops at the first choice (reason choice; menu lists a script " +
+      "menu's rows). Returns pages (all the text), reason (done, choice, battle, screen) and talked_to.",
     inputSchema: {
       x: z.number().int().min(0), y: z.number().int().min(0),
-      answers: z.array(z.union([z.enum(["yes", "no"]), z.number().int().min(1)])).optional(),
+      answers: z.array(z.union([z.string(), z.number().int().min(1)])).optional(),
       on_encounter: z.enum(["stop", "run"]).optional(),
       allow_one_way: z.boolean().optional()
         .describe("Allow the walk to drop down one-way ledges (default false: reason one_way_only when a drop is the only way). With it, warn says when the drop puts the nearest heal much further away."),
@@ -272,18 +285,24 @@ export function createServer(session = new Session()): McpServer {
     learn: z.union([z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4)]).optional()
       .describe("If a Pokemon wants to learn a 5th move: \"no\" (default) keeps the four, or the slot (1-4) to replace."),
     shift: z.boolean().optional().describe("Accept the offer to switch when a trainer sends out the next Pokemon. Default false."),
-    on_faint: z.enum(["next", "run"]).optional().describe("Wild battle, your Pokemon fainted: next (default) sends the first healthy one, run tries to flee."),
+    on_faint: z.enum(["stop", "next", "run"]).optional()
+      .describe("Your Pokemon fainted: stop (default) returns stopped fainted at the switch prompt (answer with switch(slot)); next sends the first healthy one (or next_mon); run tries to flee a wild battle."),
     next_mon: z.number().int().min(1).max(6).optional().describe("Party slot to send in after a faint (default: first healthy)."),
   };
   const battleNote =
     " It first plays the battle forward to the action menu (intro lines, send-outs), so the choice always lands on a " +
     "menu that takes input. Returns text (every battle line in order), battle (both sides with HP, waiting_for), party, " +
-    "stopped (action = your next turn; ended = the battle is over, see outcome win/lose/run/caught/fled) and outcome.";
+    "stopped (action = your next turn; ended = the battle is over, see outcome win/lose/run/caught/fled; fainted = your " +
+    "Pokemon fainted and the game asks for the next one: switch(slot); move_unavailable = the named move is not on the " +
+    "Pokemon that is out now, see note; time_budget = out of wall-clock time, call again) and outcome.";
 
   server.registerTool("fight", {
     title: "Battle: use a move",
     description: "Use a move this turn and play the turn out. A trainer's intro text and the battle transition are read first, so call it straight after a trainer spots you. A move with no PP falls back to the strongest move with PP (STRUGGLE when every move is dry). With repeat=true it keeps fighting turn after turn until the battle " +
-      "ends or the until guard trips, and returns one line per turn in turns (move, your HP, enemy HP, text) instead of text." + battleNote,
+      "ends or the until guard trips, and returns one line per turn in turns (move, your HP, enemy HP, text) instead of text; " +
+      "stopped_by says why it stopped: the stopped value, or enemy_switched (with a named move, the trainer sent in another " +
+      "Pokemon: choose again), lethal_risk, hp_below, hp_below_next, status, max_turns, time_budget. A named move is looked " +
+      "up on whichever Pokemon is out each turn." + battleNote,
     inputSchema: {
       move: z.union([z.string(), z.number().int().min(1).max(4)]).optional()
         .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the strongest move with PP left."),
@@ -305,7 +324,7 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("switch", {
     title: "Battle: switch Pokemon",
-    description: "Send in the party Pokemon in slot (1-6) this turn." + battleNote,
+    description: "Send in the party Pokemon in slot (1-6) this turn, or, at the prompt after your Pokemon fainted (stopped fainted), as the next one." + battleNote,
     inputSchema: { slot: z.number().int().min(1).max(6), ...battleArgs },
   }, (args) => guard(async () => ok(await session.request("switch", args, 240_000))));
 
@@ -330,7 +349,11 @@ export function createServer(session = new Session()): McpServer {
   server.registerTool("solve_puzzle", {
     title: "Solve a puzzle",
     description:
-      "TESTING AID: on Blackthorn Gym 1F/2F, push the three boulders into the 2F pits with STRENGTH (real walks and pushes). " +
+      "TESTING AID: Strength boulders, with real walks and pushes (needs STRENGTH): with x, y on a map with boulders, push " +
+      "them until (x, y) can be walked to (a path puzzle: Cianwood Gym's row, Union Cave B1F; it crosses water with SURF); " +
+      "without x, y, push each flagged boulder down its own hole (Ice Path B1F, Blackthorn Gym 2F; on Blackthorn 1F it goes " +
+      "up first). Stops with reason trainer or battle when one interrupts (deal with it, call again); when stuck, unsolved " +
+      "lists the boulders left and whether you can get next to them from here. " +
       "In the Goldenrod Underground switch room, flip the switches (3, 2, 1 from all off) until the warehouse doors are open. " +
       "Elsewhere: solve the Unown slider puzzle through its own inputs (cursor moves and A presses, the real UI). " +
       "If it is not open yet it talks to the panel at x, y (default 3, 2 in a Ruins of Alph chamber). Returns solved, the " +
@@ -344,7 +367,9 @@ export function createServer(session = new Session()): McpServer {
       "Walk back and forth on the nearest encounter cells (this map, else the nearest wild area), fight every wild battle " +
       "(fight repeat), run when your Pokemon drops under flee_below %, heal at the nearest Pokemon Center when it drops " +
       "under heal_below % or when no damaging move has PP left (heal=false: stop with hp_low / pp_empty instead), until the " +
-      "lead reaches until_level or battles battles are done. Only encounter cells you can walk to count. " +
+      "lead reaches until_level or battles battles are done. Only encounter cells you can walk to count. An Egg hatching " +
+      "on the way is read out (no nickname). Ends with reason choice or screen when something asks a question it has no " +
+      "safe answer for, stuck when the game will not let go, and time_budget when out of wall-clock time. " +
       "Returns battles (species, level, outcome, turns), heals, level_before/level_after and the level band. Under level " +
       "scaling trainers give most of the EXP: see route_to trainers_left.",
     inputSchema: {
@@ -382,12 +407,13 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("debug_party", {
     title: "Debug: set HP/status",
-    description: "DEV/TEST ONLY: set a party Pokemon's HP and/or status (poison, sleep, burn, freeze, paralyze, none) to set up a test. Never part of real play.",
+    description: "DEV/TEST ONLY: set a party Pokemon's HP and/or status (poison, sleep, burn, freeze, paralyze, none) or PP, or make an Egg hatch on the next step (hatch), to set up a test. Never part of real play.",
     inputSchema: {
       slot: z.number().int().min(1).max(6).optional(),
       hp: z.number().int().min(0).optional(),
       status: z.string().optional(),
       pp: z.union([z.number().int().min(0), z.array(z.number().int().min(0))]).optional().describe("PP for every move, or a list per move slot."),
+      hatch: z.boolean().optional().describe("The Egg in slot hatches on your next step."),
     },
   }, (args) => guard(async () => ok(await session.request("debug_party", args, 30_000))));
 
@@ -396,7 +422,7 @@ export function createServer(session = new Session()): McpServer {
     map: z.string().optional().describe("Destination map id, e.g. AZALEA_TOWN."),
     x: z.number().int().min(0).optional().describe("Optional cell on that map."),
     y: z.number().int().min(0).optional(),
-    key_area: z.string().optional().describe("Or a logic key area id: a gym (FALKNER, BUGSY, WHITNEY, MORTY, CHUCK, JASMINE, PRYCE, CLAIR), ELITE_FOUR, STARTER, HM_SURF, ..."),
+    key_area: z.string().optional().describe("Or a logic key area id: a gym (FALKNER, BUGSY, WHITNEY, MORTY, CHUCK, JASMINE, PRYCE, CLAIR), ELITE_FOUR (travel_to: on to the next Elite Four member, as league_next), STARTER, HM_SURF, ..."),
     assume: z.array(z.string()).optional().describe("Requirement names to treat as held (e.g. [\"SURF\"]), to see a route you are about to unlock."),
   };
 
@@ -426,9 +452,10 @@ export function createServer(session = new Session()): McpServer {
       "for wild ones), trainers, dialogue, a requirement you do not hold, or a hop that did not go where the plan said, and " +
       "returns where it stopped (reason) with hops_done. Call it again after dealing with the interruption. reason is the real " +
       "cause: battle, trainer, interrupted (a script or text), timeout, blocked, no_path, hp_low (a poisoned Pokemon is about " +
-      "to faint: heal first), manual_step (a puzzle such as the Unown slider must be solved first: solve_puzzle), needs, " +
-      "unexpected_map, no_route, choice (a scene asks something). warn lists one-way drops that put the nearest heal much " +
-      "further away or out of reach; scenes lists the scenes read out on the way.",
+      "to faint: heal first), manual_step (a puzzle must be solved first: manual.how says how, e.g. solve_puzzle({x, y}) for " +
+      "boulders), needs, unexpected_map, no_route, choice (a scene asks something), scene_loop (a scene keeps sending you " +
+      "back: a story step is missing), time_budget. It leaves a pocket room (a Pokemon Center 2F) by its stairs first. " +
+      "warn lists one-way drops that put the nearest heal much further away or out of reach; scenes lists the scenes read out on the way.",
     inputSchema: {
       ...routeTarget,
       hp_guard: z.number().int().min(0).optional().describe("As walk_to: stop with hp_low when a poisoned Pokemon is at or under this HP. Default 5."),
@@ -465,13 +492,15 @@ export function createServer(session = new Session()): McpServer {
     title: "Advance dialogue",
     description:
       "Read through the open text box: presses A whenever a page is waiting and holds A while text types. Stops at a " +
-      "YES/NO or other choice (reason choice; answer with press), a battle (battle), a menu or other screen (screen), " +
-      "or when the conversation is over (done). Returns every page of text it saw, in order. Jingle pages and picture " +
-      "boxes that wait without an arrow are pressed through too.",
+      "YES/NO box or a script menu it has no answer for (reason choice; menu lists the menu's rows), a battle (battle), " +
+      "another menu or screen (screen), or when the conversation is over (done). Returns every page of text it saw, in " +
+      "order, and answered (each question and answer). Jingle pages, picture boxes, phone caller boxes and an Egg's " +
+      "hatch animation are waited or pressed through. Safe defaults: \"Give a nickname?\" and phone-number questions " +
+      "are answered no unless answers says otherwise.",
     inputSchema: {
       max_presses: z.number().int().min(1).max(500).optional().describe("Stop after this many A presses. Default 40."),
-      answers: z.array(z.union([z.enum(["yes", "no"]), z.number().int().min(1)])).optional()
-        .describe("Answers for YES/NO boxes in order (\"yes\", \"no\" or a row number). Without them it stops at the first choice."),
+      answers: z.array(z.union([z.string(), z.number().int().min(1)])).optional()
+        .describe("Answers in order: \"yes\" / \"no\" or a row number for YES/NO boxes; a row number or label (or its start, e.g. \"SODA POP\") for a script menu (a vending machine, the Dragon Shrine quiz). Without them it stops at the first choice."),
     },
   }, (args) => guard(async () => ok(await session.request("advance_dialogue",
     { max_presses: args.max_presses ?? 40, answers: args.answers }, framesTimeout(3000) + 120_000))));
@@ -494,8 +523,9 @@ export function createServer(session = new Session()): McpServer {
   server.registerTool("checkpoint_save", {
     title: "Save a checkpoint",
     description:
-      "Save the whole game (position, party, bag, flags, randomizer state) under a name. Refused while a script, text box " +
-      "or battle is running, because those are not part of a save; pass force=true to save anyway (they are lost on load).",
+      "Save the whole game (position, party, bag, flags, randomizer state) under a name, plus where you pushed this map's " +
+      "Strength boulders (the game's own save forgets that; checkpoint_load puts them back, boulders_restored). Refused while " +
+      "a script, text box or battle is running, because those are not part of a save; pass force=true to save anyway (they are lost on load).",
     inputSchema: {
       name: CHECKPOINT,
       force: z.boolean().optional().describe("Save even while busy."),
@@ -513,6 +543,50 @@ export function createServer(session = new Session()): McpServer {
     description: "Names of the saved checkpoints for this save identity.",
     inputSchema: {},
   }, () => guard(async () => ok(await session.request("checkpoints", {}, 10_000))));
+
+  server.registerTool("league_next", {
+    title: "Elite Four: next room",
+    description:
+      "In the Indigo Plateau (from the Pokemon Center 1F on): walk through the Elite Four rooms to the next member you have " +
+      "not beaten and talk to them, which starts the battle (reason battle; fight it out); reason champion once Lance is beaten too. " +
+      "Rooms whose member is beaten are walked through. league lists each room and whether it is beaten.",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.request("league_next", {}, 600_000))));
+
+  server.registerTool("pc_deposit", {
+    title: "PC: deposit a Pokemon",
+    description:
+      "At a Pokemon Center (or your bedroom PC): put the party Pokemon in slot into the current box (not your last healthy " +
+      "Pokemon). Returns box_contents and the party.",
+    inputSchema: { slot: z.number().int().min(1).max(6) },
+  }, (args) => guard(async () => ok(await session.request("pc_deposit", args, 30_000))));
+
+  server.registerTool("pc_withdraw", {
+    title: "PC: withdraw a Pokemon",
+    description: "At a Pokemon Center (or your bedroom PC): take the Pokemon in slot of box (default the current box) into the party (6 at most).",
+    inputSchema: {
+      slot: z.number().int().min(1).max(20),
+      box: z.number().int().min(1).max(14).optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("pc_withdraw", args, 30_000))));
+
+  server.registerTool("pc_box", {
+    title: "PC: list a box",
+    description: "List the Pokemon in box (default the current box): slot, species, level.",
+    inputSchema: { box: z.number().int().min(1).max(14).optional() },
+  }, (args) => guard(async () => ok(await session.request("pc_box", args, 30_000))));
+
+  server.registerTool("grant_audit", {
+    title: "Debug: grant audit",
+    description: "DEV/TEST ONLY: every story grant the logic uses, and which of them the bridge cannot read from the game's flags (unmapped). Unmapped grants are guessed from progress, so routes past them may be wrong.",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.request("grant_audit", {}, 30_000))));
+
+  server.registerTool("debug_map", {
+    title: "Debug: map as text",
+    description: "DEV/TEST ONLY: the current map as text rows, one character a cell: @ you, . floor, ~ water, # wall, W warp, B boulder, N person, ? anything else (collision byte in other).",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.request("debug_map", {}, 30_000))));
 
   server.registerTool("set_speed", {
     title: "Set game speed",

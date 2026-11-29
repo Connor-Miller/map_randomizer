@@ -109,7 +109,7 @@ local BOULDER_PUZZLES = {
   BLACKTHORN = { map = "BLACKTHORN_GYM_2F", label = "Blackthorn Gym boulders",
     how = "solve_puzzle on BLACKTHORN_GYM_2F (pushes the boulders into the pits; needs STRENGTH)" },
   ICE_PATH = { map = "ICE_PATH_B1F", label = "Ice Path B1F boulders",
-    how = "push the B1F boulders into the holes (STRENGTH) so they stop slides on B2F" },
+    how = "solve_puzzle on ICE_PATH_B1F (pushes its boulders into the holes; they then stop slides on B2F)" },
 }
 
 -- Manual steps (logic/manual.lua): puzzles the logic counts as solvable once
@@ -823,6 +823,10 @@ local PUZZLE_MAPS = {
   BLACKTHORN_GYM_2F = { id = "BLACKTHORN_BOULDERS", label = "Blackthorn Gym boulders",
     how = "solve_puzzle (needs STRENGTH)",
     done = { "EVENT_BOULDER_IN_BLACKTHORN_GYM_1", "EVENT_BOULDER_IN_BLACKTHORN_GYM_2", "EVENT_BOULDER_IN_BLACKTHORN_GYM_3" } },
+  ICE_PATH_B1F = { id = "ICE_PATH_B1F", label = "Ice Path B1F boulders",
+    how = "solve_puzzle (pushes the boulders into the holes; needs STRENGTH)",
+    done = { "EVENT_BOULDER_IN_ICE_PATH_1", "EVENT_BOULDER_IN_ICE_PATH_2", "EVENT_BOULDER_IN_ICE_PATH_3",
+      "EVENT_BOULDER_IN_ICE_PATH_4" } },
   ICE_PATH_B2F_MAHOGANY_SIDE = { id = "ICE_PATH_B2F", label = "Ice Path B2F sliding ice",
     how = "by hand (slide cell by cell; boulders pushed down from B1F make stops), or route_to with avoid" },
   ICE_PATH_B2F_BLACKTHORN_SIDE = { id = "ICE_PATH_B2F", label = "Ice Path B2F sliding ice",
@@ -830,7 +834,23 @@ local PUZZLE_MAPS = {
 }
 puzzleFor = function(r)
   if not (r and (r.reason == "no_path" or r.reason == "blocked" or r.reason == "timeout")) then return nil end
-  local p = PUZZLE_MAPS[A.mapId(P.game())]
+  local map = A.mapId(P.game())
+  -- a Strength boulder puzzle on this map (logic/manual.lua Manual.boulders,
+  -- or any boulder standing in the walk's way): push them aside toward the
+  -- walk's goal
+  local Manual = P.logic.require("logic.manual", true)
+  local known = false
+  if Manual and Manual.boulders then
+    local ok, list = pcall(Manual.boulders, world0(), map)
+    known = ok and type(list) == "table" and #list > 0
+  end
+  local npc = r.blocked_by_npc
+  if (known or (npc and npc.sprite == "SPRITE_BOULDER")) and r.goal and not PUZZLE_MAPS[map] then
+    return { id = map .. ":boulders", label = "Strength boulders on " .. map, map = map,
+      how = ("solve_puzzle({x=%d, y=%d}) pushes the boulders aside (needs STRENGTH)"):format(r.goal.x, r.goal.y),
+      target = r.goal }
+  end
+  local p = PUZZLE_MAPS[map]
   if not p then return nil end
   if p.done then
     local all = true
@@ -868,12 +888,17 @@ function R.travel(target, opts)
   -- when it asks nothing, and carry on. Returns true to continue.
   local function scene()
     if opts.auto_scenes == false then return false end
+    -- a script still on its way (a trainer walking over, a scene's first
+    -- steps): let it put up its text, or its battle, first
+    P.settle(240, 2)
     local g = P.game()
     if A.battleState(g) or A.battleStarting(g) then return false end
     local x, y = A.pos(g)
     local key = tostring(A.mapId(g)) .. ":" .. tostring(x) .. "," .. tostring(y)
     sceneCount[key] = (sceneCount[key] or 0) + 1
-    if sceneCount[key] > 3 then return false end
+    if sceneCount[key] > 2 then
+      return false, { reason = "scene_loop", pages = { "the scene at " .. key .. " keeps sending you back: it likely needs a story step first" } }
+    end
     local mBefore = A.money(g)
     local call = A.phoneCall(g)
     local d = P.advanceDialogue({ max_presses = 40 })
@@ -888,10 +913,15 @@ function R.travel(target, opts)
     return true
   end
   for _ = 1, opts.max_hops or 50 do
+    if P.timeUp() then return stop("time_budget") end
     if A.busy(P.game()) and not A.battleState(P.game()) then
       local go, d = scene()
       if not go then
-        return stop(d and d.reason == "choice" and "choice" or "interrupted",
+        if A.battleState(P.game()) or A.battleStarting(P.game()) then
+          P.awaitBattle()
+          return stop("battle", { dialogue = d and d.pages or nil, battle = A.battle(P.game()) })
+        end
+        return stop(d and (d.reason == "choice" or d.reason == "scene_loop") and d.reason or "interrupted",
           { busy_reason = A.busyReason(P.game()) or json.null, dialogue = d and d.pages or nil })
       end
     end
@@ -900,6 +930,19 @@ function R.travel(target, opts)
     end
     local low = P.hpLow(opts.hp_guard)
     if low then return stop("hp_low", { hp_low = low }) end
+    -- a pocket room (the shared POKECENTER_2F, the trade rooms) has no edge
+    -- in the logic graph: leave by its return door first, then plan
+    local here = A.mapId(P.game())
+    local pockets = world0().catalog and world0().catalog.pocketMaps or {}
+    if pockets[here] and not (type(target) == "table" and target.map == here) then
+      local w1 = A.warps(P.game())[1]
+      if w1 then
+        local r = P.takeWarp(w1.x, w1.y, walkOpts)
+        done[#done + 1] = { from = here, to = A.mapId(P.game()), kind = "pocket_exit", result = r.reason }
+        if A.mapId(P.game()) == here then return stop(r.reason or "hop_failed", { walk = r }) end
+        goto continue
+      end
+    end
     local plan = R.plan(target, opts)
     for _, w in ipairs(plan.warn or {}) do
       if not seenWarn[w] then seenWarn[w] = true; warns[#warns + 1] = w end
@@ -979,6 +1022,65 @@ function R.travel(target, opts)
     ::continue::
   end
   return stop("max_hops")
+end
+
+-- ------------------------------------------------------------------ grant audit
+
+-- The hole each boulder on `map` must go down, keyed by the boulder's start
+-- cell "x,y" (logic/manual.lua Manual.boulders: a stone table matches one
+-- boulder to one hole, Ice Path B1F). Empty when the logic has none.
+function R.boulderHoles(map)
+  local out = {}
+  local Manual = P.logic.require("logic.manual", true)
+  if not (Manual and Manual.boulders) then return out end
+  local ok, list = pcall(Manual.boulders, world0(), map)
+  if not (ok and type(list) == "table") then return out end
+  for _, p in ipairs(list) do
+    for _, b in ipairs(p.boulders or {}) do
+      if b.hole then out[b.x .. "," .. b.y] = { x = b.hole.x, y = b.hole.y, done = b.done } end
+    end
+  end
+  return out
+end
+
+function R.grantAudit()
+  local world = context()
+  local g = P.game()
+  local items = g.data and g.data.items or {}
+  local badge = {}
+  for _, b in ipairs(BADGES) do badge[b] = true end
+  local manualGrant = {}
+  for _, st in ipairs((manualSteps(world))) do
+    for _, n in ipairs(st.grants or {}) do manualGrant[n] = st.id end
+  end
+  local rows, unmapped, seen = {}, {}, {}
+  local function add(name, from)
+    if seen[name] then return end
+    seen[name] = true
+    local how
+    if name == "STARTER" then how = "party size > 0"
+    elseif name == "BALLS" then how = "any *_BALL in the bag"
+    elseif badge[name] then how = "ENGINE_" .. name .. "BADGE"
+    elseif STORY[name] then
+      local f = STORY[name]
+      how = type(f) == "table" and table.concat(f, " + ") or f
+    elseif items[name] or items[ITEM_ALIAS[name] or ""] then how = "item " .. (ITEM_ALIAS[name] or name)
+    elseif name:match("^MON:") then how = "not read (encounter source; HM users come from the party)"
+    elseif manualGrant[name] then how = "manual step " .. manualGrant[name] .. " (Manual.solved)"
+    end
+    rows[#rows + 1] = { grant = name, key_area = from, read_as = how or json.null }
+    if not how then unmapped[#unmapped + 1] = name end
+  end
+  for _, k in ipairs(world.keyAreas) do
+    for _, n in ipairs(k.grants or {}) do add(n, k.id) end
+  end
+  table.sort(rows, function(a, b) return a.grant < b.grant end)
+  table.sort(unmapped)
+  local noMon = {}
+  for _, n in ipairs(unmapped) do if not n:match("^MON:") then noMon[#noMon + 1] = n end end
+  local out = {}
+  for _, r in ipairs(rows) do if not tostring(r.grant):match("^MON:") then out[#out + 1] = r end end
+  return { grants = out, unmapped = noMon }
 end
 
 -- ------------------------------------------------------------------ trainers left

@@ -13,6 +13,10 @@
 // heal go, set up with debug_party), repeat (fight repeat), scaled (trainer
 // level previews, trainers_left), brief (route_to sizes), puzzle (manual_step
 // then solve_puzzle in the Omanyte chamber, from j12345b-08-beat-nathan), grind.
+// Round 6: faint (stop at the switch prompt in Karen's room), hatch (an Egg
+// hatching mid-grind), door (stairs you stand on, the pocket Center 2F), pc,
+// menu (a vending machine's script menu), cianwood (path boulders and the
+// checkpoint keeping them), icepath (hole boulders), union (boulder past water).
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -354,6 +358,127 @@ try {
     const g = await call("grind", { battles: 2, heal: false });
     log("grind with no PP", { reason: g.reason });
     assert.equal(g.reason, "pp_empty");
+  }
+
+  // round 6 ---------------------------------------------------------------
+
+  // solve_puzzle, dealing with battles that interrupt it (run from wild ones)
+  async function solveLoop(args: R): Promise<R> {
+    let last: R = {};
+    for (let i = 0; i < 20; i++) {
+      const st = await call("get_state");
+      const b = st.battle as R | null;
+      if (b) {
+        if (b.wild) await call("run", { attempts: 5 });
+        else await call("fight", { repeat: true, lethal_risk: false, on_faint: "next" });
+        await call("advance_dialogue");
+        continue;
+      }
+      last = await call("solve_puzzle", args);
+      if (last.solved || (last.reason !== "trainer" && last.reason !== "battle")) return last;
+    }
+    return last;
+  }
+
+  if (want("faint")) {
+    await call("checkpoint_load", { name: "j12345d-50-karen" });
+    await call("debug_party", { slot: 1, hp: 3 });  // test setup: the lead faints at once
+    const l = await call("league_next");
+    log("league_next", { reason: l.reason, league: l.league });
+    let f = await call("fight", { repeat: true, move: "FLAME_WHEEL", lethal_risk: false });
+    for (let i = 0; i < 5 && f.stopped_by === "enemy_switched"; i++) {
+      f = await call("fight", { repeat: true, move: "FLAME_WHEEL", lethal_risk: false });
+    }
+    log("fight to a faint", { stopped_by: f.stopped_by, waiting: (f.battle as R)?.waiting_for, turns: f.turns });
+    assert.equal(f.stopped_by, "fainted");
+    assert.ok((f.turns as R[]).some((t) => String(t.text).includes("fainted")), "the faint turn's text is kept");
+    const sw = await call("switch", { slot: 2 });
+    log("switch at the faint prompt", { chose: sw.chose, stopped: sw.stopped, text: sw.text });
+    assert.equal((sw.chose as R).after_faint, true);
+    const named = await call("fight", { move: "FLAME_WHEEL" });
+    log("a move the new Pokemon lacks", { stopped: named.stopped, note: named.note });
+    assert.equal(named.stopped, "move_unavailable");
+  }
+
+  if (want("hatch")) {
+    await call("checkpoint_load", { name: "j12345d-45-pre-grind" });
+    await call("travel_to", { map: "ROUTE_42" });
+    await call("debug_party", { slot: 3, hatch: true });  // test setup
+    const g = await call("grind", { battles: 1 });
+    log("grind through an Egg hatching", { reason: g.reason, party: g.party });
+    assert.notEqual(g.reason, "choice");
+    assert.ok((g.party as string[]).some((p) => p.startsWith("TOGEPI")), "the Egg hatched and no nickname was asked for");
+  }
+
+  if (want("door")) {
+    await call("checkpoint_load", { name: "j12345d-45-pre-grind" });
+    await call("take_warp", { x: 0, y: 7 });                       // up to the shared 2F
+    const back = await call("take_warp", { x: 0, y: 7 });           // standing on the stairs
+    log("take_warp from on the stairs", { reason: back.reason, map: back.map });
+    assert.equal(back.reason, "warped");
+    await call("take_warp", { x: 0, y: 7 });
+    const t = await call("travel_to", { map: "ROUTE_42" });         // from the pocket 2F
+    log("travel_to from the Center 2F", { ok: t.ok, hops: (t.hops_done as R[]).map((h) => h.kind) });
+    assert.equal(t.ok, true);
+  }
+
+  if (want("pc")) {
+    await call("checkpoint_load", { name: "j12345d-45-pre-grind" });
+    const d = await call("pc_deposit", { slot: 2 });
+    const w = await call("pc_withdraw", { slot: 1 });
+    log("pc", { deposited: d.box_contents, party: w.party });
+    assert.equal((w.party as string[]).length, 3);
+    const audit = await call("grant_audit");
+    log("grant_audit unmapped", audit.unmapped);
+    assert.deepEqual(audit.unmapped, []);
+  }
+
+  if (want("menu")) {
+    await call("checkpoint_load", { name: "j12345d-19-dept-shopped" });
+    await call("travel_to", { map: "GOLDENROD_DEPT_STORE_6F" });
+    await call("walk_to", { x: 9, y: 2 });
+    await call("press", { buttons: ["up", "a"] });                  // the vending machine above
+    const m = await call("advance_dialogue");
+    log("vending machine menu", { reason: m.reason, menu: m.menu });
+    assert.equal(m.reason, "choice");
+    const a = await call("advance_dialogue", { answers: ["SODA POP", "CANCEL"] });
+    log("menu answers", { reason: a.reason, answered: a.answered });
+    assert.equal(a.reason, "done");
+    assert.equal((a.answered as R[]).length, 2);
+  }
+
+  if (want("cianwood")) {
+    await call("checkpoint_load", { name: "j12345d-38-chuck" });
+    const p = await solveLoop({ x: 4, y: 15 });                    // path mode, from Chuck's side
+    log("Cianwood Gym boulders", { solved: p.solved, pushes: p.pushes });
+    assert.equal(p.solved, true);
+    await call("walk_to", { x: 4, y: 5 });
+    const saved = await call("checkpoint_save", { name: "smoke-r6-cianwood" });
+    assert.equal(saved.name, "smoke-r6-cianwood");
+    await call("checkpoint_load", { name: "j12345d-40-jasmine" });
+    const back = await call("checkpoint_load", { name: "smoke-r6-cianwood" });
+    log("checkpoint keeps boulders", { boulders_restored: back.boulders_restored });
+    assert.ok((back.boulders_restored as number) > 0);
+    const w = await call("walk_to", { x: 4, y: 15 });
+    assert.equal(w.reason, "arrived");
+  }
+
+  if (want("icepath")) {
+    await call("checkpoint_load", { name: "j12345d-45-pre-grind" });
+    await call("debug_teleport", { map: "ICE_PATH_B1F", x: 17, y: 3 });  // test setup
+    const p = await solveLoop({});
+    log("Ice Path B1F holes", { solved: p.solved, pushes: p.pushes, unsolved: p.unsolved });
+    assert.equal(p.solved, true);
+    const f = await call("get_flags", { names: ["EVENT_BOULDER_IN_ICE_PATH_*"] });
+    log("Ice Path flags", f.values);
+  }
+
+  if (want("union")) {
+    await call("checkpoint_load", { name: "j12345d-45-pre-grind" });
+    await call("debug_teleport", { map: "UNION_CAVE_B1F", x: 7, y: 19 });  // test setup
+    const p = await solveLoop({ x: 3, y: 11 });                     // across the water, past (7,10)
+    log("Union Cave B1F boulder", { solved: p.solved, pushes: p.pushes });
+    assert.equal(p.solved, true);
   }
 
   const stopped = await call("stop_game");

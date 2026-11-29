@@ -113,12 +113,23 @@ return function(game)
   -- One game frame. Latched holds are re-asserted so nothing upstream can
   -- quietly drop them, and the socket is serviced so replies drain and new
   -- connections are accepted even in the middle of a long command.
+  -- Wall-clock budget for the command being run (seconds, from the
+  -- request's `budget_s`; the MCP server sends one a little under its own
+  -- timeout). Long commands check P.timeUp() and return gracefully; as a
+  -- backstop, waiting past the hard deadline throws `time_budget`, so no
+  -- loop can outlive the client.
+  local deadline, hardDeadline = nil, nil
   local function wait(n)
     for _ = 1, (n or 1) do
       for b in pairs(held) do game.input.state[b] = true end
       frame = frame + 1
       game = coroutine.yield() or game
       poll()
+      if hardDeadline and A.now() > hardDeadline then
+        hardDeadline = nil
+        A.releaseAll(game)
+        reject("time_budget", "the command ran out of its wall-clock budget; the game is left where it stopped")
+      end
     end
   end
 
@@ -376,8 +387,10 @@ return function(game)
       wait(1)
       if A.ready(game) and not A.busy(game) then break end
     end
+    local restored = A.restoreBoulders(game)
     local r = brief()
     r.name, r.path = name, info
+    if restored > 0 then r.boulders_restored = restored end
     return r
   end
 
@@ -391,7 +404,7 @@ return function(game)
     if req.pp ~= nil and type(req.pp) ~= "number" and type(req.pp) ~= "table" then
       reject("bad_request", "pp is a number (every move) or a list per move slot")
     end
-    local ok, why = A.debugParty(game, slot, req.hp and int(req.hp, nil, 0, 999, "hp"), req.status, req.pp)
+    local ok, why = A.debugParty(game, slot, req.hp and int(req.hp, nil, 0, 999, "hp"), req.status, req.pp, req.hatch == true)
     if not ok then reject("bad_request", why) end
     return brief()
   end
@@ -399,6 +412,13 @@ return function(game)
   -- Dev aid: dump a stack state's plain fields (depth 0 = top).
   function C.debug_screen(req)
     return A.debugScreen(game, int(req.depth, 0, 0, 20, "depth"))
+  end
+
+  -- Dev aid: the current map as text rows, one char a cell: @ you, . floor,
+  -- ~ water, # wall, W warp, B boulder, N person, ? anything else
+  -- (a ledge, a counter), with the collision byte of each "?" in `other`.
+  function C.debug_map()
+    return A.debugMap(game)
   end
 
   function C.set_speed(req)
@@ -427,6 +447,8 @@ return function(game)
       A.releaseDirs(game)
     end,
     releaseA = function() if not held.a then A.setHeld(game, "a", false) end end,
+    -- the soft deadline: long loops stop here with reason "time_budget"
+    timeUp = function() return deadline ~= nil and A.now() > deadline end,
   }
   assert(loadfile(here .. "/play.lua"))(P, C)
 
@@ -449,10 +471,14 @@ return function(game)
       return
     end
     if LOG then say("cmd", name) end
+    local budget = tonumber(req.budget_s) or 600
+    deadline = A.now() + budget * 0.9
+    hardDeadline = A.now() + budget
     local ok, res = xpcall(fn, function(e)
       if type(e) == "table" and e.bridge then return e end
       return { code = "internal", message = tostring(e), trace = debug.traceback("", 2) }
     end, req)
+    deadline, hardDeadline = nil, nil
     if ok then
       reply(item.client, { ok = true, id = id, cmd = name, result = res })
     else

@@ -22,6 +22,8 @@ The bridge (`tools/bridge/`) is a gen1recomp `POKEPORT_DRIVER` that serves the r
 
 Commands run one at a time, in arrival order. A long command (`walk_to`, a big `step`) holds later ones until it finishes.
 
+**Wall-clock budget.** Every request may carry `budget_s` (default 600). At 90% of it the long loops (`walk_to`, `travel_to` hops, battle loops, `fight` repeat, `grind`, `advance_dialogue`, the boulder solver) stop with `reason` (or `stopped`) `time_budget` and a normal reply; at 100% any wait rejects with error `time_budget`. Either way the game is left where it stopped (buttons released), so call again. The MCP server sends `budget_s` a little under each tool's own timeout (`budgetFor` in `mcp/src/server.ts`: at least 10 s or 5% under), so a call always answers before the client gives up. The boulder search yields a frame every 100 positions so the budget can fire during it.
+
 ## Wire format
 
 Each request is one JSON object per line. `cmd` names the command, the other keys are its arguments, and `id` is echoed back.
@@ -57,6 +59,7 @@ Many replies use a **brief** shape:
 - `screen` is the Lua module path of the top state, for example `src.ui.gen2.StartMenu`.
 - `dialogue` is the text box lines on screen now.
 - `choice` is `{labels, index}` while a YES/NO box is up.
+- `menu` (only when one is up) is the rows of a script's own menu (`src/ui/gen2/ScriptMenu.lua`: a vending machine, the Dragon Shrine quiz). Answer it with `advance_dialogue` `answers`.
 
 Coordinates are map cells: x grows right, y grows down, and (0,0) is the map's top-left corner.
 
@@ -192,7 +195,7 @@ On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps
 
 ### `progress`
 
-The completion tracker (ADR 0006). A run is complete when every battle in its scope is won, in any order. `full` is all 16 gym leaders, the four Elite Four members, Champion Lance and Red (22 battles). `johto` is the 8 Johto gym leaders, the Elite Four and Lance (13). The scope is the save's own, taken from the mod's `exports.scope`. `scope_source` is `default` (full) when the mod hasn't published one. The definition comes from `mod/logic/completion.lua`, the same file the mod uses. The bridge only reads the flags.
+The completion tracker (ADR 0006). A run is complete when every battle in its scope is won, in any order. Completion is sticky: the bridge passes the mod's `exports.completed` (battles already recorded) as the third argument to `Completion.evaluate(getFlag, scope, stored)`, so the Elite Four and Lance stay done after entering the Indigo Plateau Pokemon Center 1F clears their flags. `full` is all 16 gym leaders, the four Elite Four members, Champion Lance and Red (22 battles). `johto` is the 8 Johto gym leaders, the Elite Four and Lance (13). The scope is the save's own, taken from the mod's `exports.scope`. `scope_source` is `default` (full) when the mod hasn't published one. The definition comes from `mod/logic/completion.lua`, the same file the mod uses. The bridge only reads the flags.
 
 ```json
 {"cmd":"progress"}
@@ -232,9 +235,10 @@ Holds A while text types and taps A when a page waits for a button. Three kinds 
 - the **picture box** (the starter's picture in Elm's lab): a world-level `waitbutton` under `pokepic` (`World.waitButton`), with nothing on the stack. It's pressed, and logged as the page `[picture of CYNDAQUIL]`.
 - anything else: when nothing at all has changed for 40 frames while a text box is up, it presses A.
 
-`answers` answers YES/NO boxes in order: `"yes"`, `"no"` or a 1-based row. Each is recorded in `answered` with the question page. It stops on one of these `reason`s:
+`answers` answers, in order, YES/NO boxes (`"yes"`, `"no"` or a 1-based row) and script menus (`src/ui/gen2/ScriptMenu.lua`, picked with its own `finish(index)`: a 1-based row, the row's label, or the start of it, case and punctuation ignored, so `"SODA POP"` picks `SODA POP     ¥300`). Each is recorded in `answered` with the question page. It stops on one of these `reason`s:
 
-- `choice`: a YES/NO box is up and no answer is left. A question about a phone number ("register", "number", "phone") is answered no by default.
+- `choice`: a YES/NO box or a script menu is up and no answer is left; for a menu the reply carries `menu` (its rows). Safe defaults with no answer given: a nickname question ("Give a nickname to TOGEPI?", an Egg hatching) and a phone-number question ("register", "number", "phone") are answered no.
+- An Egg's hatch animation (`src/ui/gen2/EggHatchAnim.lua`, timed, reads no input) is waited through.
 - A phone call's caller box (`src/ui/gen2/CallerBox.lua`) between pages is waited through, not reported as a screen. `checkpoint_save` reads out a ringing call before saving.
 - `battle`.
 - `screen`: a menu, or any screen that isn't a text box. For example, Mom's clock setter is `src.ui.gen2.InitClock`.
@@ -247,7 +251,7 @@ Holds A while text types and taps A when a page waits for a button. Three kinds 
 {"cmd":"take_warp","x":7,"y":7}  →  {..brief.., "ok":true, "reason":"warped", "mat":"down"}
 ```
 
-Walk onto the warp at (x, y) and go through it. A door, stair or cave mouth fires on arrival. An exit mat (a carpet, `World:checkCarpetWhileStanding`) is held toward its edge until it fires. `reason` is `warped`, `mat_did_not_fire`, or any `walk_to` reason.
+Walk onto the warp at (x, y) and go through it. A door, stair or cave mouth fires on arrival. An exit mat (a carpet, `World:checkCarpetWhileStanding`) is held toward its edge until it fires. Standing on a (non-mat) warp already, as you do after arriving by stairs or a ladder, it steps off to a free neighbour and back on. `reason` is `warped`, `mat_did_not_fire`, or any `walk_to` reason.
 
 ### `talk_to`
 
@@ -317,8 +321,8 @@ Inside a mart: talk to the clerk (`SPRITE_CLERK`, or `SPRITE_PHARMACIST` for the
 Each action works straight after a trainer spots you or you talk to one: if no battle is up yet but a script is running, it reads the intro text and waits through the transition first (the text is prepended to `text`). Each action first plays the battle forward to the action menu: intro lines, send-outs, the previous turn's tail. Then it makes its choice through the battle screen's own semantic entry points (`BattleState:chooseMenu`, `chooseMove`, `useItem`; a party slot through the party list's `onChoose`), never by steering the cursor. Then it plays the turn out to the next decision:
 
 - It taps A through every line and the level-up stats box. Taps, not a held A: those boxes read button edges.
-- It answers the yes/no prompts by policy: nickname no; the trainer's "change Pokémon?" offer `shift` (default no); "use next Pokémon?" after a faint yes (`on_faint: "run"` flees instead); "forget a move to learn X?" no unless `learn` is a slot 1-4 to replace.
-- On a forced switch it sends the first healthy Pokémon, or `next_mon`.
+- It answers the yes/no prompts by policy: nickname no; the trainer's "change Pokémon?" offer `shift` (default no); "forget a move to learn X?" no unless `learn` is a slot 1-4 to replace.
+- When your Pokémon faints, `on_faint` decides: `"stop"` (default) returns `stopped: "fainted"` at the prompt ("Use next POKéMON?" in a wild battle, the forced party list in a trainer battle) with the turn's full text; answer it with `switch(slot)` (`chose.after_faint: true`), which plays on. `"next"` sends the first healthy Pokémon (or `next_mon`); `"run"` flees a wild battle. `grind` uses `"next"`. The forced list is told apart by the party menu's prompt string (`WhichPKMNString`; `BattleState.lua` opens it with `prompt = "which"`).
 - During an evolution it never presses B.
 
 `fight` with `"repeat": true` keeps fighting until the battle ends or `until` trips. `until` is one of:
@@ -345,7 +349,7 @@ Battle text is de-duplicated. A long line pages on with its last row carried to 
 
 A move with no PP falls back to the strongest move with PP (`chose.fallback` says so). When every move is dry, FIGHT itself submits STRUGGLE (`chose.move: "STRUGGLE"`, as `BattleState:chooseMenu` does). A move list left open by a refused choice is backed out of (`BattleState:cancelMove`) before the next action.
 
-`stopped` is `action` (your next turn), `ended` (see `outcome`: `win`, `lose`, `run`, `caught`, `fled`, `draw`), or a prompt the policy doesn't cover (`yes_no`, `party`, `pack`, `screen`). `run` refuses in a trainer battle. `use_item` outside a battle uses the item from the field PACK (`Game2:usePartyItem`) on `target` (default slot 1).
+`stopped` is `action` (your next turn), `ended` (see `outcome`: `win`, `lose`, `run`, `caught`, `fled`, `draw`), `fainted` (above), `move_unavailable` (a named move the Pokémon out now doesn't have; `note` lists its moves, and the text so far is kept), `time_budget`, or a prompt the policy doesn't cover (`yes_no`, `party`, `pack`, `screen`). A named `move` is looked up on whichever Pokémon is out at each turn. With `repeat`, `stopped_by` is the `stopped` value or `enemy_switched` (a named move was given and the trainer sent in another Pokémon: choose again), `lethal_risk`, `hp_below`, `hp_below_next`, `status`, `max_turns` or `time_budget`. `run` refuses in a trainer battle. `use_item` outside a battle uses the item from the field PACK (`Game2:usePartyItem`) on `target` (default slot 1).
 
 `state.battle` gains `waiting_for`: what the battle is waiting for right now, worked out from `BattleState:update`'s early-return ladder. It is one of:
 
@@ -403,7 +407,11 @@ What each step carries:
 
 **Trainer levels** (`trainers`, `nearby_trainers`, `trainers_left`) are what the mod will field. They come from the mod's read-only `Scaling.preview("trainer", class, party, badges, pokemon)` in `mod/logic/scaling.lua` (with `Scaling.party` as the fallback), counting the 16 `EVENT_BEAT_*` badge flags and not counting a gym leader's own badge. When `exports.scaling.on` is false, or the mod has no scaling, they are vanilla. `vanilla_levels` is always there.
 
-Boulder pushes the player can make (STRENGTH held) count as pending manual steps the same way: a route across Blackthorn Gym 1F's bridges forms, and `travel_to` stops with `manual_step` at the gym. A walk that fails on a known puzzle map (Blackthorn Gym, Ice Path B2F) is also reported as `manual_step`. `avoid: [map ids]` keeps a route out of those maps.
+Boulder pushes the player can make (STRENGTH held) count as pending manual steps the same way: a route across Blackthorn Gym 1F's bridges forms, and `travel_to` stops with `manual_step` at the gym. A walk that fails on a known puzzle map (Blackthorn Gym, Ice Path B1F/B2F) is also reported as `manual_step`. So is a walk that fails on any map where the logic lists a boulder puzzle (`Manual.boulders(world, map)`) or where a boulder stands in the way: `manual.how` is `solve_puzzle({x=..,y=..})` with the walk's goal (`manual.target`). `avoid: [map ids]` keeps a route out of those maps.
+
+**Pocket rooms** (the shared POKECENTER_2F, the trade rooms: `catalog.pocketMaps`) have no edge in the logic graph. `travel_to` started in one leaves by its first warp (the return stairs; hop kind `pocket_exit`) and plans from there.
+
+**Elite Four.** The league rooms are not in the planner. `travel_to({key_area: "ELITE_FOUR"})`, or `travel_to` to a league room, hands over to `league_next`.
 
 **Manual steps** are puzzles the logic counts as solvable once reached (`mod/logic/manual.lua`: the Unown sliders, the Goldenrod switch puzzle). Each grants a name (`UNOWN_PUZZLE_OMANYTE`) that a gate needs. A grant not yet done (for the sliders, `EVENT_SOLVED_*_PUZZLE` unset) is treated as passable for planning. The step that crosses it carries `manual` (`id`, `label`, `map`, `panel`, `how`). `travel_to` stops there with `reason: "manual_step"` unless you pass `ignore_puzzles`.
 
@@ -412,8 +420,10 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 `travel_to` takes the same target, plus `on_encounter` and `max_hops`. It re-plans after every hop, then walks to the exit and goes through: `take_warp` for doors, stairs and mats, a step off the edge for connections. It stops and says where, with `reason`:
 
 - `arrived`;
-- `battle` or `trainer`;
+- `battle` or `trainer` (a trainer walking over is waited for, up to 4 s, so the reply names the battle rather than an interrupted script);
 - `interrupted` (dialogue or a script);
+- `scene_loop`: the same scene keeps sending you back (Route 32's "Wait up!" before ROUTE32_OPEN): a story step is missing;
+- `time_budget`;
 - `hp_low` (the HP guard; `hp_guard` as in `walk_to`);
 - when a hop's walk failed, the walk's own reason: `timeout`, `no_path` (with a note when the logic thought it reachable: an unmodelled NPC or scene object is in the way), `blocked`, `mat_did_not_fire`, `edge_refused`. The reply also has `hop_failed: true`, `step` and `walk`;
 - `needs` (a requirement you don't hold);
@@ -422,7 +432,7 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 - `no_route`;
 - `max_hops`.
 
-`hops_done` lists each hop with its door and any encounters run from. Elevator hops are ridden (`ride_elevator`). `money_change` is the net change over the trip, and each scene that moved money carries its own `money_change` (the Route 43 Gate toll is −1000). A scene that takes over on the way and asks nothing (Route 32's "Wait up!") is read out and the trip goes on (`auto_scenes`, default true; listed in `scenes`). A scene that asks a question stops it with `choice`, and the same scene firing more than 3 times stops it with `interrupted`. `warn` collects the plans' one-way warnings.
+`hops_done` lists each hop with its door and any encounters run from. Elevator hops are ridden (`ride_elevator`). `money_change` is the net change over the trip, and each scene that moved money carries its own `money_change` (the Route 43 Gate toll is −1000). A scene that takes over on the way and asks nothing (Route 32's "Wait up!") is read out and the trip goes on (`auto_scenes`, default true; listed in `scenes`). A scene that asks a question stops it with `choice`, and the same scene firing a third time stops it with `scene_loop`. `warn` collects the plans' one-way warnings.
 
 ### `teach`
 
@@ -458,7 +468,12 @@ While the panel is open, `state.screen` shows `kind: "elevator"` and `floors: [{
 → {..brief.., "ok":true, "solved":true, "presses":143, "map":"RUINS_OF_ALPH_INNER_CHAMBER", "pages":["There is a strange presence here…"]}
 ```
 
-On Blackthorn Gym 2F (or from 1F, via `travel_to` to 2F) it does the boulder puzzle. It uses STRENGTH, solves the whole board with `tools/bridge/sokoban.lua` (a boulder in the way of the first pit has to be moved first), and carries the solution out with real walks and pushes. Each push is checked, the "fell through" scene is read, and it re-solves if a push surprises it. When a gym trainer stops a walk it returns `reason: "trainer"`: fight (the intro is read for you), then call `solve_puzzle` again. Live it took 18 pushes over three calls with two trainer fights between. The logic models the three pushes as key areas granting `BLACKTHORN_BOULDER_n` (done = `EVENT_BOULDER_IN_BLACKTHORN_GYM_n`). Ice Path B1F's pushes (`ICE_PATH_BOULDER_n`, `EVENT_BOULDER_IN_ICE_PATH_n`) are recognised for planning, but there is no solver for them.
+**Strength boulders**, on any map, with real walks and pushes (it uses STRENGTH first):
+
+- `{"cmd":"solve_puzzle","x":3,"y":11}` with boulders on the map is a **path** puzzle: push until (x, y) can be walked to (Cianwood Gym's row, Union Cave B1F's (7,10), Mt. Mortar). The target may be a ladder or a door. If it is already reachable it says so (`note: "already reachable"`).
+- With no x, y it is a **hole** puzzle: push each boulder whose event flag is unset down its own hole. The hole comes from the logic (`Manual.boulders(world, map)` → `hole`, the stone table: Ice Path B1F's boulder n only drops through hole n; any other pit is a wall to it). On Blackthorn Gym 1F it travels up to 2F first.
+
+The search is `tools/bridge/sokoban.lua`, breadth-first over pushes (state: boulder cells plus the player's reachable area). The player walks by the planner's own rules (`A.moveFrom`: step permissions, ledges, ice, water with SURF; people block), a boulder moves on plain floor only, and pushes are made from land. Hole puzzles go a boulder at a time: first each flagged boulder alone with the others left where they are, then any one drop with all free, then the whole board. Each push is checked, the "fell through" scene is read, and it re-solves after each drop or surprise. When a trainer or wild battle stops a walk it returns `reason: "trainer"` or `"battle"`: fight or run, then call `solve_puzzle` again. When no push sequence exists from here, `unsolved` lists the boulders left with `hole` and `sides_reachable` (0: you can't get next to it from here; the note says to come in by another entrance). Live: Blackthorn 18 pushes, Ice Path B1F 13 (all four flags set), Cianwood Gym 2, Union Cave B1F 4. The logic models the hole pushes as key areas granting `BLACKTHORN_BOULDER_n` / `ICE_PATH_BOULDER_n` (done = `EVENT_BOULDER_IN_BLACKTHORN_GYM_n` / `EVENT_BOULDER_IN_ICE_PATH_n`); path puzzles have no done flag (they reset when the map reloads).
 
 In GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES it does the switch puzzle instead. Switches 1–3 are at (16,1), (10,1) and (2,1). It turns any that are on off, then flips 3 → 2 → 1 (answering yes), which opens doors 3, 5, 8, 9 and 11, the warehouse path. It returns `flips` and `doors_open` (1–11). Route planning counts the puzzle as done when `Manual.solved` says so; while the logic has no such function, it counts it done when those five `EVENT_DOOR_n_OPEN` flags are set, so a solved puzzle no longer stops `travel_to`.
 
@@ -473,11 +488,27 @@ A testing aid that plays the real UI. If no puzzle is open, it talks to the pane
    "heals":0, "level_before":6, "level_after":7, "level_band":{"center":4,"min":2,"max":6}}
 ```
 
-It walks back and forth between two neighbouring encounter cells you can reach from where you stand (`A.reachable`). That includes surfing encounter water when the party can SURF: Route 42's west and middle sections have only ponds. When no damaging move has PP left it heals (or stops with `pp_empty`). `battles` goes up to 500, and `max_frames` (default 600000) is the frame budget for the whole grind. Encounter cells are grass, any floor in a cave or dungeon, or encounter water (`A.encounterCells`); with none here it travels to the nearest wild area. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25) it runs. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. Other `reason`s: `level_reached`, `battles_done`, `pp_empty`, `lost`, `no_area`, `max_frames`, `battle_needs_you`. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
+It walks back and forth between two neighbouring encounter cells you can reach from where you stand (`A.reachable`). That includes surfing encounter water when the party can SURF: Route 42's west and middle sections have only ponds. When no damaging move has PP left it heals (or stops with `pp_empty`). `battles` goes up to 500, and `max_frames` (default 600000) is the frame budget for the whole grind. Encounter cells are grass, any floor in a cave or dungeon, or encounter water (`A.encounterCells`); with none here it travels to the nearest wild area. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25) it runs. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. Other `reason`s: `level_reached`, `battles_done`, `pp_empty`, `lost`, `no_area`, `max_frames`, `battle_needs_you`, `time_budget`, `stuck` (a script won't let go after 6 tries), and `choice` / `screen` when something asks a question with no safe answer (`dialogue`, `screen` say what). Text on the way (an Egg hatching, a phone call) is read with `advance_dialogue`'s safe defaults (no nickname), so it never waits on a prompt. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
 
 ### `debug_party`
 
-Dev/test only, like `debug_teleport`: `{"cmd":"debug_party","slot":1,"hp":8,"status":"poison","pp":[0]}` sets a party Pokémon's HP, status (`none` clears it) and PP (a number for every move, or a list per slot) to set up a test.
+Dev/test only, like `debug_teleport`: `{"cmd":"debug_party","slot":1,"hp":8,"status":"poison","pp":[0]}` sets a party Pokémon's HP, status (`none` clears it) and PP (a number for every move, or a list per slot) to set up a test. `"hatch": true` makes the Egg in `slot` hatch on the next step (one egg cycle left, the step counter one short of `Breeding.EGG_STEP_PHASE`).
+
+### `debug_map`
+
+Dev aid: the current map as text rows, one character a cell: `@` you, `.` floor, `~` water, `#` wall, `W` warp, `B` boulder, `N` person, `?` anything else (its collision byte in `other`).
+
+### `grant_audit`
+
+Dev aid: `{grants, unmapped}`. `grants` is one row per grant the logic's key areas give (`grant`, `key_area`, `read_as`: the flag, badge, item or manual step the bridge reads it from); `unmapped` lists the ones it can't read. Live with logic 2026-11-29.5: `unmapped: []`.
+
+### `league_next`
+
+In the Indigo Plateau, from the Pokemon Center 1F on: walk through the Elite Four rooms (WILLS, KOGAS, BRUNOS, KARENS, LANCES; beaten by `EVENT_BEAT_ELITE_4_*` / `EVENT_BEAT_CHAMPION_LANCE`) to the first member not beaten, and talk to them. `reason` is `battle` (the battle started; fight it), `champion` (Lance is beaten too: the league is done), `choice`, `entry_failed`, `exit_failed` or `stopped`; `league` lists `{room, beaten}`. Rooms already beaten are walked through to their far door.
+
+### `pc_deposit`, `pc_withdraw`, `pc_box`
+
+At a Pokemon Center (any map with a nurse) or in your bedroom: `{"cmd":"pc_deposit","slot":2}`, `{"cmd":"pc_withdraw","slot":1,"box":1}`, `{"cmd":"pc_box"}`. They call `src.core.gen2.Boxes` (`canDeposit`/`deposit`, `canWithdraw`/`withdraw`) on the save directly, with the PC's own refusals (your last healthy Pokémon, a full box or party, mail), rather than driving Bill's PC menus. `box` defaults to the current box.
 
 ### `debug_screen`
 
@@ -501,6 +532,8 @@ An optional `path` writes the PNG there instead. The default directory is `<save
 ```
 
 A checkpoint is the ordinary save file under another name: `Game2:snapshotSave`, written with `SaveSerializer`, and loaded through `Game2:continueGame`, which is CONTINUE. It holds position, party, bag, flags, map scenes and `modData`, so it also holds the mod's state.
+
+Strength boulders aren't part of the engine's save either (only object visibility is), so a reload puts every boulder back at its start. The bridge records the current map's moved boulders (start cell and cell now) in the checkpoint (`bridgeBoulders`) and moves them back after `checkpoint_load` (`NPC:placeAt`); the reply says `boulders_restored`. Only the map you saved on is kept; boulders on other maps reset when you enter them, as in the game. Checkpoints saved before this have nothing to restore.
 
 A running script, text box or battle isn't part of a save. `checkpoint_save` refuses while `busy` unless you pass `"force": true`, and a forced save reloads with that conversation gone. Names are 1–64 characters of `[A-Za-z0-9_-]`. Checkpoints live in the identity's save directory, so they survive restarts.
 
@@ -557,7 +590,7 @@ Recheck these when the engine updates. All except the first two and the last are
 | `options.lua` keys `modOptions`, `modsByVersion`; `tools/driver_preflight.lua` | `src/core/SaveData.lua`, `src/mods/Loader.lua` `_loadState` | `run.sh`, `preset.lua` |
 | `BattleState:{chooseMenu, chooseMove, useItem}` and the fields `phase, message, typedText, typer, anim, hpAnim, slideFrame, winSliding, trainerSlide, backpicSlide, faintSlide, captureFade, waitSfx, messageDelay, messageTimer, pendingLearn, forgetIndex`; yes/no index fields `nicknameIndex, shiftIndex, nextMonIndex, forgetChoice`; `BattleAnimView.SLIDE_FRAMES` | `src/ui/gen2/BattleState.lua` | battle commands, `waiting_for` |
 | `Battle.outcome` (`win, lose, run, caught, fled, draw`) | `src/battle/gen2/Battle.lua` | battle `outcome` |
-| `PartyMenu.{onChoose, onCancel, party, prompt, index, itemResult, submenu}` | `src/ui/gen2/PartyMenu.lua` | switch, item targets, forced switch |
+| `PartyMenu.{onChoose, onCancel, party, prompt, index, itemResult, submenu}`; `prompt` holds the string key (`WhichPKMNString` on the forced list) | `src/ui/gen2/PartyMenu.lua` | switch, item targets, forced switch (`on_faint: "stop"`) |
 | `EvolutionAnim.phase` | `src/ui/gen2/EvolutionAnim.lua` | evolution waits |
 | the `Gen2BattleTransition` screen (`src.ui.gen2.BattleTransition`) | `src/world/gen2/World.lua` `pushBattleTransition` | encounter detection |
 | `MartMenu.{phase, entries, index, qty, qtyMax, qtyItem, message, confirm, topIndex, martType}` | `src/ui/gen2/MartMenu.lua` | `buy`, mart `screen` |
@@ -572,7 +605,12 @@ Recheck these when the engine updates. All except the first two and the last are
 | `UnownPuzzle.{pieces, cursor, holding, held, solved, waiting, puzzle}`, `UnownPuzzle.moveCursor`, `UnownPuzzle.SOLVED` | `src/ui/gen2/UnownPuzzle.lua` | puzzle `screen`, `solve_puzzle` |
 | `World:partyMoveUser`, `World:useFieldMove` (queued; its text opens a few frames later), `FieldMoves.hasBadge/BADGE`, `Permissions.isWater`, `World.playerState` | `src/world/gen2/World.lua`, `FieldMoves.lua` | surfing, STRENGTH |
 | `Game2:learnMoveOn`, `Game2:consumeItem`, species `tmhm`, item `teaches`, `MoveDeleter.row` | `src/core/Game2.lua`, `src/ui/gen2/MoveDeleter.lua` | `teach` |
-| boulder objects (`SPRITE_BOULDER`, `eventFlag`), pit collision 0x60/0x68 | map objects, `Permissions` | boulder `solve_puzzle` |
+| boulder objects (`SPRITE_BOULDER`, `eventFlag`, `def.x/def.y` start cell, `cellX/cellY`, `NPC:placeAt`), pit collision 0x60/0x68 | map objects, `Permissions`, `src/world/gen2/Npc.lua` | boulder `solve_puzzle`, checkpoint boulders |
+| `mod/logic/manual.lua` `Manual.boulders(world, map)` (`kind` hole/path, `hole`, `done`); `catalog.pocketMaps` | this repo | boulder holes, `manual_step` on boulder maps, pocket-room exits |
+| `ScriptMenu` (`items`, `finish(index)`) | `src/ui/gen2/ScriptMenu.lua`, `World:openScriptMenu` | `menu`, script-menu `answers` |
+| `EggHatchAnim` (timed, no input); `Breeding.{isEgg, EGG_STEP_PHASE, STEP_CYCLE}`, `mon.eggSteps`, `save.stepCount` | `src/ui/gen2/EggHatchAnim.lua`, `src/core/gen2/Breeding.lua` | hatch waits, `debug_party` `hatch` |
+| `Boxes.{canDeposit, deposit, canWithdraw, withdraw}`, `save.currentBox` | `src/core/gen2/Boxes.lua` | `pc_*` |
+| mod `exports.completed`; `Completion.evaluate(getFlag, scope, stored)` | the mod, `mod/logic/completion.lua` | sticky `progress` |
 | `mod/logic/ice.lua` `Ice.route`, catalog `BLACKTHORN_BOULDER_n` / `ICE_PATH_BOULDER_n` key areas | this repo | ice walks, boulder planning |
 | `vm.curPhoneCaller` (the call script), the `CallerBox` screen | `src/world/gen2/World.lua` `receivePhoneCall`, `src/ui/gen2/CallerBox.lua` | phone calls |
 | `ElevatorMenu.{floors, floorNames, index, origin}`, `ElevatorMenu.floorName`; the cars' panel (3,0) and door (1,3) | `src/ui/gen2/ElevatorMenu.lua`, `World:openElevator` | `ride_elevator`, elevator `screen` |
@@ -593,4 +631,8 @@ Recheck these when the engine updates. All except the first two and the last are
 - **A catalog change reshuffles existing seeds.** The layout is a function of the logic's catalog as well as the seed. A save keeps its seed, not its layout, so checkpoints taken under an older catalog play a different door layout. Tests should not hard-code doors (the play smoke picks its targets with `route_to`).
 - **The logic ignores standing objects.** For example, Route 30's battle demo (`EVENT_ROUTE_30_BATTLE`, objects at (5,24)–(5,26)) seals the only west corridor. `route_to` may then plan a hop that `walk_to` can't make; `travel_to` reports `no_path` with a note.
 - **The starter's picture is not a screen.** It is a world `waitbutton` under `pokepic` with nothing on the stack and no text box; `brief.picture` shows it.
+- **A reload resets Strength boulders.** The engine save keeps object visibility, not positions; the bridge keeps the saved map's moved boulders itself (see checkpoints).
+- **A stone table matches one boulder to one hole.** On Ice Path B1F a boulder pushed onto another boulder's hole doesn't fall and blocks it, so a greedy any-pit search strands boulder 1. The solver takes each boulder's hole from `Manual.boulders`.
+- **CPU-bound searches starve the budget.** The driver can only check the wall clock when it yields; a long Lua search inside one frame froze the game for minutes before the boulder search learned to yield every 100 positions.
+- **The logic thinks Route 32's (19,8) is open.** The Cooltrainer there (`SPRITE_COOLTRAINER_M`, always present) and the coord scene at (18,8) seal the southbound passage until ROUTE32_OPEN; the bridge's ROUTE32_OPEN flag (`EVENT_GOT_TOGEPI_EGG_FROM_ELMS_AIDE`) is right, and a walk there is turned back by the scene (`scene_loop` in `travel_to`).
 - **Stairs walk you one cell.** After a warp the engine steps the player off the stairs a few frames after the map load. `walk_to` waits for 12 calm frames before it reports.

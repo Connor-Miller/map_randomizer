@@ -11,7 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { BridgeClient, BridgeError } from "../src/bridge.ts";
 import { runArgs } from "../src/game.ts";
-import { createServer, Session } from "../src/server.ts";
+import { budgetFor, createServer, Session } from "../src/server.ts";
 
 // 1x1 PNG
 const PNG = Buffer.from(
@@ -55,6 +55,13 @@ function answer(req: Req): Record<string, unknown> {
     case "take_warp":
     case "route_to":
     case "travel_to":
+    case "advance_dialogue":
+    case "league_next":
+    case "pc_deposit":
+    case "pc_withdraw":
+    case "pc_box":
+    case "grant_audit":
+    case "debug_map":
       return { ok: true, result: { echo: req.cmd } };
     default:
       return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
@@ -306,4 +313,37 @@ test("MCP teach, avoid, grind max_frames and learn as a string", async () => {
   const learn = (tools.find((t) => t.name === "fight")!.inputSchema as { properties: Record<string, unknown> }).properties.learn;
   assert.ok(!JSON.stringify(learn).includes("const"), "no JSON Schema const in learn");
   await client.close();
+});
+
+test("MCP round 6: on_faint stop, league and PC tools, menu answers, hatch, budget_s", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "fight", arguments: { repeat: true, on_faint: "stop" } });
+  assert.equal(seen.at(-1)!.on_faint, "stop");
+  // every request carries a wall-clock budget under the tool's own timeout
+  const budget = seen.at(-1)!.budget_s as number;
+  assert.ok(budget > 0 && budget < 900, `budget_s ${budget}`);
+  const bad = await client.callTool({ name: "fight", arguments: { on_faint: "pray" } });
+  assert.ok(bad.isError);
+  await client.callTool({ name: "advance_dialogue", arguments: { answers: ["SODA POP", 4, "no"] } });
+  assert.deepEqual(seen.at(-1)!.answers, ["SODA POP", 4, "no"]);
+  await client.callTool({ name: "talk_to", arguments: { x: 9, y: 1, answers: ["CANCEL"] } });
+  assert.deepEqual(seen.at(-1)!.answers, ["CANCEL"]);
+  await client.callTool({ name: "debug_party", arguments: { slot: 3, hatch: true } });
+  assert.deepEqual([seen.at(-1)!.slot, seen.at(-1)!.hatch], [3, true]);
+  for (const [name, args] of [["league_next", {}], ["pc_deposit", { slot: 2 }], ["pc_withdraw", { slot: 1, box: 2 }],
+    ["pc_box", { box: 1 }], ["grant_audit", {}], ["debug_map", {}]] as const) {
+    const r = await client.callTool({ name, arguments: args });
+    assert.ok(!r.isError, `${name} failed`);
+    assert.equal(seen.at(-1)!.cmd, name);
+    for (const [k, v] of Object.entries(args)) assert.equal(seen.at(-1)![k], v);
+  }
+  const noSlot = await client.callTool({ name: "pc_deposit", arguments: {} });
+  assert.ok(noSlot.isError);
+  await client.close();
+});
+
+test("budgetFor leaves headroom under the tool timeout", () => {
+  assert.equal(budgetFor(30_000), 20);
+  assert.equal(budgetFor(900_000), 855);
+  assert.equal(budgetFor(10_000), 5);
 });
