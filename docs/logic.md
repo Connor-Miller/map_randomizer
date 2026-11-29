@@ -32,7 +32,7 @@ side-wall fix on):
 
 | Cell | Class | Notes |
 |---|---|---|
-| `LAND` permission | land | ledges hop two cells in their direction; ice slides until a step is refused |
+| `LAND` permission | land | ledges hop two cells in their direction; ice slides until non-ice floor, a refused step, or a warp tile (which fires) |
 | warp collision with a `warp_event` (door, stairs, cave, ladder, pit, panel) | hole | stepping on it leaves the map |
 | carpet with a `warp_event` | land | warps on a press, so it belongs to its region |
 | `warp_event` on plain floor | land | arrival-only: `CheckWarpTile` never fires there |
@@ -49,6 +49,11 @@ or an obstacle id. Ledge drops and currents are free one-way edges. Entering
 behind a guard (a staircase whose forced step lands on him) cannot walk past.
 
 On maps with ice, every object is a wall: trainers and Pryce stop a slide.
+`catalog.iceStoppers` are the exception (Ice Path B2F's boulders, there only
+once pushed down from B1F). A slide that meets one branches into "stops in
+front" (needs the boulder) and "slides through" (`{ none = ... }`) (ADR 0011).
+`logic/ice.lua` (`Ice.moves`, `Ice.route`) gives drivers the same moves press
+by press.
 
 **Flash is ignored**: dark caves are treated as walkable. On the cart Flash
 only widens the view in a dark cave; it never gates a step.
@@ -110,7 +115,7 @@ Each entry names the script it models.
   `close` patches lock a block until something happens (the basement door, the
   Burned Tower hole, the Tin Tower stairs, the Route 19 rocks), or lock it for
   good (Celadon's roof stairs).
-- **key areas** (63): every gym leader, HM and key-item giver, and story event
+- **key areas** (70): every gym leader, HM and key-item giver, and story event
   on the way to Red, Johto and Kanto. Tin Tower's Suicune is not one: the
   Rainbow Wing needs the Elite Four and all three beasts owned, so the logic
   never grants it and the 1F stairs stay closed (ADR 0010). Each names its map and NPC cell and what
@@ -185,9 +190,11 @@ by block and by the callback it sits in.
   - the Goldenrod switch shutters (`changeugdoor`): `ug_shutter_*`;
   - Dept. Store B1F's weekday box layouts, kept closed (conservative).
 - **Irrelevant:** the Dept. Store Roof's sale boxes (one warp).
-- **`MAPCALLBACK_CMDQUEUE` stone tables:** Blackthorn Gym 2F (its 1F bridges are
-  patches). Ice Path B1F drops boulders onto B2F, where they become fixed slide
-  stoppers; they are still modelled as Strength boulders, an approximation.
+- **`MAPCALLBACK_CMDQUEUE` stone tables:** a boulder pushed down a hole is a
+  key area at the boulder (Strength) that grants the floor below. Blackthorn
+  Gym 2F's three become `BLACKTHORN_BOULDER_<n>` (the 1F bridges' patches),
+  and Ice Path B1F's four become `ICE_PATH_BOULDER_<n>` (B2F's ice stoppers;
+  ADR 0011).
 
 `logic/manual.lua` names the steps the logic treats as free but a driver cannot
 walk: key areas with `manual = true`.
@@ -313,13 +320,14 @@ each is possible. In game, the start menu's GOALS row shows the counts.
 3. **HM users** are modelled (catch.lua). Levelling a starter to evolve it is
    assumed, and so is teaching the HM.
 4. **Puzzles assumed solvable once inside.** These are reduced to "reach it and
-   have the HM": the Blackthorn Gym 2F boulders (Strength), the Ice Path and
-   other boulder pushes (a boulder cell needs Strength), the Goldenrod
+   have the HM": a boulder pushed down a hole (the key area at the boulder
+   needs Strength), other boulder pushes (a boulder cell needs Strength), the Goldenrod
    underground switch puzzle (reaching the switches opens every shutter), the
    Rocket Base electrodes, the Ilex Farfetch'd herding, the Kimono Girls, and
    the Dragon Shrine quiz.
-5. **Ice**: item balls on ice maps are treated as walls (they stop a slide until
-   picked up).
+5. **Ice**: item balls on ice maps are treated as walls, though they stop a
+   slide only until picked up. That changes no warp-to-warp reach on any ice
+   map (ADR 0011).
 6. **Time and weekdays are ignored**: the S.S. Aqua schedule, weekday NPCs and the
    Bug Contest. The player is assumed able to wait.
 7. **Ecruteak Gym** is closed (row 16 across the entrance) until the beasts run.

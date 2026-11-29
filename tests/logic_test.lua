@@ -445,6 +445,64 @@ do
   check(same, "Eusine's passage is one region in the logic (talking clears it)")
 end
 
+-- ------------------------------------------------------------ ice
+section("ice")
+do
+  local Ice = require("logic.ice")
+  local w = Seed.world(maps, tilesets, Cache.worldData())
+  local iceMaps = table.concat(Ice.maps(w), ",")
+  check(iceMaps == "ICE_PATH_1F,ICE_PATH_B1F,ICE_PATH_B2F_BLACKTHORN_SIDE,ICE_PATH_B2F_MAHOGANY_SIDE,MAHOGANY_GYM",
+    "the ice maps are Ice Path's four floors and Mahogany Gym (" .. iceMaps .. ")")
+  local M = "ICE_PATH_B2F_MAHOGANY_SIDE"
+  local all = { ICE_PATH_BOULDER_1 = true, ICE_PATH_BOULDER_2 = true, ICE_PATH_BOULDER_3 = true, ICE_PATH_BOULDER_4 = true }
+  -- the segment 4 gap: from the B1F ladder (17,1) the way down (9,11) needs
+  -- all four boulders pushed down from B1F
+  check(Ice.route(w, M, { x = 17, y = 2 }, { warp = 2 }, {}) == nil, "B2F Mahogany side: no boulders, no slide to (9,11)")
+  local path = Ice.route(w, M, { x = 17, y = 2 }, { warp = 2 }, all)
+  check(path ~= nil and #path > 0, "B2F Mahogany side: with the four boulders down, (17,2) slides to (9,11) in " ..
+    tostring(path and #path) .. " presses (" .. table.concat(path or {}, ",") .. ")")
+  -- the stopper cell: with boulder 1 down a slide stops in front of (11,3)
+  local stops, passes = false, false
+  for _, m in ipairs(Ice.moves(w, M, 11, 1)) do
+    if m.dir == "down" then
+      if Req.show(m.req or "-") == "ICE_PATH_BOULDER_1" and m.x == 11 and m.y == 2 then stops = true end
+      if type(m.req) == "table" and m.req.none == "ICE_PATH_BOULDER_1" then passes = true end
+    end
+  end
+  check(stops and passes, "a slide down onto (11,3) stops at (11,2) with boulder 1 down, slides on without it")
+  -- the region graph agrees: from (17,2) the exit to (9,11) needs every boulder
+  local adj = {}
+  for _, e in ipairs(w.edges) do adj[e.from] = adj[e.from] or {}; table.insert(adj[e.from], e) end
+  local function exitReached(has)
+    local seen, q, h = {}, {}, 1
+    for _, n in ipairs(w.nodesAt(M, 17, 2)) do seen[n] = true; q[#q + 1] = n end
+    while h <= #q do
+      local n = q[h]; h = h + 1
+      for _, e in ipairs(adj[n] or {}) do
+        if w.nodes[e.to].map == M and not seen[e.to] and Req.eval(e.req, has) then seen[e.to] = true; q[#q + 1] = e.to end
+      end
+    end
+    for _, r in ipairs(w.info[M].exits[2]) do if seen[w.nodeOf[M][r]] then return true end end
+    return false
+  end
+  check(not exitReached({}) and exitReached(all), "the logic's B2F edges need the boulders too")
+  -- the boulders on B2F are not Strength boulders any more
+  for _, g in ipairs(w.cellGates[M] or {}) do
+    check(not g.id:find("^boulder:"), "B2F's fallen boulders are not pushable obstacles (" .. g.id .. ")")
+  end
+  -- script hops carry the cell they start from (the Indigo Teleport Guy)
+  local hop
+  for _, e in ipairs(w.edges) do if e.kind == "script" and e.note == "INDIGO_TELEPORT" then hop = e end end
+  check(hop and hop.at and hop.at.x == 1 and hop.at.y == 9 and hop.land.x == 13 and hop.land.y == 6,
+    "the Indigo teleport hop starts at the Teleport Guy (1,9) and lands at New Bark (13,6)")
+  -- Blackthorn Gym's bridges wait for their own 2F boulder
+  for _, p in ipairs(w.catalog.patches) do
+    if p.id:find("^blackthorn_boulder_") then
+      check(p.req == "BLACKTHORN_BOULDER_" .. p.id:match("(%d)$"), p.id .. " needs its 2F boulder pushed")
+    end
+  end
+end
+
 -- ------------------------------------------------------------ safe Centers
 section("safe respawns")
 do

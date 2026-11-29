@@ -35,3 +35,9 @@ A catalog fix (the Ruins chambers, ADR 0009) changed the layout johto seed 12345
 - **Old saves** that stored only a seed and scope are rebuilt once from those, and their layout is then stored.
 - `exports.layoutSource` is `"save"` or `"built"`.
 - **Consequence:** a playthrough keeps the layout it started with, including any logic bug a later build fixes. Starting a new game picks up the fix.
+
+## Amendment (2026-11-29): re-read on every save load
+
+- **The bug:** the mod cached the layout it built at boot, keyed by seed and scope. After CONTINUE (or a bridge checkpoint) the engine points `mod.save` at the loaded save's `modData` (`Game2:adoptSave`), but the cache key often matched. So the loaded save's stored layout was ignored until a reboot, and `exports.layoutSource` stayed `"built"`. After a mod update that changes layouts, a loaded playthrough would have been routed by the new build's layout.
+- **The fix:** on `save.loaded` (CONTINUE, emitted by `Game2:continueGame` after the adopt) and `save.created` (NEW GAME), the mod drops its cached layout and safe Centers and builds again from the save. That means the stored layout (`"save"`), or a fresh one stored at once in a new save.
+- The bridge's checkpoint load already calls `Game2:continueGame`, the same path, so it needs no change. In game, `checkpoint_load j12345d-33` now reports `layout_source: "save"` with the save's own `logic_version` 2026-11-29.5.

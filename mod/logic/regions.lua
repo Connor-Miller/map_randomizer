@@ -52,9 +52,18 @@ local KIND = { land = "land", water = "water", whirl = "water", fall = "water",
 
 -- `solids` is an optional list of { x, y } cells that are walls for this
 -- build (objects on ice maps: a trainer stops a slide).
-function Regions.build(def, tileset, obstacles, solids)
+-- `stoppers` is an optional list of { x, y, present = "+NAME" | "-NAME" }:
+-- objects on ice that are there only some of the time (Ice Path B2F's
+-- boulders, there once pushed down from B1F: "+ICE_PATH_BOULDER_1"). A move
+-- that meets one branches: it stops in front of it ("present" holds) or slides
+-- on through ("present" fails). The tag of such a move is
+-- "cond:<c1>&<c2>..." with each c "+NAME" (needs NAME) or "-NAME" (needs not
+-- NAME); logic/world.lua turns it into a requirement.
+function Regions.build(def, tileset, obstacles, solids, stoppers)
   local W, H, coll = makeGrid(def, tileset)
   local function key(x, y) return y * W + x + 1 end
+  local slide -- defined below, once the cell classes are known
+  local unpack = table.unpack or unpack
   local function inb(x, y) return x >= 0 and y >= 0 and x < W and y < H end
   local function collAt(x, y)
     if not inb(x, y) then return 0xff end
@@ -77,6 +86,11 @@ function Regions.build(def, tileset, obstacles, solids)
   for _, o in ipairs(solids or {}) do
     if inb(o.x, o.y) then solidAt[key(o.x, o.y)] = true end
   end
+  local stopAt = {}
+  for _, o in ipairs(stoppers or {}) do
+    if inb(o.x, o.y) then stopAt[key(o.x, o.y)] = o.present end
+  end
+  local function negate(c) return (c:sub(1, 1) == "+" and "-" or "+") .. c:sub(2) end
   -- class of a cell, or nil when it can never be stood on
   local class = {}
   for y = 0, H - 1 do
@@ -126,6 +140,45 @@ function Regions.build(def, tileset, obstacles, solids)
     return nil
   end
 
+  -- A slide that has just stepped onto ice at (nx, ny), moving `dir`: it
+  -- runs while the cell underfoot is ice and the next step is allowed,
+  -- ending on the first non-ice floor, in front of a wall or object, or in a
+  -- warp tile (the step fires it, as on the cart). A stopper on the way
+  -- branches (see Regions.build). Appends { tokey, tag } or
+  -- { warp = i, tag } to `out`; `conds` are the conditions so far.
+  local slideWarps = {}
+  local function tagOf(conds, base)
+    if #conds == 0 then return base end
+    return "cond:" .. table.concat(conds, "&")
+  end
+  slide = function(out, x0, y0, nx, ny, d, dir, conds, base)
+    while C.isIce(collAt(nx, ny)) do
+      local sx, sy = nx + d[1], ny + d[2]
+      if not C.stepPermitted(collAt, nx, ny, dir) then break end
+      local sk = key(sx, sy)
+      local scl = cls(sx, sy)
+      if stopAt[sk] and scl == "land" then
+        local here = { unpack(conds) }
+        here[#here + 1] = stopAt[sk]
+        out[#out + 1] = { key(nx, ny), tagOf(here, base), dir }
+        conds = { unpack(conds) }
+        conds[#conds + 1] = negate(stopAt[sk])
+        nx, ny = sx, sy
+      elseif scl == "land" then
+        nx, ny = sx, sy
+      elseif scl == "hole" and inb(sx, sy) then
+        local list = slideWarps[key(x0, y0)] or {}
+        slideWarps[key(x0, y0)] = list
+        list[#list + 1] = { x = sx, y = sy, tag = tagOf(conds, base), dir = dir }
+        return out
+      else
+        break
+      end
+    end
+    out[#out + 1] = { key(nx, ny), tagOf(conds, base), dir }
+    return out
+  end
+
   -- Out-edges of one cell: list of { tokey, tag|false }.
   local function stepsFrom(x, y)
     local out = {}
@@ -153,22 +206,21 @@ function Regions.build(def, tileset, obstacles, solids)
         -- must not walk through him
         if here == "obs" and tag == false then tag = "obs:" .. obsAt[key(x, y)] end
       end
-      if tag ~= nil then
+      if tag ~= nil and stopAt[key(nx, ny)] and tag == false then
+        -- a step into a cell where a stopper may stand: blocked while it is
+        -- there, a step onto ice (a slide) while it is not
+        local conds = { negate(stopAt[key(nx, ny)]) }
+        out = slide(out, x, y, nx, ny, d, dir, conds)
+      elseif tag ~= nil then
         -- ice: a step onto ice keeps sliding until the next step is refused
         if ncl == "land" and C.isIce(collAt(nx, ny)) then
-          while C.isIce(collAt(nx, ny)) do
-            local sx, sy = nx + d[1], ny + d[2]
-            if C.stepPermitted(collAt, nx, ny, dir) and cls(sx, sy) == "land" then
-              nx, ny = sx, sy
-            else
-              break
-            end
-          end
+          out = slide(out, x, y, nx, ny, d, dir, {}, tag)
+        else
+          out[#out + 1] = { key(nx, ny), tag, dir }
         end
-        out[#out + 1] = { key(nx, ny), tag }
       elseif hop and hop[dir] then
         local hx, hy = x + d[1] * 2, y + d[2] * 2
-        if cls(hx, hy) == "land" then out[#out + 1] = { key(hx, hy), false } end
+        if cls(hx, hy) == "land" then out[#out + 1] = { key(hx, hy), false, dir } end
       end
     end
     return out
@@ -311,6 +363,18 @@ function Regions.build(def, tileset, obstacles, solids)
         end
       end
     end
+    -- a slide that runs into the warp tile takes it too (no stopper on the
+    -- way; one with a stopper is left out, see slideWarps)
+    if fires[i] then
+      local extra = {}
+      for startKey, hits in pairs(slideWarps) do
+        for _, h in ipairs(hits) do
+          if h.x == w.x and h.y == w.y and not h.tag then extra[#extra + 1] = comp[startKey] end
+        end
+      end
+      table.sort(extra)
+      for _, r in ipairs(extra) do add(r) end
+    end
     exits[i] = list
     local alist, aset = {}, {}
     local function addA(r) if r and not aset[r] then aset[r] = true; alist[#alist + 1] = r end end
@@ -355,8 +419,35 @@ function Regions.build(def, tileset, obstacles, solids)
   local hasIce = false
   for k = 1, W * H do if C.isIce(coll[k]) then hasIce = true; break end end
 
+  -- Cell moves for drivers (logic/ice.lua): from (x, y), one press of each
+  -- direction ends where? { { dir, x, y, tag } } plus { dir, warp = i, tag }
+  -- for a slide that ends in a warp tile. tag: nil free, else as on edges.
+  local function movesFrom(x, y)
+    local k = inb(x, y) and key(x, y)
+    local out = {}
+    for _, e in ipairs(k and adj[k] or {}) do
+      local t = e[1] - 1
+      out[#out + 1] = { dir = e[3], x = t % W, y = math.floor(t / W), tag = e[2] or nil }
+    end
+    for _, h in ipairs(k and slideWarps[k] or {}) do
+      out[#out + 1] = { dir = h.dir, warp = warpAt[key(h.x, h.y)], x = h.x, y = h.y, tag = h.tag or nil }
+    end
+    -- a plain step onto a warp tile next to (x, y)
+    local here = k and class[k]
+    if here and here ~= "hole" then
+      for _, dir in ipairs(DIRS) do
+        local d = DELTA[dir]
+        local nx, ny = x + d[1], y + d[2]
+        if cls(nx, ny) == "hole" and C.stepPermitted(collAt, x, y, dir) then
+          out[#out + 1] = { dir = dir, warp = warpAt[key(nx, ny)], x = nx, y = ny }
+        end
+      end
+    end
+    return out
+  end
+
   return {
-    id = def.id, width = W, height = H, hasIce = hasIce,
+    id = def.id, width = W, height = H, hasIce = hasIce, movesFrom = movesFrom,
     regions = regions, edges = edges,
     exits = exits, arrivals = arrivals, fires = fires, exitGate = exitGate,
     borders = borders,

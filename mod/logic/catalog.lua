@@ -91,7 +91,10 @@ C.derived = {
 -- Objects read from the player's own map data.
 C.objectRules = {
   SPRITE_ROCK = { id = "rock", req = "ROCK_SMASH" },        -- SmashRockScript
-  SPRITE_BOULDER = { id = "boulder", req = "STRENGTH" },    -- StrengthBoulderScript
+  -- StrengthBoulderScript, on SPRITEMOVEDATA_STRENGTH_BOULDER ($19) objects
+  -- only: Ice Path B2F's fallen boulders are SPRITEMOVEDATA_STILL (see
+  -- iceStoppers)
+  SPRITE_BOULDER = { id = "boulder", req = "STRENGTH", movement = 0x19 },
 }
 
 -- Maps kept out of the shuffle pool (their doors stay vanilla).
@@ -255,11 +258,14 @@ C.patches = {
   -- TinTower1F.asm: stairs hidden until the Rainbow Wing
   { id = "tin_tower_stairs", map = "TIN_TOWER_1F", x = 10, y = 2, block = 0x09, mode = "close", req = "RAINBOW_WING" },
   -- BlackthornGym1F.asm BlackthornGym1FBouldersCallback: boulders pushed
-  -- down the 2F holes become the bridges to Clair (the 2F puzzle is assumed
-  -- solvable with Strength)
-  { id = "blackthorn_boulder_1", map = "BLACKTHORN_GYM_1F", x = 8, y = 2, block = 0x3b, mode = "open", req = "STRENGTH" },
-  { id = "blackthorn_boulder_2", map = "BLACKTHORN_GYM_1F", x = 2, y = 4, block = 0x3a, mode = "open", req = "STRENGTH" },
-  { id = "blackthorn_boulder_3", map = "BLACKTHORN_GYM_1F", x = 8, y = 6, block = 0x3b, mode = "open", req = "STRENGTH" },
+  -- down the 2F holes become the bridges to Clair. Each needs its own 2F
+  -- boulder pushed (BlackthornGym2F stonetable: BOULDER1 (8,2) -> hole 8,3 ->
+  -- bridge 8,2; BOULDER2 (2,3) -> hole 2,5 -> bridge 2,4; BOULDER3 (6,16) ->
+  -- hole 8,7 -> bridge 8,6), so the bridge waits for a BLACKTHORN_BOULDER_<n>
+  -- key area on 2F (the push itself is assumed solvable with Strength)
+  { id = "blackthorn_boulder_1", map = "BLACKTHORN_GYM_1F", x = 8, y = 2, block = 0x3b, mode = "open", req = "BLACKTHORN_BOULDER_1" },
+  { id = "blackthorn_boulder_2", map = "BLACKTHORN_GYM_1F", x = 2, y = 4, block = 0x3a, mode = "open", req = "BLACKTHORN_BOULDER_2" },
+  { id = "blackthorn_boulder_3", map = "BLACKTHORN_GYM_1F", x = 8, y = 6, block = 0x3b, mode = "open", req = "BLACKTHORN_BOULDER_3" },
   -- CeladonDeptStore6F.asm: rooftop stairs always walled off
   { id = "celadon_roof_stairs", map = "CELADON_DEPT_STORE_6F", x = 12, y = 0, block = 0x03, mode = "close" },
 }
@@ -384,6 +390,18 @@ C.keyAreas = {
   { id = "RISING", map = "DRAGON_SHRINE", x = 5, y = 1, req = "BEAT_CLAIR", grants = { "RISING" }, note = "DragonShrineTakeTestScript" },
   { id = "ELITE_FOUR", map = "WILLS_ROOM", x = 5, y = 7, req = "STARTER", grants = { "BEAT_ELITE_FOUR" } },
   { id = "SS_TICKET", map = "ELMS_LAB", x = 5, y = 2, req = "BEAT_ELITE_FOUR", grants = { "SS_TICKET" } },
+  -- Strength boulders that fall through a hole and change the floor below
+  -- (the push from where the boulder stands is assumed solvable)
+  { id = "BLACKTHORN_BOULDER_1", map = "BLACKTHORN_GYM_2F", x = 8, y = 2, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_1" } },
+  { id = "BLACKTHORN_BOULDER_2", map = "BLACKTHORN_GYM_2F", x = 2, y = 3, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_2" } },
+  { id = "BLACKTHORN_BOULDER_3", map = "BLACKTHORN_GYM_2F", x = 6, y = 16, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_3" } },
+  -- IcePathB1F.asm stonetable: boulder n on hole warp n+2 clears
+  -- EVENT_BOULDER_IN_ICE_PATH_<n>A, and that boulder appears on B2F's ice
+  -- (catalog.iceStoppers)
+  { id = "ICE_PATH_BOULDER_1", map = "ICE_PATH_B1F", x = 11, y = 7, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_1" } },
+  { id = "ICE_PATH_BOULDER_2", map = "ICE_PATH_B1F", x = 7, y = 8, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_2" } },
+  { id = "ICE_PATH_BOULDER_3", map = "ICE_PATH_B1F", x = 8, y = 9, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_3" } },
+  { id = "ICE_PATH_BOULDER_4", map = "ICE_PATH_B1F", x = 17, y = 7, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_4" } },
   -- Kanto
   { id = "POWER_PLANT", map = "POWER_PLANT", x = 14, y = 10, grants = { "MET_MANAGER" } },
   { id = "CERULEAN_GRUNT", map = "CERULEAN_GYM", x = 7, y = 13, req = "MET_MANAGER", grants = { "GRUNT_RAN" },
@@ -500,6 +518,19 @@ C.staticBattles = {
     flag = "EVENT_FOUGHT_LUGIA", label = "Lugia" },
   { id = "HO_OH", map = "TIN_TOWER_ROOF", x = 9, y = 5, species = "HO_OH", level = 60, escape = true,
     flag = "EVENT_FOUGHT_HO_OH", label = "Ho-Oh" },
+}
+
+-- Objects on ice that are there only some of the time
+-- (logic/regions.lua stoppers): a slide stops in front of one while it is
+-- there and runs on through its cell while it is not. present = "+NAME"
+-- (there while NAME is held) or "-NAME" (there until NAME is held).
+C.iceStoppers = {
+  -- IcePathB2FMahoganySide.asm: SPRITEMOVEDATA_STILL boulders, hidden until
+  -- the matching B1F boulder falls (EVENT_BOULDER_IN_ICE_PATH_<n>A)
+  { map = "ICE_PATH_B2F_MAHOGANY_SIDE", x = 11, y = 3, present = "+ICE_PATH_BOULDER_1" },
+  { map = "ICE_PATH_B2F_MAHOGANY_SIDE", x = 4, y = 7, present = "+ICE_PATH_BOULDER_2" },
+  { map = "ICE_PATH_B2F_MAHOGANY_SIDE", x = 3, y = 12, present = "+ICE_PATH_BOULDER_3" },
+  { map = "ICE_PATH_B2F_MAHOGANY_SIDE", x = 12, y = 13, present = "+ICE_PATH_BOULDER_4" },
 }
 
 -- People who stand in a one-cell passage until talked to. Talking is always

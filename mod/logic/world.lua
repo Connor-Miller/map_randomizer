@@ -109,9 +109,17 @@ function World.build(maps, tilesets, catalog, data, scope)
 
   -- rocks and boulders, read off the player's own object lists
   local spriteRule = catalog.objectRules or {}
+  -- a rule may name the movement it applies to (only Strength boulders are
+  -- SPRITEMOVEDATA_STRENGTH_BOULDER; Ice Path B2F's fallen boulders stand
+  -- still and cannot be pushed)
+  local function ruleFor(obj)
+    local rule = spriteRule[obj.sprite]
+    if rule and rule.movement and obj.movement ~= rule.movement then return nil end
+    return rule
+  end
   for _, mapId in ipairs(ids) do
     for i, obj in ipairs(maps[mapId].objects or {}) do
-      local rule = spriteRule[obj.sprite]
+      local rule = ruleFor(obj)
       if rule then
         addObstacle(mapId, obj.x, obj.y, ("%s:%s@%d,%d"):format(rule.id, mapId, obj.x, obj.y), rule.req)
       end
@@ -181,12 +189,22 @@ function World.build(maps, tilesets, catalog, data, scope)
     cellGates[mapId] = obstacles
     local built = Regions.build(def, tileset, obstacles)
     if built.hasIce then
-      -- on ice every object stops a slide, so objects are walls here
+      -- on ice every object stops a slide, so objects are walls here, except
+      -- the ones that come and go (catalog.iceStoppers)
+      local stoppers, isStopper = {}, {}
+      for _, st in ipairs(catalog.iceStoppers or {}) do
+        if st.map == mapId then
+          stoppers[#stoppers + 1] = { x = st.x, y = st.y, present = st.present }
+          isStopper[st.x .. "," .. st.y] = true
+        end
+      end
       local solids = {}
       for _, obj in ipairs(maps[mapId].objects or {}) do
-        if not spriteRule[obj.sprite] then solids[#solids + 1] = { x = obj.x, y = obj.y } end
+        if not ruleFor(obj) and not isStopper[obj.x .. "," .. obj.y] then
+          solids[#solids + 1] = { x = obj.x, y = obj.y }
+        end
       end
-      built = Regions.build(def, tileset, obstacles, solids)
+      built = Regions.build(def, tileset, obstacles, solids, stoppers)
     end
     info[mapId] = built
     info[mapId].def = def
@@ -212,10 +230,20 @@ function World.build(maps, tilesets, catalog, data, scope)
     if tag == nil then return nil end
     local id = tag:match("^obs:(.*)$")
     if id then return obstacleReq[id] end
+    local conds = tag:match("^cond:(.*)$")
+    if conds then
+      -- a move past ice stoppers (logic/regions.lua): +NAME needs NAME,
+      -- -NAME needs not NAME
+      local r = {}
+      for c in conds:gmatch("[^&]+") do
+        if c:sub(1, 1) == "+" then r[#r + 1] = c:sub(2) else r[#r + 1] = { none = c:sub(2) } end
+      end
+      return #r == 1 and r[1] or r
+    end
     return tag
   end
-  local function addEdge(a, b, r, kind, note)
-    edges[#edges + 1] = { from = a, to = b, req = r, kind = kind, note = note }
+  local function addEdge(a, b, r, kind, note, at, land)
+    edges[#edges + 1] = { from = a, to = b, req = r, kind = kind, note = note, at = at, land = land }
   end
 
   -- walk edges
@@ -342,8 +370,11 @@ function World.build(maps, tilesets, catalog, data, scope)
     local to = nodesAt(s.to.map, s.to.x, s.to.y)
     for _, a in ipairs(from) do
       for _, b in ipairs(to) do
-        addEdge(a, b, s.req, "script", s.id)
-        if s.twoWay then addEdge(b, a, s.req, "script", s.id) end
+        -- at: the cell the hop starts from (a person to talk to, a door);
+        -- land: where it puts the player
+        local at, land = { x = s.from.x, y = s.from.y }, { x = s.to.x, y = s.to.y }
+        addEdge(a, b, s.req, "script", s.id, at, land)
+        if s.twoWay then addEdge(b, a, s.req, "script", s.id, land, at) end
       end
     end
   end
@@ -435,7 +466,7 @@ function World.build(maps, tilesets, catalog, data, scope)
     derived = derived, derivedOrder = derivedOrder, learners = catch.learners,
     scope = scope, goal = scopeSpec.goal, outOfScope = outMaps,
     obstacleReq = obstacleReq, problems = problems, catalog = catalog,
-    nodesAt = nodesAt,
+    nodesAt = nodesAt, tagReq = tagReq,
   }
 end
 

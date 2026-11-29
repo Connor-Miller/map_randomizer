@@ -62,6 +62,16 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Ice is modelled as slides between stop cells, and a slide into a warp tile
+  fires it. Ice Path B2F's boulders stop slides only once pushed down from B1F
+  (they were Strength boulders standing there from the start), and Blackthorn
+  Gym's 1F bridges need their own 2F boulder pushed. `logic/ice.lua` gives
+  drivers moves and press routes. `LOGIC_VERSION` 2026-11-29.6 (ADR 0011).
+- A loaded save (CONTINUE, a bridge checkpoint) uses its own stored layout at
+  once; the layout cached at boot used to win until a restart. A new game
+  stores its layout immediately (ADR 0007 amendment).
+- Script hops (`kind = "script"` edges) carry `at` / `land` cells: the
+  Indigo teleporter starts at the Teleport Guy (1,9).
 - Whiteouts land only in a **safe** Pokémon Center: one the proof shows walks
   home without blacking out. Healing at a Center in an area cut off behind a
   one-way step no longer moves the landing there, which on johto 12345 could

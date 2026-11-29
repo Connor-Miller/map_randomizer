@@ -171,6 +171,30 @@ Runtime.call("warp.destination", warped, first3.destMap, 0, 0, { warp = first3, 
 check(loader3.exports.map_randomizer.layoutSource == "built" and loader3.modSave.map_randomizer.savedLayout ~= nil,
   "an old save (seed and scope only) is rebuilt once and its layout stored")
 
+-- CONTINUE (or a bridge checkpoint) after the boot built a layout: the engine
+-- swaps mod.save to the loaded save's modData (Game2:adoptSave) and emits
+-- save.loaded. The loaded save's stored layout must win over the cached one,
+-- even with the same seed and scope (a save from an older build).
+local d5, l5 = Seed.beatable(world, SEED + 5)
+local one5 = {}
+for a, b in pairs(l5) do if a < b then one5[a] = b end end
+loader3.modSave = { map_randomizer = { inputSeed = SEED, scope = "full",
+  savedLayout = { seed = SEED, derived = d5, scope = "full", logicVersion = "an-older-build", layout = one5 } } }
+Runtime.emit("save.loaded", { save = {} })
+local ex3 = loader3.exports.map_randomizer
+local matches = ex3.layout ~= nil
+for a, b in pairs(l5) do if ex3.layout[a] ~= b then matches = false end end
+check(ex3.layoutSource == "save" and ex3.seed == d5 and ex3.logicVersion == "an-older-build" and matches,
+  ("save.loaded: the loaded save's stored layout replaces the boot's (%s, %s)"):format(tostring(ex3.layoutSource),
+    tostring(ex3.logicVersion)))
+-- NEW GAME: an empty modData gets a layout of its own, stored at once
+loader3.modSave = {}
+loader3.modOptions.map_randomizer = { seed = SEED, scope = "full" }
+Runtime.emit("save.created", { save = {} })
+check(loader3.modSave.map_randomizer and loader3.modSave.map_randomizer.savedLayout
+  and loader3.modSave.map_randomizer.savedLayout.seed == SEED and ex3.layoutSource == "built",
+  "save.created: a new game stores its layout in its own save")
+
 if Loader.endSession then pcall(Loader.endSession) end
 print(failures == 0 and "engine_hook_test: all passed" or ("engine_hook_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)

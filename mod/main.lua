@@ -275,6 +275,22 @@ return function(mod)
     end
   end)
 
+  -- A save was adopted (CONTINUE, a bridge checkpoint, NEW GAME): the
+  -- engine has pointed mod.save at that save's modData (Game2:adoptSave), so
+  -- the layout cached for the boot (or for the previous save) may not be
+  -- this save's. Drop it and read the save's own: its stored layout if it
+  -- has one ("save"), else a new one, stored now (ADR 0007).
+  local function adoptSave(why)
+    state.layout, state.key, state.safeCenters = nil, nil, nil
+    exports.layoutWarning = nil
+    if state.data and not state.failed then
+      local ok, err = pcall(buildLayout)
+      if not ok then mod.log:warn("layout after %s failed: %s", why, tostring(err)) end
+    end
+  end
+  mod.events:on("save.loaded", function() adoptSave("save.loaded") end)
+  mod.events:on("save.created", function() adoptSave("save.created") end)
+
   -- Level scaling (logic/scaling.lua, ADR 0008). The option is read at every
   -- battle, so switching it only affects battles still to come.
   local Scaling = modRequire("logic.scaling")
