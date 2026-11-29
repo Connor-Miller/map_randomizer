@@ -9,7 +9,9 @@
 --                      one map are contracted into one edge labelled with the
 --                      first requirement on the way
 --   proof-<seed>.json  spheres, key areas with their first sphere, the layout,
---                      door counts, the stranded-region diagnostic
+--                      door counts, the anti-strand check (strandings = 0,
+--                      the forced moves and every one-way edge in use, all
+--                      covered by the region check), completion spheres
 --   proof-<seed>.html  self-contained SVG: one node per map, laid out in
 --                      columns by the sphere it is first reached in, door edges
 --                      between maps; open in any browser (no Graphviz needed)
@@ -22,6 +24,8 @@ local World = require("logic.world")
 local Logic = require("logic.logic")
 local Doors = require("logic.doors")
 local Req = require("logic.req")
+local Strand = require("logic.strand")
+local Completion = require("logic.completion")
 
 local input, vanilla, outDir
 local i = 1
@@ -37,11 +41,12 @@ input = input or (os.time() % 4294967296)
 outDir = outDir or (ROOT .. "/out")
 os.execute(("mkdir -p '%s'"):format(outDir))
 
-local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"))
+local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"), Cache.worldData())
 local derived, layout, result
 if vanilla then
   layout = World.vanillaLayout(world)
   result = Logic.run(world, layout)
+  result.strand = Strand.check(world, result)
   derived = "vanilla"
 else
   derived, layout, result = Seed.beatable(world, input)
@@ -99,8 +104,8 @@ do
 end
 local keyList = {}
 for _, k in ipairs(world.keyAreas) do
-  keyList[#keyList + 1] = { id = k.id, map = k.map, x = k.x, y = k.y, sphere = result.firstSphere[k.id],
-    requires = Req.show(k.req), grants = k.grants }
+  if not k.optional then keyList[#keyList + 1] = { id = k.id, map = k.map, x = k.x, y = k.y, sphere = result.firstSphere[k.id],
+    requires = Req.show(k.req), grants = k.grants } end
 end
 local sphereList = {}
 for idx, s in ipairs(result.spheres) do
@@ -113,7 +118,31 @@ local proof = {
   beatable = result.beatable, goal = world.catalog.goal, goalReached = result.goalReached,
   spheres = sphereList, keyAreas = keyList, layout = pairs_,
   doors = { total = counts.total, pairable = counts.pairable, fixed = counts.fixed, fixedByReason = fixedReasons },
-  strandedRegions = #Logic.stranded(world, result),
+  strandings = result.strand.strandings,
+  strandCheck = {
+    rule = "every reached region gets back to the start (walk, black out or fly) under the names any player there must hold; see logic/strand.lua",
+    regionsChecked = result.strand.checkedRegions,
+    forcedMoves = (function()
+      local out = {}
+      for _, f in ipairs(result.strand.forced) do
+        out[#out + 1] = { id = f.id, from = Strand.node(world, f.from), to = Strand.node(world, f.to), ok = f.ok }
+      end
+      return out
+    end)(),
+    failures = (function()
+      local out = {}
+      for _, f in ipairs(result.strand.failures) do out[#out + 1] = Strand.describe(world, f) end
+      return out
+    end)(),
+    oneWayEdges = (function()
+      local out = {}
+      for _, e in ipairs(Strand.oneWayEdges(world, result)) do
+        out[#out + 1] = { from = Strand.node(world, e.from), to = Strand.node(world, e.to), req = e.req, kind = e.kind, note = e.note }
+      end
+      return out
+    end)(),
+  },
+  completion = Completion.spheres(result),
   missing = result.missing,
 }
 local f = assert(io.open(outDir .. "/" .. name .. ".json", "w"))
@@ -132,10 +161,12 @@ for _, e in ipairs(world.edges) do
 end
 local keyAt = {}
 for _, k in ipairs(world.keyAreas) do
+  if k.optional then goto nextKey end
   for _, n in ipairs(k.nodes) do
     interesting[n] = true
     keyAt[n] = keyAt[n] and (keyAt[n] .. "\\n" .. k.id) or k.id
   end
+  ::nextKey::
 end
 for _, s in ipairs(world.start) do interesting[s] = true end
 
@@ -209,9 +240,11 @@ for n, s in pairs(result.nodeSphere) do
   if mapSphere[m] == nil or s < mapSphere[m] then mapSphere[m] = s end
 end
 for _, k in ipairs(world.keyAreas) do
+  if k.optional then goto skip end
   mapKeys[k.map] = mapKeys[k.map] or {}
   local l = mapKeys[k.map]
   l[#l + 1] = k.id .. (result.firstSphere[k.id] and (" (" .. result.firstSphere[k.id] .. ")") or " (-)")
+  ::skip::
 end
 local columns, maxRow = {}, 0
 local mapIds = {}
@@ -275,9 +308,10 @@ local html = {
   "<!doctype html><html><head><meta charset=\"utf-8\"><title>map_randomizer " .. esc(name) .. "</title>",
   "<style>body{font-family:Helvetica,Arial,sans-serif;margin:16px} .wrap{overflow:auto;border:1px solid #ccc}</style></head><body>",
   ("<h1>map_randomizer proof, seed %s</h1>"):format(esc(derived)),
-  ("<p>beatable: <b>%s</b>; goal %s reached: %s; %d spheres; %d of %d key areas; %d pairable doors (%d pairs), %d fixed; stranded regions (diagnostic): %d</p>")
+  ("<p>beatable: <b>%s</b>; goal %s reached: %s; %d spheres; %d of %d key areas; %d pairable doors (%d pairs), %d fixed; strandings: %d (%d one-way edges in use, all checked)</p>")
     :format(tostring(result.beatable), esc(world.catalog.goal), tostring(result.goalReached), #sphereList,
-      #keyList - #result.missing, #keyList, counts.pairable, counts.pairable / 2, counts.fixed, proof.strandedRegions),
+      #keyList - #result.missing, #keyList, counts.pairable, counts.pairable / 2, counts.fixed, proof.strandings,
+      #proof.strandCheck.oneWayEdges),
   "<ol start=\"0\">" .. table.concat(spheresHtml) .. "</ol>",
   "<p>Maps are placed in the column of the first sphere any of their regions is reached in; bold maps (*) hold key areas (hover for details). Red lines are paired doors.</p>",
   '<div class="wrap">' .. table.concat(svg, "\n") .. "</div>",
@@ -292,5 +326,6 @@ if os.execute("command -v dot >/dev/null 2>&1") == 0 or os.execute("command -v d
   rendered = os.execute(("dot -Tsvg '%s/%s.dot' -o '%s/%s.svg'"):format(outDir, name, outDir, name))
 end
 print(("wrote %s/%s.{json,dot,html}%s"):format(outDir, name, rendered and " and .svg" or " (no dot on PATH: HTML is the rendered view)"))
-print(("seed %s: beatable %s, %d spheres, %d/%d key areas, %d interesting regions in the DOT graph")
-  :format(tostring(derived), tostring(result.beatable), #sphereList, #keyList - #result.missing, #keyList, #ids))
+print(("seed %s: beatable %s, %d spheres, %d/%d key areas, strandings %d (%d one-way edges checked), %d interesting regions in the DOT graph")
+  :format(tostring(derived), tostring(result.beatable), #sphereList, #keyList - #result.missing, #keyList,
+    proof.strandings, #proof.strandCheck.oneWayEdges, #ids))

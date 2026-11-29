@@ -35,6 +35,60 @@ return function(mod)
   }
   mod.exports = exports
 
+  -- Completion (logic/completion.lua): the static list for the bridge, and a
+  -- GOALS row on the start menu that shows what is beaten so far.
+  local Completion = modRequire("logic.completion")
+  local list = {}
+  for i, item in ipairs(Completion.items) do
+    list[i] = { id = item.id, label = item.label, region = item.region, flag = item.flag, after = item.after }
+  end
+  exports.completion = list
+
+  local function progressText()
+    local function getFlag(name)
+      local value = mod.world and mod.world:getFlag(name)
+      return value == true
+    end
+    local r = Completion.evaluate(getFlag)
+    local by = { johto = { 0, 0 }, kanto = { 0, 0 }, league = { 0, 0 } }
+    local next1
+    for _, item in ipairs(r.items) do
+      local b = by[item.region]
+      b[2] = b[2] + 1
+      if item.done then b[1] = b[1] + 1 elseif not next1 then next1 = item.label end
+    end
+    -- the message window holds two 18-character lines per page
+    local text = ("GOALS %d/%d\nJOHTO %d/%d\fKANTO %d/%d\nLEAGUE %d/%d"):format(r.done, r.total,
+      by.johto[1], by.johto[2], by.kanto[1], by.kanto[2], by.league[1], by.league[2])
+    if r.complete then return text .. "\fRUN COMPLETE!" end
+    return text .. "\fNEXT: " .. next1:upper()
+  end
+
+  -- The start menu keeps the world busy, so the message window opens once
+  -- the menu closes (screen.popped); choosing GOALS arms it.
+  local pendingProgress = false
+  local function showProgress()
+    local ok, err = mod.world:queueScript({ { "text", progressText() } })
+    if ok then pendingProgress = false end
+    return ok, err
+  end
+  if mod:supports("hooks", "ui.start_menu.items") then
+    mod.hooks:wrap("ui.start_menu.items", function(next, game, items)
+      items = next(game, items)
+      items[#items + 1] = {
+        label = "GOALS",
+        onSelect = function()
+          pendingProgress = true
+          showProgress()
+        end,
+      }
+      return items
+    end)
+    mod.events:on("screen.popped", function()
+      if pendingProgress then showProgress() end
+    end)
+  end
+
   local state = { world = nil, layout = nil, input = nil, owners = nil, failed = nil }
 
   local function wantedInput()
@@ -48,7 +102,7 @@ return function(mod)
     return fresh
   end
 
-  local function buildWorld(maps, tilesets, source)
+  local function buildWorld(maps, tilesets, data, source)
     if state.world or state.failed then return state.world end
     if not (type(maps) == "table" and type(tilesets) == "table") then return nil end
     -- the requirements catalog is Crystal's; Gold and Silver have no Battle
@@ -60,7 +114,8 @@ return function(mod)
       return nil
     end
     local Seed = modRequire("logic.seed")
-    local ok, world = pcall(Seed.world, maps, tilesets)
+    data = type(data) == "table" and data or {}
+    local ok, world = pcall(Seed.world, maps, tilesets, { pokemon = data.pokemon, encounters = data.gen2Encounters })
     if not ok then
       state.failed = tostring(world)
       exports.status = "error: " .. state.failed
@@ -102,7 +157,7 @@ return function(mod)
   -- layout is built now too, so the exports are ready before the first warp
   mod.events:on("mods.loaded", function(payload)
     local data = payload and payload.data
-    if type(data) == "table" and buildWorld(data.gen2Maps, data.gen2Tilesets, "mods.loaded") then
+    if type(data) == "table" and buildWorld(data.gen2Maps, data.gen2Tilesets, data, "mods.loaded") then
       if math.floor(tonumber(mod.options:get("seed")) or 0) ~= 0 then buildLayout() end
     end
   end)
@@ -130,7 +185,7 @@ return function(mod)
   mod.hooks:wrap("warp.destination", function(next, destMapId, x, y, ctx)
     ctx = ctx or {}
     if not state.world then
-      buildWorld(ctx.maps, ctx.data and ctx.data.gen2Tilesets, "warp.destination")
+      buildWorld(ctx.maps, ctx.data and ctx.data.gen2Tilesets, ctx.data, "warp.destination")
     end
     local layout = state.world and buildLayout()
     local owner = layout and ctx.warp and ctx.maps and ownerOf(ctx.maps, ctx.warp)

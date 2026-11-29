@@ -13,12 +13,15 @@ A gen1recomp mod that randomizes where warps lead in the Gen 2 games (Gold, Silv
 - **Region**: a set of cells within one map that can all reach each other on foot. It's a node of the logic graph. Requirements on edges (HMs, badges, key items, story flags) gate moving between regions.
 - **Key area**: a region holding progression: a gym leader, an HM or key-item giver, a story event, or the goal. Every key area must be reachable in a beatable seed.
 - **Sphere**: one round of the reachability sweep. Sphere N is what becomes reachable after collecting everything reachable in spheres 0 to N−1.
-- **Beatable seed**: a seed whose sweep reaches every key area and the goal (`EVENT_BEAT_RED`). It's the only kind of seed the mod, the CLI or the AI layer expose.
+- **Beatable seed**: a seed whose sweep reaches every key area and the goal (Red: `EVENT_RED_IN_MT_SILVER` set after `EVENT_BEAT_ELITE_FOUR`; there is no `EVENT_BEAT_RED`), with no stranding. It's the only kind of seed the mod, the CLI or the AI layer expose.
 - **Pairable door / fixed door**: a pairable door is in the shuffle. A fixed door keeps its vanilla target, and the logic counts it as a fixed edge. The reasons for fixing one are 0xff return warps and the maps that depend on them, one-way pits, script-changed tiles, and excluded maps (docs/logic.md).
 - **Arrival tile**: where a door puts an arriving player: the warp tile its vanilla partner targets. The hook routes each door to its partner's arrival tile.
 - **Island**: what is connected without any pairable door, ignoring requirements. The shuffle grows one world out of islands.
 - **Requirements catalog**: `mod/logic/catalog.lua`, the hand-written gates (obstacles, changeblock patches, key areas, script edges) taken from pret/pokecrystal.
 - **Derived seed**: the seed `beatable(seed)` settles on, the first of seed, seed+k, seed+2k... whose layout passes the sweep. It reproduces its own layout.
+- **Stranding**: a region the sweep reaches from which a player could be stuck: they cannot get back to the start, whether by walking, blacking out or Fly, with the names anyone there must hold. A beatable seed has none (ADR 0006).
+- **HM user**: a party Pokémon that can learn a field move: every starter's family, or a catchable encounter. A field move needs the HM, the badge and an HM user.
+- **Completion**: beating all 16 gym leaders, the Elite Four, Champion Lance and Red, in any order. It is measured (`mod/logic/completion.lua`, the GOALS start-menu row), not gated by the logic.
 - **Bridge**: the dev-only driver that exposes the running game's state and actions over a local socket. The MCP server wraps it for AI agents.
 - **Checkpoint**: a named Gen 2 save that the bridge writes and restores. It's the ordinary save file under another name (SAVE and CONTINUE), so it holds position, party, flags and the mod's state, but not a running script or battle.
 - **Import**: the engine's one-time ROM decode into a private cache. Only canonical US ROMs pass the SHA-1 check.

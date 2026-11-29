@@ -168,6 +168,22 @@ On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps
 - `blocked`: the same cell refused three times. Comes with `blocker`.
 - `map_changed`, `timeout`.
 
+### `progress`
+
+The completion tracker (ADR 0006). A run is complete when all 16 gym leaders, the four Elite Four members, Champion Lance and Red are beaten (22 battles), in any order. The definition comes from `mod/logic/completion.lua`, the same file the mod uses. The bridge only reads the flags.
+
+```json
+{"cmd":"progress"}
+```
+
+```json
+{"done":3,"total":22,"complete":false,
+ "items":[{"id":"FALKNER","label":"Falkner","done":true}, "..."],
+ "unknown_flags":[]}
+```
+
+`unknown_flags` lists any flag name in the definition that this game's flag table doesn't know. It should always be empty.
+
 ### `debug_teleport`
 
 Dev/test only. It jumps to a cell through `World:warpToMapId`, the same path script `warp` uses, so it **bypasses** `warp.destination`. Use it to stand next to a door for a test. It never counts toward a proof run.

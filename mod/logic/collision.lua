@@ -105,6 +105,13 @@ local DELTA = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 
 Collision.DELTA = DELTA
 Collision.DIRS = { "up", "down", "left", "right" }
 
+-- The neighbour arm alone: does a side-wall tile `c` refuse a step toward it
+-- in direction `dir`? Used across a map connection, where the far tile
+-- belongs to the other map.
+function Collision.armBlocks(c, dir)
+  return isSide(c) and ARM[dir][c % 8] == true
+end
+
 -- GetMovementPermissions: may a step `dir` leave (x, y)?
 function Collision.stepPermitted(collAt, x, y, dir)
   local here = collAt(x, y)

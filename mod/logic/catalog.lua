@@ -28,17 +28,27 @@ C.start = { map = "PLAYERS_HOUSE_2F", x = 3, y = 3 }
 C.goal = "RED"
 C.badges = { johto = JOHTO, kanto = KANTO }
 
--- Field moves need the HM and the badge (gen1recomp FieldMoves.BADGE, from
--- the CheckBadge calls in engine/events/field_moves.asm). Rock Smash has no
--- badge check. Flash is not modelled as a requirement (see docs/logic.md).
+-- Field moves need the HM (or TM), the badge (gen1recomp FieldMoves.BADGE,
+-- from the CheckBadge calls in engine/events/field_moves.asm; Rock Smash has
+-- none) and a party Pokemon that can learn the move. logic/catch.lua turns
+-- each row into <NAME> = item + badge + HM_USER_<MOVE>, and HM_USER_<MOVE> into
+-- "every starter's family learns it" or CAN_CATCH + a reachable encounter of a
+-- species whose family learns it. Flash is not modelled (docs/logic.md).
+C.fieldMoves = {
+  CUT = { item = "HM_CUT", badge = "HIVE", move = "CUT" },
+  FLY = { item = "HM_FLY", badge = "STORM", move = "FLY" },
+  SURF = { item = "HM_SURF", badge = "FOG", move = "SURF" },
+  STRENGTH = { item = "HM_STRENGTH", badge = "PLAIN", move = "STRENGTH" },
+  WHIRLPOOL = { item = "HM_WHIRLPOOL", badge = "GLACIER", move = "WHIRLPOOL" },
+  WATERFALL = { item = "HM_WATERFALL", badge = "RISING", move = "WATERFALL" },
+  ROCK_SMASH = { item = "TM_ROCK_SMASH", move = "ROCK_SMASH" },
+}
+-- ElmsLab.asm: the three Poke Balls on the table
+C.starters = { "CYNDAQUIL", "TOTODILE", "CHIKORITA" }
+
 C.derived = {
-  CUT = { "HM_CUT", "HIVE" },
-  SURF = { "HM_SURF", "FOG" },
-  STRENGTH = { "HM_STRENGTH", "PLAIN" },
-  WHIRLPOOL = { "HM_WHIRLPOOL", "GLACIER" },
-  WATERFALL = { "HM_WATERFALL", "RISING" },
-  FLY = { "HM_FLY", "STORM" },
-  ROCK_SMASH = "TM_ROCK_SMASH",
+  -- Poke Balls (the aide's gift or a mart, BALLS) and a party to battle with
+  CAN_CATCH = { "BALLS", "STARTER" },
   -- MahoganyGymActivateRockets & co: the 7th Johto badge, in any order, runs
   -- RadioTowerRocketsScript (engine/events/std_scripts.asm)
   TAKEOVER = { count = JOHTO, n = 7 },
@@ -83,6 +93,19 @@ C.fixedDoors = {
   ["SAFFRON_MAGNET_TRAIN_STATION#3"] = "Magnet Train car", ["SAFFRON_MAGNET_TRAIN_STATION#4"] = "Magnet Train car",
 }
 
+-- Pocket rooms: entered through a fixed door and left the same way (the
+-- 0xff return warp, or a script that sends you back). They hold no key area,
+-- so the logic does not enter them: no edge in, and so no way to misuse the
+-- shared POKECENTER_2F as a teleport between Pokemon Centers. The S.S. Aqua's
+-- voyage is the SS_AQUA script edge, not the ship's rooms.
+C.pocketMaps = {
+  POKECENTER_2F = true, TRADE_CENTER = true, COLOSSEUM = true, TIME_CAPSULE = true,
+  MOBILE_TRADE_ROOM = true, MOBILE_BATTLE_ROOM = true,
+  BATTLE_TOWER_BATTLE_ROOM = true, BATTLE_TOWER_ELEVATOR = true, BATTLE_TOWER_HALLWAY = true,
+  FAST_SHIP_1F = true, FAST_SHIP_B1F = true, FAST_SHIP_CABINS_NNW_NNE_NE = true,
+  FAST_SHIP_CABINS_SE_SSE_CAPTAINS_CABIN = true, FAST_SHIP_CABINS_SW_SSW_NW = true,
+}
+
 -- Elevator cars: their 0xff door reaches every floor with a door into them.
 C.elevators = { "GOLDENROD_DEPT_STORE_ELEVATOR", "CELADON_DEPT_STORE_ELEVATOR" }
 
@@ -109,12 +132,19 @@ obstacle("ROUTE_32", { { 18, 8 } }, "ROUTE32_OPEN", "route32_cooltrainer")
 obstacle("AZALEA_TOWN", { { 31, 9 } }, "KURT_TALKED", "azalea_well_rocket")
 -- Route36.asm SudowoodoScript: checkitem SQUIRTBOTTLE
 obstacle("ROUTE_36", { { 35, 9 } }, "SQUIRTBOTTLE", "sudowoodo")
--- EcruteakGym.asm gramps (EVENT_ECRUTEAK_GYM_GRAMPS, set in BurnedTowerB1F)
-obstacle("ECRUTEAK_GYM", { { 4, 14 } }, "RELEASED_BEASTS", "ecruteak_gym_gramps")
+-- EcruteakGym.asm SCENE_ECRUTEAKGYM_FORCED_TO_LEAVE: until the beasts run
+-- (BurnedTowerB1F.asm), entering the gym sends you out (EcruteakGymClosed:
+-- warp ECRUTEAK_CITY, 6, 27; a forced edge below). The interior is closed.
+-- The gate is the whole row above the entrance mats: the gym floor has a
+-- way round the gramps, but the scene sends you out on entry.
+local gymRow = {}
+for x = 0, 9 do gymRow[#gymRow + 1] = { x, 16 } end
+obstacle("ECRUTEAK_GYM", gymRow, "RELEASED_BEASTS", "ecruteak_gym_closed")
 -- EcruteakTinTowerEntrance.asm: two sages until the Clear Bell rings
 obstacle("ECRUTEAK_TIN_TOWER_ENTRANCE", { { 4, 6 }, { 5, 6 }, { 4, 7 }, { 5, 7 } }, "CLEAR_BELL", "tin_tower_sages")
--- WiseTriosRoom.asm WiseTriosRoom_CannotEnterTinTowerScript
-obstacle("WISE_TRIOS_ROOM", { { 7, 4 } }, "CLEAR_BELL", "wise_trio")
+-- WiseTriosRoom.asm WiseTriosRoom_CannotEnterTinTowerScript turns you back
+-- from one tile of the two-tile city door (7,4); its other tile (7,5) always
+-- works, so it is not a gate.
 -- MahoganyTown.asm: the Rage Candy Bar merchant blocks Route 44 until the
 -- Radio Tower takeover (EVENT_MAHOGANY_TOWN_POKEFAN_M_BLOCKS_EAST)
 obstacle("MAHOGANY_TOWN", { { 19, 8 }, { 19, 9 } }, "TAKEOVER", "rage_candy_merchant")
@@ -206,7 +236,8 @@ C.keyAreas = {
   -- keeps you until you choose, so the starter is granted at the lab door
   { id = "STARTER", map = "ELMS_LAB", x = 4, y = 10, grants = { "STARTER" }, note = "ElmDirectionsScript: EVENT_GOT_A_POKEMON_FROM_ELM" },
   { id = "MR_POKEMON", map = "MR_POKEMONS_HOUSE", x = 6, y = 5, req = "STARTER", grants = { "MYSTERY_EGG", "POKEDEX" } },
-  { id = "ELM_EGG", map = "ELMS_LAB", x = 5, y = 2, req = "MYSTERY_EGG", grants = { "GAVE_EGG" }, note = "EVENT_GAVE_MYSTERY_EGG_TO_ELM" },
+  { id = "ELM_EGG", map = "ELMS_LAB", x = 5, y = 2, req = "MYSTERY_EGG", grants = { "GAVE_EGG", "BALLS" },
+    note = "EVENT_GAVE_MYSTERY_EGG_TO_ELM; then SCENE_ELMSLAB_AIDE_GIVES_POKE_BALLS (giveitem POKE_BALL, 5)" },
   { id = "FALKNER", map = "VIOLET_GYM", x = 5, y = 1, req = "STARTER", grants = { "ZEPHYR" } },
   { id = "VIOLET_AIDE", map = "VIOLET_POKECENTER_1F", x = 4, y = 3, req = "ZEPHYR", grants = { "ROUTE32_OPEN" },
     note = "Elm's aide (SPECIALCALL_ASSISTANT after Falkner) gives the Togepi egg; Route 32 scene changes" },
@@ -280,14 +311,58 @@ C.keyAreas = {
     note = "EVENT_RED_IN_MT_SILVER is cleared at the Hall of Fame" },
 }
 
--- Travel the warp hook never sees.
+-- Optional key areas: sources a player may use but never has to visit.
+-- Marts with any ball in stock (data/items/marts.asm), and the rods.
+local function optional(id, map, x, y, grants, r, note)
+  C.keyAreas[#C.keyAreas + 1] = { id = id, map = map, x = x, y = y, grants = grants, req = r,
+    optional = true, note = note }
+end
+-- CherrygroveMart.asm: MART_CHERRYGROVE_DEX (with balls) after EVENT_GAVE_MYSTERY_EGG_TO_ELM
+optional("MART_CHERRYGROVE", "CHERRYGROVE_MART", 1, 3, { "BALLS" }, "GAVE_EGG")
+-- MahoganyMart1F.asm: the Rocket shopkeeper sells MART_MAHOGANY_1 until Lance comes in
+optional("MART_MAHOGANY", "MAHOGANY_MART_1F", 4, 3, { "BALLS" }, { none = "HELP_LANCE" })
+for _, m in ipairs({ "VIOLET_MART", "AZALEA_MART", "ECRUTEAK_MART", "OLIVINE_MART", "BLACKTHORN_MART",
+    "CERULEAN_MART", "FUCHSIA_MART", "LAVENDER_MART", "PEWTER_MART", "SAFFRON_MART", "VERMILION_MART", "VIRIDIAN_MART" }) do
+  optional("MART_" .. m:gsub("_MART$", ""), m, 1, 3, { "BALLS" })
+end
+optional("MART_GOLDENROD_2F", "GOLDENROD_DEPT_STORE_2F", 13, 6, { "BALLS" }, nil, "Clerk2: MART_GOLDENROD_2F_2")
+optional("MART_CELADON_2F", "CELADON_DEPT_STORE_2F", 14, 5, { "BALLS" }, nil, "MART_CELADON_2F_2")
+optional("MART_INDIGO_PLATEAU", "INDIGO_PLATEAU_POKECENTER_1F", 11, 7, { "BALLS" })
+-- Route32Pokecenter1F.asm / OlivineGoodRodHouse.asm / Route12SuperRodHouse.asm
+optional("OLD_ROD", "ROUTE_32_POKECENTER_1F", 1, 4, { "OLD_ROD" })
+optional("GOOD_ROD", "OLIVINE_GOOD_ROD_HOUSE", 2, 3, { "GOOD_ROD" })
+optional("SUPER_ROD", "ROUTE_12_SUPER_ROD_HOUSE", 5, 3, { "SUPER_ROD" })
+
+-- Travel the warp hook never sees (script warps). The sweep may use these.
 C.scriptEdges = {
-  -- OlivinePort.asm / VermilionPort.asm: the S.S. Aqua, with the S.S. Ticket
-  { id = "SS_AQUA", from = { map = "OLIVINE_PORT", x = 7, y = 15 }, to = { map = "VERMILION_PORT", x = 7, y = 11 },
-    req = "SS_TICKET", twoWay = true },
+  -- OlivinePort.asm / VermilionPort.asm board with the S.S. Ticket;
+  -- FastShip1F.asm lands you at VERMILION_PORT 7,17 or OLIVINE_PORT 7,23
+  { id = "SS_AQUA_EAST", from = { map = "OLIVINE_PORT", x = 7, y = 15 }, to = { map = "VERMILION_PORT", x = 7, y = 17 },
+    req = "SS_TICKET" },
+  { id = "SS_AQUA_WEST", from = { map = "VERMILION_PORT", x = 7, y = 11 }, to = { map = "OLIVINE_PORT", x = 7, y = 23 },
+    req = "SS_TICKET" },
   -- GoldenrodMagnetTrainStation.asm / SaffronMagnetTrainStation.asm
   { id = "MAGNET_TRAIN", from = { map = "GOLDENROD_MAGNET_TRAIN_STATION", x = 11, y = 6 },
     to = { map = "SAFFRON_MAGNET_TRAIN_STATION", x = 11, y = 6 }, req = { "PASS", "POWER_RESTORED" }, twoWay = true },
+  -- IndigoPlateauPokecenter1F.asm TeleportGuyScript: warp NEW_BARK_TOWN, 13, 6
+  -- (EVENT_TELEPORT_GUY hides him at the Hall of Fame)
+  { id = "INDIGO_TELEPORT", from = { map = "INDIGO_PLATEAU_POKECENTER_1F", x = 1, y = 9 },
+    to = { map = "NEW_BARK_TOWN", x = 13, y = 6 }, req = { none = "BEAT_ELITE_FOUR" } },
+}
+
+-- Forced one-time moves (script warps the player does not choose). The sweep
+-- does not use them as travel; logic/strand.lua checks that their landing can
+-- walk back to the start.
+C.forcedEdges = {
+  -- SlowpokeWellB1F.asm TrainerGruntM1: Kurt carries you home after Proton
+  { id = "WELL_TO_KURT", from = { map = "SLOWPOKE_WELL_B1F", x = 5, y = 2 }, to = { map = "KURTS_HOUSE", x = 3, y = 3 },
+    req = "CLEARED_SLOWPOKE_WELL" },
+  -- EcruteakGym.asm EcruteakGymClosed, while the beasts are still in the tower
+  { id = "ECRUTEAK_GYM_CLOSED", from = { map = "ECRUTEAK_GYM", x = 3, y = 17 }, to = { map = "ECRUTEAK_CITY", x = 6, y = 27 },
+    req = { none = "RELEASED_BEASTS" } },
+  -- HallOfFame.asm: after the credits the game resumes at home
+  { id = "HALL_OF_FAME_HOME", from = { map = "WILLS_ROOM", x = 5, y = 7 }, to = { map = "PLAYERS_HOUSE_2F", x = 3, y = 3 },
+    req = "BEAT_ELITE_FOUR" },
 }
 
 return C

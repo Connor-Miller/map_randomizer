@@ -19,6 +19,8 @@ local req = ...
 if type(req) ~= "function" then req = require end
 local Regions = req("logic.regions")
 local Doors = req("logic.doors")
+local Collision = req("logic.collision")
+local Catch = req("logic.catch")
 
 local World = {}
 
@@ -46,7 +48,9 @@ local function sortedKeys(t)
   return out
 end
 
-function World.build(maps, tilesets, catalog)
+-- data: { pokemon = species table, encounters = encounter tables } (cache
+-- shapes; data.pokemon and data.gen2Encounters in the engine)
+function World.build(maps, tilesets, catalog, data)
   local ids = Doors.sortedIds(maps)
 
   -- catalog obstacles, object obstacles and patches, grouped by map
@@ -204,6 +208,8 @@ function World.build(maps, tilesets, catalog)
           if x >= 0 and y >= 0 and x < dest.width and y < dest.height then
             local cl = dest.classAt(x, y)
             local r = dest.regionOf(x, y)
+            -- the far tile's side-wall arm refuses the step (cliff tops)
+            if Collision.armBlocks(dest.collAt(x, y), dir) then cl = nil end
             if cl and cl ~= "hole" and r then
               local need
               local water = cl == "water" or cl == "current" or cl == "fall" or cl == "whirl"
@@ -256,8 +262,9 @@ function World.build(maps, tilesets, catalog)
   -- fixed warps (tile by tile: a fixed door keeps each tile's own target)
   local elevators = {}
   for _, e in ipairs(catalog.elevators or {}) do elevators[e] = true end
+  local pockets = catalog.pocketMaps or {}
   for _, d in ipairs(doors.list) do
-    if not d.pairable and not d.usesReturn then
+    if not d.pairable and not d.usesReturn and not pockets[d.destMap] and not pockets[d.map] then
       for _, t in ipairs(d.tiles) do
         local w = maps[d.map].warps[t]
         local list, gate = exitNodesOf(d.map, t)
@@ -304,6 +311,13 @@ function World.build(maps, tilesets, catalog)
     end
   end
 
+  -- forced moves (checked by logic/strand.lua, not travelled by the sweep)
+  local forced = {}
+  for _, f in ipairs(catalog.forcedEdges or {}) do
+    forced[#forced + 1] = { id = f.id, req = f.req, from = nodesAt(f.from.map, f.from.x, f.from.y),
+      to = nodesAt(f.to.map, f.to.x, f.to.y) }
+  end
+
   -- key areas
   local keyAreas, problems = {}, {}
   for _, k in ipairs(catalog.keyAreas or {}) do
@@ -317,19 +331,48 @@ function World.build(maps, tilesets, catalog)
     end
     if #list == 0 then problems[#problems + 1] = "key area " .. k.id .. " has no standing region" end
     keyAreas[#keyAreas + 1] = { id = k.id, map = k.map, x = k.x, y = k.y, nodes = list,
-      req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == catalog.goal }
+      req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == catalog.goal, optional = k.optional }
   end
+
+  -- encounter sources and the HM_USER rules (logic/catch.lua)
+  local catch = Catch.build(maps, info, nodeOf, data, catalog)
+  local wildNodes = {}
+  for _, src in ipairs(catch.sources) do
+    keyAreas[#keyAreas + 1] = src
+    -- grass, cave and surfing encounters need no item: a player with a
+    -- party can always lose one (logic/strand.lua, blackout)
+    if src.id:find("^GRASS:") or src.id:find("^WATER:") then
+      for _, n in ipairs(src.nodes) do wildNodes[n] = true end
+    end
+  end
+  local outdoorNodes = {}
+  for n, node in ipairs(nodes) do
+    local env = maps[node.map].environment
+    if env == "ROUTE" or env == "TOWN" then outdoorNodes[n] = true end
+  end
+  local derived = {}
+  for k, v in pairs(catalog.derived or {}) do derived[k] = v end
+  for k, v in pairs(catch.derived) do derived[k] = v end
 
   local start = nodesAt(catalog.start.map, catalog.start.x, catalog.start.y)
   if #start == 0 then problems[#problems + 1] = "start has no region" end
+  for _, f in ipairs(forced) do
+    if #f.from == 0 or #f.to == 0 then problems[#problems + 1] = "forced edge " .. f.id .. " has no region" end
+  end
+  for _, s in ipairs(catalog.scriptEdges or {}) do
+    if #nodesAt(s.from.map, s.from.x, s.from.y) == 0 or #nodesAt(s.to.map, s.to.x, s.to.y) == 0 then
+      problems[#problems + 1] = "script edge " .. s.id .. " has no region"
+    end
+  end
 
-  local derivedOrder = sortedKeys(catalog.derived or {})
+  local derivedOrder = sortedKeys(derived)
 
   return {
     maps = maps, info = info, ids = ids,
-    nodes = nodes, nodeOf = nodeOf, edges = edges,
+    nodes = nodes, nodeOf = nodeOf, edges = edges, forced = forced,
+    wildNodes = wildNodes, outdoorNodes = outdoorNodes,
     doors = doors, keyAreas = keyAreas, start = start,
-    derived = catalog.derived or {}, derivedOrder = derivedOrder,
+    derived = derived, derivedOrder = derivedOrder, learners = catch.learners,
     obstacleReq = obstacleReq, problems = problems, catalog = catalog,
     nodesAt = nodesAt,
   }

@@ -1,18 +1,22 @@
 # Seed logic
 
 How `mod/logic/` turns the player's Crystal data into a beatable, two-way door
-layout, what it models, and what it does not. ADR 0002 is the goal and ADR 0005
-the decisions made while building it.
+layout, what it models, and what it does not. ADR 0002 is the goal, ADR 0005
+the first build's decisions and ADR 0006 the HM-user rule, the anti-strand
+check and completion.
 
 ## Pipeline
 
 ```
-maps + tilesets ──► regions.lua (per-map regions and intra-map edges)
+maps + tilesets + pokemon + encounters
+                ──► regions.lua (per-map regions and intra-map edges)
                 ──► doors.lua   (doors, pairable or fixed, with the reason)
                 ──► world.lua   (one graph: regions as nodes, fixed edges, door slots,
                                  catalog obstacles/patches/key areas/script edges)
+                ──► catch.lua   (encounter sources, HM_USER rules)
 seed ──► shuffle.lua (pairs every pairable door) ──► logic.lua (sphere sweep)
-     ──► seed.lua    beatable(world, seed) → derivedSeed, layout, proof
+     ──► strand.lua  (anti-strand check) ──► seed.lua beatable(world, seed) → derivedSeed, layout, proof
+completion.lua: the 22 goals of a complete run (separate from the gates)
 ```
 
 Everything is pure Lua 5.1 / LuaJIT, deterministic (sorted iteration, own PRNG in
@@ -83,9 +87,11 @@ is always a valid standing spot.
 Hand-written names, flags and coordinates from pret/pokecrystal `maps/*.asm`.
 Each entry names the script it models.
 
-- **derived capabilities**: `CUT` = HM01 + Hive, `SURF` = HM03 + Fog, `STRENGTH` =
-  HM04 + Plain, `WHIRLPOOL` = HM06 + Glacier, `WATERFALL` = HM07 + Rising, `FLY` =
-  HM02 + Storm, `ROCK_SMASH` = TM08 (no badge). `TAKEOVER` = any 7 Johto badges
+- **field moves** (`fieldMoves`): `CUT` = HM01 + Hive + `HM_USER_CUT`, `SURF` = HM03 +
+  Fog + user, `STRENGTH` = HM04 + Plain + user, `WHIRLPOOL` = HM06 + Glacier + user,
+  `WATERFALL` = HM07 + Rising + user, `FLY` = HM02 + Storm + user, `ROCK_SMASH` =
+  TM08 + user (no badge). See "Catching and HM users".
+- **derived capabilities**: `CAN_CATCH` = `BALLS` + `STARTER`; `TAKEOVER` = any 7 Johto badges
   (the 7th badge runs `RadioTowerRocketsScript`), `EIGHT_BADGES` (Victory Road
   Gate), `ALL_BADGES` (Oak opens Mt. Silver), `POKE_FLUTE` = Pokégear + Radio
   Card + EXPN Card.
@@ -107,8 +113,18 @@ Each entry names the script it models.
 - **key areas** (64): every gym leader, HM and key-item giver, and story event
   on the way to Red, Johto and Kanto. Each names its map and NPC cell and what
   it grants. `tools/seed.lua` lists them.
-- **script edges**: the S.S. Aqua (Olivine ↔ Vermilion, S.S. Ticket) and the
-  Magnet Train (Goldenrod ↔ Saffron, Pass + power).
+- **script edges** (the sweep may travel them): the S.S. Aqua (Olivine 7,15 →
+  Vermilion 7,17 and Vermilion 7,11 → Olivine 7,23, S.S. Ticket), the Magnet Train
+  (Goldenrod ↔ Saffron, Pass + power), the Indigo Plateau teleporter to New Bark
+  (until the Hall of Fame).
+- **forced edges** (one-time script warps the player does not choose; only the
+  anti-strand check uses them): the Slowpoke Well ride to Kurt's house, the
+  closed Ecruteak Gym's warp to the city, the Hall of Fame trip home.
+- **pocket maps**: Pokémon Center 2F and the link rooms, the Battle Tower rooms,
+  the Fast Ship. Entered and left the same way, no key area inside, so the logic
+  does not enter them (and the shared 2F can never join two Centers).
+- **optional key areas**: ball marts (`BALLS`), the three rods, and the encounter
+  sources. Collected when reached, never required.
 - **excluded maps / fixed doors**: see Doors.
 
 The one non-monotone gate: four Goldenrod Rockets stand in front of doors only
@@ -116,18 +132,35 @@ while the Rockets hold the Radio Tower. `{ none = "TAKEOVER" }` expresses
 "before the takeover". The sweep recomputes reach every sphere, so a
 temporarily closed cell is handled.
 
+## Catching and HM users (`catch.lua`)
+
+`HM_USER_<MOVE>` holds when every starter's family learns the move (the
+player may pick any starter; families follow level, stat and happiness
+evolutions). With that rule, CUT, ROCK_SMASH and STRENGTH qualify. It also
+holds with `CAN_CATCH` plus a reachable encounter of a species whose family
+learns the move. Encounter sources are built from the player's
+`encounters` and `pokemon` tables:
+
+- **grass**: land regions with an encounter tile. In CAVE/DUNGEON maps that is every
+  land region (`CanEncounterWildMon` skips the grass check there).
+- **water**: the map's water regions.
+- **fish**: water regions and the shore beside them, one source per rod.
+
+Time of day is ignored. Gift Pokémon and trades are not used. `BALLS` come
+from Elm's aide after the egg, or from any ball mart (money assumed).
+
 ## Shuffle (`shuffle.lua`)
 
 Islands are what is connected without any pairable door, ignoring
-requirements. Crystal has 293, 131 of them one-door rooms. The layout grows
+requirements. The layout grows
 from the start's island. Each step takes an open door the player can actually
 use under the state collected so far, and pairs it with a door of an unplaced
 island. When only one usable door is left, the next door is drawn from those
 whose island continues on free edges to another door, so a dead end never
 closes the frontier. When every island is placed, the leftover doors pair at
 random. Every pairable door is paired exactly once and every island is
-connected to the start. About 43% of derived seeds pass the sweep; one attempt
-takes about 50 ms.
+connected to the start. On 200 seeds, 66% pass the sweep alone (about 16 ms an
+attempt) and 64% also pass the anti-strand check (about 76 ms an attempt).
 
 ## Sweep (`logic.lua`)
 
@@ -140,20 +173,47 @@ means a beatable seed also needs all 16 badges and Oak, even when doors bypass
 the vanilla Mt. Silver gate.
 
 `beatable(world, seed)` tries `derive(seed, 0)`, `derive(seed, 1)`, … up to 2000 and
-returns the first that passes. Attempt 0 is the seed itself, so a derived seed
+returns the first that passes the sweep **and** the anti-strand check. Attempt 0 is the seed itself, so a derived seed
 reproduces itself.
+
+## Stranding (`strand.lua`)
+
+The sweep is monotone: once reached, a region stays reachable. `strand.lua`
+proves that for each layout, and `beatable()` rejects the layout if the proof fails.
+
+- **necessary(n)**: the names x without which region n is unreachable (the
+  collection fixpoint with x never granted, `none` gates open). Any player at n
+  holds them.
+- **safe**: the start; then every region that gets back to the start under its
+  necessary names; then, to a fixpoint, every region that reaches a safe
+  region, or whose every used incoming edge a→n leads back to a or to a safe
+  region under necessary(a) ∪ necessary(n) ∪ the edge's definite names.
+  Getting back may also mean blacking out (wild battles here and a party) or Fly
+  (outdoors with FLY).
+- **forced moves** are checked from their landing under the source's names.
+- **Strandings** are the reached regions that are not safe. A beatable seed has 0.
+
+Soundness and limits are in ADR 0006. The proof lists every one-way edge in use
+(all covered by the region check), the forced moves and any failure.
+
+## Completion (`completion.lua`)
+
+A complete run beats the 16 gym leaders, the Elite Four, Champion Lance and
+Red, in any order. The logic never gates the league or Red on badges. Each item
+names the pret flag its winning script sets. Red's is `EVENT_RED_IN_MT_SILVER`
+after `EVENT_BEAT_ELITE_FOUR`, because there is no `EVENT_BEAT_RED`.
+`evaluate(getFlag)` counts them. The spoiler and proof show the first sphere
+each is possible. In game, the start menu's GOALS row shows the counts.
 
 ## Assumptions and simplifications
 
-1. **Monotone reach.** Once reached, a region stays reachable (walk back, black
-   out to a Pokémon Center, Escape Rope, Fly). One-way drops (ledges, pits,
-   waterfalls going down) can leave regions that cannot walk back to the start.
-   `Logic.stranded` counts them and the proof reports it: 36 in vanilla, from about
-   a hundred to several hundred in shuffled seeds. It is a diagnostic, not a constraint.
+1. **Monotone reach, proven per seed** (see Stranding). Escape Rope, Dig and
+   Teleport are not counted as ways back.
 2. **No battle strength.** The logic does not model levels, trainers or wild
    battles. It only requires the starter for battles. The start stays vanilla
    so the starter comes first.
-3. **HM users** are assumed in the party.
+3. **HM users** are modelled (catch.lua). Levelling a starter to evolve it is
+   assumed, and so is teaching the HM.
 4. **Puzzles assumed solvable once inside.** These are reduced to "reach it and
    have the HM": the Blackthorn Gym 2F boulders (Strength), the Ice Path and
    other boulder pushes (a boulder cell needs Strength), the Goldenrod
@@ -164,19 +224,21 @@ reproduces itself.
    picked up).
 6. **Time and weekdays are ignored**: the S.S. Aqua schedule, weekday NPCs and the
    Bug Contest. The player is assumed able to wait.
-7. **Tin Tower**: the Rainbow Wing is granted at the Suicune battle (Clear Bell).
+7. **Ecruteak Gym** is closed (row 16 across the entrance) until the beasts run.
+   On the cart the on-entry scene sends you out, and that is a forced edge.
+8. **Tin Tower**: the Rainbow Wing is granted at the Suicune battle (Clear Bell).
    Ho-Oh, Lugia, Celebi, the Ruins puzzles and the Safari Zone are not key areas.
-8. **Elite Four** is one key area at Will's room. The chain behind it stays
+9. **Elite Four** is one key area at Will's room. The chain behind it stays
    vanilla. The league does not check badges on the cart, so neither does the
    logic. Only the Victory Road Gate does.
-9. **Goldenrod Dept. Store B1F**: only the card-key box clearing is modelled. The
+10. **Goldenrod Dept. Store B1F**: only the card-key box clearing is modelled. The
    weekday box layouts stay closed, which is conservative.
-10. **Not edges**: Fly, Dig, Escape Rope and Teleport. They never fire the hook and only
-    matter through assumption 1.
-11. **Data**: the layout is computed from whatever map data the engine holds.
+11. **Not travel edges**: Fly, Dig, Escape Rope and Teleport. Blacking out and Fly
+    count only as ways back in the anti-strand check.
+12. **Data**: the layout is computed from whatever map data the engine holds.
     The offline proof is against the vanilla cache, so a mod that edits maps
     changes the layout for a seed.
-12. **Crystal only**: on Gold or Silver the mod leaves warps vanilla.
+13. **Crystal only**: on Gold or Silver the mod leaves warps vanilla.
 
 ## Adding a requirement
 
@@ -188,7 +250,9 @@ reproduces itself.
    MAP_ID` draws the regions.
 3. Add an `obstacle(...)`, a patch or a key area to `mod/logic/catalog.lua`,
    with a comment naming the script.
-4. Run `luajit tools/audit.lua` (objects and coord events that split a map's
+4. A script `warp` the hook never sees goes in `scriptEdges` (if the player
+   chooses it) or `forcedEdges` (if it just happens).
+5. Run `luajit tools/audit.lua` (objects and coord events that split a map's
    exits and the catalog does not cover) and `tests/run.sh`. The vanilla
    calibration must still reach Red with every key area; if it does not,
    `luajit tools/seed.lua --vanilla` shows which key area is missing and why.

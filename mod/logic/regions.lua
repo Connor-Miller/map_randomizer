@@ -115,7 +115,8 @@ function Regions.build(def, tileset, obstacles, solids)
     if toCl == "obs" then return "obs:" .. obsAt[k] end
     if toCl == "land" then return false end
     if toCl == "water" or toCl == "current" then
-      return WATERISH[fromCl] and false or "SURF"
+      if WATERISH[fromCl] then return false end
+      return "SURF"
     end
     if toCl == "whirl" then return WATERISH[fromCl] and "WHIRLPOOL" or nil end
     if toCl == "fall" then

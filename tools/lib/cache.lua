@@ -38,4 +38,9 @@ function Cache.load(name)
   return chunk()
 end
 
+-- the species and encounter tables the seed logic wants beside maps/tilesets
+function Cache.worldData()
+  return { pokemon = Cache.load("pokemon"), encounters = Cache.load("encounters") }
+end
+
 return Cache

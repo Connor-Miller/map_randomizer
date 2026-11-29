@@ -223,6 +223,21 @@ return function(game)
     return s
   end
 
+  -- Completion: every gym leader, the Elite Four, Champion Lance and Red,
+  -- in any order (mod/logic/completion.lua; ADR 0006).
+  local Completion
+  function C.progress()
+    needReady()
+    if not Completion then
+      local ok, mod = pcall(dofile, here .. "/../../mod/logic/completion.lua")
+      if not ok or type(mod) ~= "table" or type(mod.evaluate) ~= "function" then
+        reject("internal", "cannot load mod/logic/completion.lua: " .. tostring(mod))
+      end
+      Completion = mod
+    end
+    return A.progress(game, Completion)
+  end
+
   function C.flags(req)
     local names = req.names or req.flags
     if type(names) ~= "string" and type(names) ~= "table" then

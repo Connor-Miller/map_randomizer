@@ -13,6 +13,8 @@ local Seed = require("logic.seed")
 local World = require("logic.world")
 local Logic = require("logic.logic")
 local Doors = require("logic.doors")
+local Strand = require("logic.strand")
+local Completion = require("logic.completion")
 
 local input, showDoors, vanilla
 for _, a in ipairs(arg) do
@@ -24,12 +26,15 @@ end
 input = input or (os.time() % 4294967296)
 
 local t0 = os.clock()
-local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"))
+local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"), Cache.worldData())
 for _, p in ipairs(world.problems) do print("catalog problem: " .. p) end
 local derived, layout, result
 if vanilla then
   layout = World.vanillaLayout(world)
   result = Logic.run(world, layout)
+  result.strand = Strand.check(world, result)
+  result.strandings = result.strand.strandings
+  if not result.strand.ok then result.beatable = false; result.reason = "strands" end
 else
   local ok, a, b, c = pcall(Seed.beatable, world, input)
   if not ok then io.stderr:write(tostring(a) .. "\n"); os.exit(1) end
@@ -51,19 +56,38 @@ table.sort(reasons)
 print("  fixed by     " .. table.concat(reasons, ", "))
 local nKey = 0
 for _ in pairs(result.firstSphere) do nKey = nKey + 1 end
-print(("  spheres      %d   key areas %d/%d   stranded regions %d   (%.2fs)"):format(#result.spheres, nKey,
-  #world.keyAreas, #Logic.stranded(world, result), elapsed))
+local required, sources, gotSources = 0, 0, 0
+for _, k in ipairs(world.keyAreas) do
+  if k.optional then
+    sources = sources + 1
+    if result.sourceSphere[k.id] then gotSources = gotSources + 1 end
+  else
+    required = required + 1
+  end
+end
+print(("  spheres      %d   key areas %d/%d   optional sources used %d/%d   (%.2fs)"):format(#result.spheres, nKey,
+  required, gotSources, sources, elapsed))
+print(("  strandings   %d   (%d regions checked, %d one-way edges in use, %d forced moves checked)"):format(
+  result.strandings or 0, result.strand.checkedRegions, #Strand.oneWayEdges(world, result), #result.strand.forced))
+for _, f in ipairs(result.strand.failures) do print("  STRANDS " .. Strand.describe(world, f)) end
 print()
 print("Spheres")
 for i, s in ipairs(result.spheres) do
   print(("  %2d  %s"):format(i - 1, table.concat(s.keyAreas, ", ")))
 end
 print()
+print("Completion (first sphere each is possible)")
+for _, c in ipairs(Completion.spheres(result)) do
+  io.write(("  %-15s %s\n"):format(c.label, c.sphere and ("sphere " .. c.sphere) or "-"))
+end
+print()
 print("Key areas")
 for _, k in ipairs(world.keyAreas) do
+  if k.optional then goto continue end
   local s = result.firstSphere[k.id]
   print(("  %-20s sphere %-3s %-34s grants %s"):format(k.id, s and tostring(s) or "-",
     k.map .. (k.x and ("(" .. k.x .. "," .. k.y .. ")") or ""), table.concat(k.grants, " ")))
+  ::continue::
 end
 for _, m in ipairs(result.missing) do print("  MISSING " .. m.id .. ": " .. m.why) end
 if showDoors then

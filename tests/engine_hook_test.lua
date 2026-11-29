@@ -32,7 +32,8 @@ local Runtime = require("src.mods.Runtime")
 
 local ok, maps = pcall(Cache.load, "maps")
 if not ok then print("[skip] engine_hook_test: " .. tostring(maps)); os.exit(0) end
-local data = { gen2Maps = maps, gen2Tilesets = Cache.load("tilesets") }
+local data = { gen2Maps = maps, gen2Tilesets = Cache.load("tilesets"), pokemon = Cache.load("pokemon"),
+  gen2Encounters = Cache.load("encounters") }
 
 local failures = 0
 local function check(cond, msg)
@@ -73,11 +74,13 @@ Runtime.call("warp.destination", warped, first.destMap, 0, 0, { warp = first, ma
 check(exports and exports.status == "ready", "exports.status is ready after mods.loaded (" .. tostring(exports and exports.status) .. ")")
 check(exports and exports.inputSeed == SEED, "exports.inputSeed is the option seed")
 check(exports and type(exports.seed) == "number", "exports.seed is the derived seed")
+check(exports and type(exports.completion) == "table" and #exports.completion == 22, "exports.completion lists 22 goals")
+check(exports and exports.summary and exports.summary.strandings == 0, "exports.summary.strandings is 0")
 
 -- the same layout offline
 package.path = REPO .. "/mod/?.lua;" .. package.path
 local Seed = require("logic.seed")
-local world = Seed.world(maps, data.gen2Tilesets)
+local world = Seed.world(maps, data.gen2Tilesets, { pokemon = data.pokemon, encounters = data.gen2Encounters })
 local derived, layout = Seed.beatable(world, SEED)
 check(exports and exports.seed == derived, ("offline and in-mod derived seeds agree (%s vs %s)"):format(tostring(derived), tostring(exports and exports.seed)))
 local same = true

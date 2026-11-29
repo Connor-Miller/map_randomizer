@@ -20,7 +20,7 @@ local function flagName(f)
   return flagNames[f + 1] or tostring(f)
 end
 
-local world = World.build(maps, tilesets, catalog)
+local world = World.build(maps, tilesets, catalog, Cache.worldData())
 local cmd, a1 = arg[1], arg[2]
 
 local function regionLetter(r)

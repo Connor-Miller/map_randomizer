@@ -202,6 +202,14 @@ export function createServer(session = new Session()): McpServer {
     return ok(await session.request("walk_to", { x: args.x, y: args.y, max_frames: budget }, framesTimeout(budget + 600)));
   }));
 
+  server.registerTool("get_progress", {
+    title: "Completion progress",
+    description:
+      "How complete this run is: all 16 gym leaders, the four Elite Four members, Champion Lance and Red (22 battles) must be beaten, in any order. " +
+      "Returns done, total, complete and one item per battle with done true/false. Order does not matter; this is not a logic gate.",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.request("progress", {}))));
+
   server.registerTool("debug_teleport", {
     title: "Debug: teleport",
     description:

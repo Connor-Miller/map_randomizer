@@ -24,6 +24,8 @@ local Shuffle = require("logic.shuffle")
 local Prng = require("logic.prng")
 local Req = require("logic.req")
 local Doors = require("logic.doors")
+local Strand = require("logic.strand")
+local Completion = require("logic.completion")
 
 local failures, passes = 0, 0
 local function check(cond, msg)
@@ -76,7 +78,7 @@ end
 
 -- ------------------------------------------------------------ world
 local t0 = os.clock()
-local world = Seed.world(maps, tilesets)
+local world = Seed.world(maps, tilesets, Cache.worldData())
 print(("world: %d regions, %d fixed edges, built in %.2fs"):format(#world.nodes, #world.edges, os.clock() - t0))
 check(#world.problems == 0, "catalog resolves (" .. table.concat(world.problems, "; ") .. ")")
 
@@ -107,10 +109,15 @@ do
   check(r.goalReached, "the vanilla layout reaches " .. world.catalog.goal)
   check(#r.missing == 0, "the vanilla layout reaches every key area")
   for _, m in ipairs(r.missing) do print("  missing " .. m.id .. ": " .. m.why) end
-  local keys = 0
+  local keys, required = 0, 0
   for _ in pairs(r.firstSphere) do keys = keys + 1 end
-  print(("vanilla: %d spheres, %d/%d key areas, goal %s in sphere %s"):format(#r.spheres, keys, #world.keyAreas,
-    world.catalog.goal, tostring(r.firstSphere[world.catalog.goal])))
+  for _, k in ipairs(world.keyAreas) do if not k.optional then required = required + 1 end end
+  local strand = Strand.check(world, r)
+  check(strand.ok and strand.strandings == 0, "the vanilla layout strands nowhere (" .. strand.strandings .. ")")
+  for _, f in ipairs(strand.failures) do print("  strands " .. Strand.describe(world, f)) end
+  for _, f in ipairs(strand.forced) do check(f.ok, "vanilla forced move " .. f.id .. " lands somewhere safe") end
+  print(("vanilla: %d spheres, %d/%d key areas, goal %s in sphere %s, strandings %d"):format(#r.spheres, keys, required,
+    world.catalog.goal, tostring(r.firstSphere[world.catalog.goal]), strand.strandings))
   -- story order sanity: these must come strictly before those
   local order = {
     { "STARTER", "FALKNER" }, { "FALKNER", "VIOLET_AIDE" }, { "SLOWPOKE_WELL", "ILEX_CUT" },
@@ -124,6 +131,47 @@ do
   for _, o in ipairs(order) do
     local a, b = r.firstSphere[o[1]], r.firstSphere[o[2]]
     check(a and b and a < b, ("vanilla order: %s (%s) before %s (%s)"):format(o[1], tostring(a), o[2], tostring(b)))
+  end
+end
+
+-- ------------------------------------------------------------ catching / HM users
+section("HM users")
+do
+  for name, fm in pairs(require("logic.catalog").fieldMoves) do
+    local d = world.derived[name]
+    local hasUser = false
+    for _, n in ipairs(Req.names(d)) do if n == "HM_USER_" .. fm.move then hasUser = true end end
+    check(hasUser, name .. " needs HM_USER_" .. fm.move)
+    check(world.derived["HM_USER_" .. fm.move] ~= nil, "HM_USER_" .. fm.move .. " has a rule")
+  end
+  check(Req.eval(world.derived.HM_USER_CUT, { STARTER = true }), "every starter's family learns CUT")
+  check(not Req.eval(world.derived.HM_USER_SURF, { STARTER = true }), "not every starter learns SURF")
+  check(Req.eval(world.derived.HM_USER_SURF, { STARTER = true, BALLS = true, CAN_CATCH = true, ["MON:TENTACOOL"] = true }),
+    "a catchable Tentacool is a SURF user")
+  check(not Req.eval(world.derived.SURF, { HM_SURF = true, FOG = true }), "SURF needs a user, not just HM + badge")
+end
+
+-- ------------------------------------------------------------ completion
+section("completion")
+do
+  check(#Completion.items == 22, "22 completion items (16 leaders, 4 Elite Four, Lance, Red)")
+  local regions = {}
+  for _, item in ipairs(Completion.items) do
+    regions[item.region] = (regions[item.region] or 0) + 1
+    check(item.flag:match("^EVENT_[A-Z0-9_]+$") ~= nil, item.id .. " names an event flag")
+    local found = false
+    for _, k in ipairs(world.keyAreas) do if k.id == item.keyArea then found = true end end
+    check(found, item.id .. " maps to key area " .. tostring(item.keyArea))
+  end
+  check(regions.johto == 8 and regions.kanto == 8 and regions.league == 6, "8 Johto, 8 Kanto, 6 league items")
+  local none = Completion.evaluate(function() return false end)
+  check(none.done == 0 and not none.complete, "nothing set, nothing done")
+  local all = Completion.evaluate(function() return true end)
+  check(all.done == 22 and all.complete, "everything set, run complete")
+  local redOnly = Completion.evaluate(function(f) return f == "EVENT_RED_IN_MT_SILVER" end)
+  check(redOnly.done == 0, "Red's flag alone (set at a new game) does not count before the Hall of Fame")
+  for _, c in ipairs(Completion.spheres(vanillaResult)) do
+    check(c.sphere ~= nil, "vanilla: " .. c.id .. " is possible in some sphere")
   end
 end
 
@@ -175,6 +223,8 @@ for _, s in ipairs(SEEDS) do
   local again = Logic.run(world, layout)
   check(again.beatable and again.goalReached and #again.missing == 0,
     ("seed %d (derived %d) reaches the goal and every key area on a fresh sweep"):format(s, derived))
+  check(proof.strandings == 0 and proof.strand and proof.strand.ok,
+    ("seed %d (derived %d) strands nowhere"):format(s, derived))
   checkLayout("seed " .. s, layout)
   print(("seed %-10d -> %-10d attempt %d, %d spheres (%.2fs)"):format(s, derived, proof.attempts, #proof.spheres, os.clock() - t))
 end
@@ -195,7 +245,7 @@ for _, s in ipairs({ 1, 12345 }) do
 end
 do
   -- a fresh world build (new tables, same data) gives the same answer
-  local world2 = Seed.world(maps, tilesets)
+  local world2 = Seed.world(maps, tilesets, Cache.worldData())
   local d, layout = Seed.beatable(world2, 42)
   check(d == results[42].derived, "a rebuilt world derives the same seed")
   local same = true

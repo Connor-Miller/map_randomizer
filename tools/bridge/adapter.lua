@@ -347,6 +347,22 @@ function A.flags(g, names)
   return { values = values, unknown = unknown }
 end
 
+-- Completion tracker (bridge `progress`). The definition lives in the mod,
+-- mod/logic/completion.lua, so the mod and the bridge can never disagree about
+-- what "complete" means; this only supplies the flag reader.
+function A.progress(g, Completion)
+  local events, engine = flagTables(g)
+  if not (events or engine) then return { error = "flag tables unavailable" } end
+  local unknown = {}
+  local result = Completion.evaluate(function(name)
+    local v = flagValue(g, events, engine, name)
+    if v == nil then unknown[#unknown + 1] = name end
+    return v == true
+  end)
+  result.unknown_flags = unknown
+  return result
+end
+
 -- ---------------------------------------------------------------- battle
 
 -- src/ui/gen2/BattleState.lua is the battle screen; `.battle` is

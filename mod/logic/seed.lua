@@ -1,7 +1,7 @@
 -- The one way to get a seed: only beatable layouts come out of here.
 --
 --   local Seed = require("logic.seed")
---   local world = Seed.world(maps, tilesets)           -- once per data set
+--   local world = Seed.world(maps, tilesets, { pokemon = ..., encounters = ... })
 --   local derived, layout, proof = Seed.beatable(world, inputSeed)
 --
 -- It tries derived seeds Prng.derive(input, 0), (input, 1), ... and returns
@@ -17,20 +17,37 @@ local Logic = req("logic.logic")
 local Shuffle = req("logic.shuffle")
 local Prng = req("logic.prng")
 local Catalog = req("logic.catalog")
+local Strand = req("logic.strand")
 
 local Seed = {}
 
 Seed.MAX_ATTEMPTS = 2000
 
-function Seed.world(maps, tilesets, catalog)
-  return World.build(maps, tilesets, catalog or Catalog)
+-- opts.pokemon / opts.encounters: species and encounter tables (cache shapes);
+-- opts.catalog overrides the catalog (tests)
+function Seed.world(maps, tilesets, opts)
+  opts = opts or {}
+  return World.build(maps, tilesets, opts.catalog or Catalog,
+    { pokemon = opts.pokemon, encounters = opts.encounters })
 end
 
 -- layout for exactly this derived seed (no retry), plus its sweep result
-function Seed.try(world, derived)
+-- The sweep must pass and then the anti-strand check (logic/strand.lua):
+-- `beatable` is true only when both hold.
+function Seed.try(world, derived, opts)
   local layout, why = Shuffle.run(world, derived)
   if not layout then return nil, { beatable = false, reason = "shuffle: " .. why } end
-  return layout, Logic.run(world, layout)
+  local result = Logic.run(world, layout)
+  if result.beatable and not (opts and opts.noStrandCheck) then
+    local strand = Strand.check(world, result, { stopAtFirst = true })
+    result.strand = strand
+    result.strandings = strand.strandings
+    if not strand.ok then
+      result.beatable = false
+      result.reason = "strands: " .. Strand.describe(world, strand.failures[1])
+    end
+  end
+  return layout, result
 end
 
 function Seed.beatable(world, input, opts)
@@ -40,8 +57,13 @@ function Seed.beatable(world, input, opts)
   local last
   for attempt = 0, cap - 1 do
     local derived = Prng.derive(input, attempt)
-    local layout, result = Seed.try(world, derived)
+    local layout, result = Seed.try(world, derived, opts)
     if layout and result.beatable then
+      -- the full check for the proof (the search stopped at the first failure)
+      if result.strand and not opts.noStrandCheck then
+        result.strand = Strand.check(world, result)
+        result.strandings = result.strand.strandings
+      end
       result.attempts = attempt + 1
       result.inputSeed = input
       result.seed = derived
@@ -49,7 +71,7 @@ function Seed.beatable(world, input, opts)
     end
     last = result and result.reason
   end
-  error(("no beatable layout for seed %d in %d attempts (last failure: %s)")
+  error(("no beatable, strand-free layout for seed %d in %d attempts (last failure: %s)")
     :format(input, cap, tostring(last)), 0)
 end
 
@@ -57,7 +79,7 @@ end
 function Seed.summary(world, result)
   local n = 0
   for _ in pairs(result.firstSphere or {}) do n = n + 1 end
-  return { spheres = #(result.spheres or {}), keyAreas = n }
+  return { spheres = #(result.spheres or {}), keyAreas = n, strandings = result.strandings }
 end
 
 return Seed

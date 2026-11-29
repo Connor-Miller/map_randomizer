@@ -6,7 +6,7 @@ Status: seed logic and hook wiring in place (Crystal only). Every pairable door 
 
 ## Seeds
 
-Set the mod option **SEED** (0 = random; the random choice is kept per save). The mod builds the layout at boot through `beatable(seed)` and publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas }, status }` for the AI bridge.
+Set the mod option **SEED** (0 = random; the random choice is kept per save). The mod builds the layout at boot through `beatable(seed)`, which only accepts layouts that reach Red and cannot strand the player. It publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas, strandings }, completion, status }` for the AI bridge. The start menu's **GOALS** row shows run progress: 16 leaders, the Elite Four, Lance and Red, in any order.
 
 Dev CLIs (LuaJIT, read the imported Crystal cache; set `CRYSTAL_CACHE` to the cache root if it isn't the `crystal-dev` identity):
 

@@ -8,9 +8,10 @@
 -- goal is among them.
 --
 -- The sweep is monotone: once a region has been reached it stays reachable.
--- That is the usual randomizer assumption (you can always walk back, black
--- out to a Pokemon Center, use an Escape Rope or Fly). Logic.stranded
--- reports the regions it would be wrong about.
+-- logic/strand.lua proves that for every layout seed.lua accepts (no region
+-- the sweep reaches can strand the player); a layout that fails is rejected.
+-- Optional key areas (marts, rods, encounter sources) are collected like any
+-- other but never required.
 
 local req = ...
 if type(req) ~= "function" then req = require end
@@ -76,7 +77,7 @@ function Logic.run(world, layout, opts)
   local has = {}
   for _, g in ipairs(world.catalog.initial or {}) do has[g] = true end
   Req.derive(has, world.derived, world.derivedOrder)
-  local collected, firstSphere, spheres = {}, {}, {}
+  local collected, firstSphere, spheres, sourceSphere = {}, {}, {}, {}
   local reached
   local nodeSphere = {}
   local prevCount = 0
@@ -104,9 +105,13 @@ function Logic.run(world, layout, opts)
     end
     for _, k in ipairs(got) do
       collected[k.id] = true
-      firstSphere[k.id] = sphere
-      local s = spheres[#spheres].keyAreas
-      s[#s + 1] = k.id
+      if k.optional then
+        sourceSphere[k.id] = sphere
+      else
+        firstSphere[k.id] = sphere
+        local s = spheres[#spheres].keyAreas
+        s[#s + 1] = k.id
+      end
     end
     for _, k in ipairs(got) do grantAll(world, has, k.grants) end
     sphere = sphere + 1
@@ -116,7 +121,7 @@ function Logic.run(world, layout, opts)
   local missing = {}
   local goalReached = collected[world.catalog.goal] == true
   for _, k in ipairs(world.keyAreas) do
-    if not collected[k.id] then
+    if not collected[k.id] and not k.optional then
       local regionReached = false
       for _, n in ipairs(k.nodes) do if reached[n] then regionReached = true end end
       local why
@@ -144,39 +149,9 @@ function Logic.run(world, layout, opts)
   end
   return {
     beatable = beatable, goalReached = goalReached, spheres = spheres,
-    firstSphere = firstSphere, reached = reached, has = has, nodeSphere = nodeSphere,
+    firstSphere = firstSphere, reached = reached, has = has, nodeSphere = nodeSphere, sourceSphere = sourceSphere, collected = collected,
     missing = missing, reason = reason, adj = adj,
   }
-end
-
--- Regions reached in the final state that cannot walk back to the start
--- under that same state. Diagnostic only (the sweep is monotone).
-function Logic.stranded(world, result)
-  local rev = {}
-  for a, list in pairs(result.adj) do
-    for _, e in ipairs(list) do
-      if Req.eval(e.req, result.has) then
-        local r = rev[e.to]
-        if not r then r = {}; rev[e.to] = r end
-        r[#r + 1] = a
-      end
-    end
-  end
-  local back, queue, head = {}, {}, 1
-  for _, s in ipairs(world.start) do back[s] = true; queue[#queue + 1] = s end
-  while head <= #queue do
-    local n = queue[head]
-    head = head + 1
-    for _, p in ipairs(rev[n] or {}) do
-      if not back[p] then back[p] = true; queue[#queue + 1] = p end
-    end
-  end
-  local out = {}
-  for n in pairs(result.reached) do
-    if not back[n] then out[#out + 1] = n end
-  end
-  table.sort(out)
-  return out
 end
 
 return Logic
