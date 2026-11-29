@@ -38,6 +38,19 @@ function answer(req: Req): Record<string, unknown> {
       return { ok: false, error: { code: "not_ready", message: "the overworld is not up" } };
     case "slow":
       return { ok: true, result: { slow: true } };
+    case "fight":
+    case "run":
+    case "switch":
+    case "use_item":
+    case "battle_continue":
+      return { ok: true, result: { stopped: "action", outcome: "ongoing", text: ["CYNDAQUIL used EMBER!"], party: ["CYNDAQUIL L9 20/27"] } };
+    case "talk_to":
+    case "heal":
+    case "buy":
+    case "take_warp":
+    case "route_to":
+    case "travel_to":
+      return { ok: true, result: { echo: req.cmd } };
     default:
       return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
   }
@@ -130,7 +143,8 @@ test("MCP lists the player tools with descriptions", async () => {
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
   for (const want of ["launch_game", "stop_game", "get_state", "press", "step", "walk_to", "screenshot",
-    "checkpoint_save", "checkpoint_load", "get_flags", "advance_dialogue"]) {
+    "checkpoint_save", "checkpoint_load", "get_flags", "advance_dialogue", "fight", "run", "switch", "use_item",
+    "battle_continue", "talk_to", "take_warp", "heal", "buy", "route_to", "travel_to"]) {
     assert.ok(names.includes(want), `missing tool ${want}`);
   }
   for (const t of tools) assert.ok((t.description ?? "").length > 40, `${t.name} needs a real description`);
@@ -166,5 +180,45 @@ test("MCP reports bridge errors as tool errors, not crashes", async () => {
   const res = await client.callTool({ name: "walk_to", arguments: { x: 1, y: 2 } });
   assert.equal(res.isError, true);
   assert.match((res.content as Array<{ text: string }>)[0]!.text, /not_ready/);
+  await client.close();
+});
+
+test("MCP battle tools pass the move and the learn policy through", async () => {
+  const client = await mcpClient();
+  const res = await client.callTool({ name: "fight", arguments: { move: "EMBER", learn: 2 } });
+  assert.ok(!res.isError);
+  const last = seen.at(-1)!;
+  assert.equal(last.cmd, "fight");
+  assert.equal(last.move, "EMBER");
+  assert.equal(last.learn, 2);
+  const text = (res.content as Array<{ text: string }>)[0]!.text;
+  assert.equal(JSON.parse(text).stopped, "action");
+  await client.callTool({ name: "run", arguments: { attempts: 3 } });
+  assert.equal(seen.at(-1)!.attempts, 3);
+  await client.callTool({ name: "use_item", arguments: { item: "POTION", target: 2 } });
+  assert.deepEqual([seen.at(-1)!.item, seen.at(-1)!.target], ["POTION", 2]);
+  await client.close();
+});
+
+test("MCP talk_to, buy and walk_to send their options", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "talk_to", arguments: { x: 3, y: 1, answers: ["yes", "no", 2] } });
+  assert.deepEqual(seen.at(-1)!.answers, ["yes", "no", 2]);
+  await client.callTool({ name: "buy", arguments: { item: "POKE_BALL", count: 3 } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.item, seen.at(-1)!.count], ["buy", "POKE_BALL", 3]);
+  await client.callTool({ name: "walk_to", arguments: { x: 5, y: 6, on_encounter: "run" } });
+  const w = seen.at(-1)!;
+  assert.deepEqual([w.cmd, w.x, w.y, w.on_encounter, w.max_frames], ["walk_to", 5, 6, "run", 3000]);
+  await client.close();
+});
+
+test("MCP route_to and travel_to take a map or a key area", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "route_to", arguments: { key_area: "BUGSY", assume: ["SURF"] } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.key_area, seen.at(-1)!.assume], ["route_to", "BUGSY", ["SURF"]]);
+  await client.callTool({ name: "travel_to", arguments: { map: "ECRUTEAK_CITY", on_encounter: "run" } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.map, seen.at(-1)!.on_encounter], ["travel_to", "ECRUTEAK_CITY", "run"]);
+  const bad = await client.callTool({ name: "fight", arguments: { learn: 9 } });
+  assert.equal(bad.isError, true);
   await client.close();
 });

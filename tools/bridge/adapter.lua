@@ -197,6 +197,10 @@ function A.dialogue(g)
       or (box.done == true and box.choice == nil and box.stay == nil and box.auto == nil))
       and (box.holdFrames or 0) <= 0,
     on_top = boxIndex == #states,
+    -- TextBox:sfxHeld: a jingle ("received POKEGEAR.") plays in REAL time
+    -- (audio is not on the logic clock), and the box reads no input until it
+    -- ends, so at a high POKEPORT_SPEED it holds for thousands of frames
+    jingle = (box.sfxWait and box.sfxHeld and call(box.sfxHeld, box)) and true or false,
     choice = json.null,
   }
   local top = states[#states]
@@ -207,6 +211,15 @@ function A.dialogue(g)
                    index = json.null, pending = true }
   end
   return out
+end
+
+-- World:waitForButton: the `waitbutton` under a `pokepic` window (the
+-- starter's picture in Elm's lab) waits for A/B with no text box and nothing
+-- on the stack. Returns { species } while it waits, else nil.
+function A.pictureWait(g)
+  local w = g and g.world
+  if not (w and w.waitButton) then return nil end
+  return { species = w.pokePicName or json.null }
 end
 
 -- A short description of whatever screen is on top, for screens the bridge
@@ -220,6 +233,7 @@ function A.screen(g)
   if type(top.cursor) == "number" then out.cursor = top.cursor end
   out.labels = stringList(top.labels)
   out.items = stringList(top.items)
+  A.describeScreen(g, top, out)
   return out
 end
 
@@ -397,8 +411,11 @@ function A.battle(g)
       party_size = type(b.enemyParty) == "table" and #b.enemyParty or json.null,
     }
   end
+  local waiting, detail = A.battleWaiting(g, st)
   return {
     phase = st.phase,
+    waiting_for = waiting,
+    prompt = detail or json.null,
     message = type(st.message) == "string" and st.message or json.null,
     on_top = st == top,
     wild = b.wild == true,
@@ -473,6 +490,7 @@ function A.brief(g)
     busy = A.busy(g),
     screen = A.screenName(A.top(g)) or json.null,
     dialogue = d and d.lines or json.null,
+    picture = A.pictureWait(g) or json.null,
     choice = d and d.choice or json.null,
     in_battle = b ~= json.null,
   }
@@ -562,6 +580,11 @@ end
 -- ---------------------------------------------------------------- screenshot
 -- main.lua love.draw writes Game.capturePath with captureScreenshot and
 -- clears the field; it silently writes nothing if the directory is missing.
+
+-- Wall-clock seconds (LOVE's timer), for waits that run on real time.
+function A.now()
+  return (love and love.timer and love.timer.getTime()) or os.clock()
+end
 
 function A.saveDir()
   return love.filesystem.getSaveDirectory()
@@ -706,7 +729,12 @@ local function slideRest(g, map, x, y, dir, gx, gy)
 end
 
 -- Cheapest list of press directions from the player to (gx, gy), or nil.
-function A.planPath(g, gx, gy)
+-- opts.avoid: set of cells (y*4096+x) that cost opts.avoidCost (default 40)
+-- extra to land on: trainer sight lines, so a path around them wins when one
+-- exists and the direct one is still taken when it does not.
+function A.planPath(g, gx, gy, opts)
+  local avoid = opts and opts.avoid
+  local avoidCost = opts and opts.avoidCost or 40
   local map = A.map(g)
   local sx, sy = A.pos(g)
   if not (map and sx) then return nil end
@@ -736,8 +764,8 @@ function A.planPath(g, gx, gy)
       for _, dir in ipairs(A.DIRS) do
         local nx, ny, steps = slideRest(g, map, best.x, best.y, dir, gx, gy)
         if nx then
-          local nd = best.d + steps
           local nk = key(nx, ny)
+          local nd = best.d + steps + ((avoid and avoid[ny * 4096 + nx]) and avoidCost or 0)
           if nd < (dist[nk] or math.huge) then
             dist[nk] = nd
             prev[nk] = { x = best.x, y = best.y, dir = dir }
@@ -763,6 +791,455 @@ function A.describeCell(g, x, y)
   elseif P.isWater(coll) then kind = "water"
   elseif not P.isWalkable(coll) then kind = "wall" end
   return { x = x, y = y, kind = kind, collision = coll }
+end
+
+
+-- ================================================================ battles
+-- src/ui/gen2/BattleState.lua. The battle reads input only when nothing else
+-- owns the frame (BattleState:update returns early for the intro slide, the
+-- typewriter, an animation, the HP drain, the exp bar...), so "what is it
+-- waiting for" mirrors that early-return ladder. Choices go through the
+-- semantic entry points the native menu and mod.battle intents share
+-- (chooseMenu, chooseMove, useItem) or through the yes/no index fields plus
+-- an A press, never through cursor steering.
+
+local YES_NO = {
+  ["ask-nickname"] = { what = "nickname", field = "nicknameIndex" },
+  ["ask-shift"] = { what = "switch_offer", field = "shiftIndex" },
+  ["ask-next-mon"] = { what = "use_next_mon", field = "nextMonIndex" },
+  ["ask-forget"] = { what = "forget_a_move", field = "forgetChoice" },
+  ["stop-learning"] = { what = "stop_learning", field = "forgetChoice" },
+}
+
+local function isClass(st, module)
+  local M = try(module)
+  return M ~= nil and st ~= nil and getmetatable(st) == M
+end
+
+function A.battleState(g)
+  local BS = try("src.ui.gen2.BattleState")
+  if not BS then return nil end
+  local states = (g and g.stack and g.stack.states) or {}
+  for i = #states, 1, -1 do
+    if getmetatable(states[i]) == BS then return states[i] end
+  end
+  return nil
+end
+
+-- The swirl World:pushBattleTransition puts up before the battle screen.
+function A.battleStarting(g)
+  return A.screenName(A.top(g)) == "src.ui.gen2.BattleTransition"
+end
+
+function A.partyMenu(g)
+  local top = A.top(g)
+  if isClass(top, "src.ui.gen2.PartyMenu") then return top end
+  return nil
+end
+
+-- waiting_for: action (the FIGHT/PKMN/PACK/RUN menu takes a choice),
+-- move (the move list), button (a line or the stats box waits for A),
+-- yes_no (prompt names which), forget_slot, party, pack, dialogue,
+-- evolution, animation (nothing to press yet), ending.
+function A.battleWaiting(g, st)
+  st = st or A.battleState(g)
+  if not st then return "none" end
+  local top = A.top(g)
+  local ph = st.phase
+  if ph == "done" or ph == "fadeout" then return "ending" end
+  if top ~= st then
+    if isTextBox(top) then return "dialogue" end
+    if isClass(top, "src.ui.gen2.PartyMenu") then
+      -- an item's result line (HP bar, "recovered 20 HP") waits for A
+      if top.itemResult then return "button", "item_result" end
+      return "party", top.prompt == "which" and "forced" or "choose"
+    end
+    if isClass(top, "src.ui.gen2.PackMenu") then return "pack" end
+    if isClass(top, "src.ui.gen2.EvolutionAnim") then
+      local p = top.phase
+      if p == "stopped" or p == "congrats" or p == "learn" then return "button", "evolution" end
+      return "evolution"
+    end
+    if top and type(top.labels) == "table" then return "yes_no", "choice_box" end
+    return "screen", A.screenName(top)
+  end
+  if ph == "evolving" then return "evolution" end
+  local BAV = try("src.ui.gen2.BattleAnimView")
+  local slide = BAV and BAV.SLIDE_FRAMES or 72
+  if st.captureFade or (st.slideFrame or slide) < slide or st.winSliding
+      or st.trainerSlide or st.backpicSlide or st.faintSlide then
+    return "animation"
+  end
+  if st.message ~= st.typedText then return "animation", "typing" end
+  if st.typer and st.typer.done and not call(st.typer.done, st.typer) then
+    return "animation", "typing"
+  end
+  if st.anim and not (call(st.anim.done, st.anim) and st.anim.keepSprites) then
+    return "animation"
+  end
+  if st.hpAnim then return "animation", "hp" end
+  local timer = st.messageTimer or 0
+  if ph == "resolving" or ph == "intro" then
+    if st.waitSfx or (st.messageDelay or 0) > 0 then return "animation" end
+    if timer > 0 then return "button" end
+    return "animation"
+  end
+  if ph == "stats-box" then return "button", "stats" end
+  if ph == "menu" then return "action" end
+  if ph == "moves" then return "move" end
+  local yn = YES_NO[ph]
+  if yn then
+    if timer > 0 then return "button" end
+    return "yes_no", yn.what
+  end
+  if ph == "choose-forget" then
+    if timer > 0 then return "button" end
+    return "forget_slot"
+  end
+  if timer > 0 then return "button" end
+  return "animation", ph
+end
+
+function A.battleChooseMenu(st, choice)
+  return st:chooseMenu(choice)
+end
+
+function A.battleMoves(st)
+  local b = st.battle
+  return (b and b.player and b.player.moves) or {}
+end
+
+function A.battleChooseMove(st, index)
+  if st.phase == "menu" then st:chooseMenu("fight") end
+  if st.phase ~= "moves" then return nil, "the move list did not open (phase " .. tostring(st.phase) .. ")" end
+  return st:chooseMove(index)
+end
+
+function A.battleUseItem(st, itemId)
+  st:useItem(itemId)
+  return true
+end
+
+-- Point a yes/no prompt's cursor; the caller presses A.
+function A.battleSetYesNo(st, yes)
+  local yn = YES_NO[st.phase]
+  if not yn then return false end
+  st[yn.field] = yes and 1 or 2
+  return true
+end
+
+function A.battleSetForget(st, slot)
+  if st.phase ~= "choose-forget" then return false end
+  st.forgetIndex = slot
+  return true
+end
+
+-- The pending "learn a new move" (BattleState.pendingLearn).
+function A.battleLearning(st)
+  local l = st and st.pendingLearn
+  if not l then return nil end
+  return { move = l.moveName or (l.move and (l.move.id or l.move)) or "?", party_slot = l.index }
+end
+
+-- Pick a party slot on the party list (battle switch, forced switch, item
+-- target, shift offer): PartyMenu.onChoose is what A on the row (or SWITCH
+-- in the battle submenu) calls.
+function A.partyMenuChoose(menu, slot)
+  if not (menu and menu.onChoose) then return false, "this party list takes no choice" end
+  local mon = menu.party and menu.party[slot]
+  if not mon then return false, "no Pokemon in slot " .. tostring(slot) end
+  menu.index = slot
+  menu.onChoose(slot, mon)
+  return true
+end
+
+function A.partyMenuBusy(menu)
+  return menu ~= nil and (menu.itemResult ~= nil or menu.submenu ~= nil)
+end
+
+function A.partyMenuCancel(menu)
+  if menu and menu.onCancel then menu.onCancel() return true end
+  return false
+end
+
+-- Data-side names, for matching "Ember" / "EMBER" / "ember".
+function A.moveName(g, id)
+  local def = g and g.data and g.data.moves and g.data.moves[id]
+  return (def and def.name) or id
+end
+
+function A.itemName(g, id)
+  local def = g and g.data and g.data.items and g.data.items[id]
+  return (def and def.name) or id
+end
+
+function A.itemPocket(g, id)
+  local def = g and g.data and g.data.items and g.data.items[id]
+  return def and def.pocket or nil
+end
+
+function A.inventoryCount(g, id)
+  local inv = g and g.save and g.save.inventory
+  return (type(inv) == "table" and tonumber(inv[id])) or 0
+end
+
+-- A compact party line for every reply: "CYNDAQUIL L6 21/21".
+function A.partyBrief(g)
+  local out = {}
+  for i, mon in ipairs((g and g.save and g.save.party) or {}) do
+    local name = mon.nickname or mon.name or mon.species
+    out[i] = ("%s L%s %s/%s%s"):format(tostring(name), tostring(mon.level), tostring(mon.hp),
+      tostring(mon.maxHp or (mon.stats and mon.stats.hp)), mon.status and (" " .. mon.status) or "")
+  end
+  return out
+end
+
+-- Field use of a party item (potions and the like): Game2:usePartyItem, the
+-- PACK's USE path, which opens the party list for a target.
+function A.fieldUseItem(g, itemId)
+  if not (g and g.usePartyItem) then return false, "this game has no usePartyItem" end
+  local ok, err = pcall(g.usePartyItem, g, itemId)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+-- ================================================================ trainers
+-- World:checkTrainerBattle: an unbeaten trainer object (npc.def.trainer)
+-- facing the player along a row or column within npc.def.sight cells sees
+-- him (src/world/gen2/Trainers.lua Trainers.sees). The cells listed are the
+-- ones it can see from its current facing; walls do not stop it (the cart's
+-- FacingPlayerDistance does not check them either).
+
+function A.trainers(g)
+  local w = g and g.world
+  local out = {}
+  if not (w and w.npcs) then return out end
+  for _, npc in ipairs(w.npcs) do
+    local rec = npc.def and npc.def.trainer
+    if rec and not npc.hidden then
+      local beaten = w.trainerBeaten and call(w.trainerBeaten, w, rec) and true or false
+      local info = A.trainerInfo(g, rec.class, rec.member)
+      local levels = info and info.levels or {}
+      local sight = npc.def.sight or 0
+      local cells = {}
+      local d = DELTA[npc.facing or "down"]
+      if d and not beaten then
+        for k = 1, sight do cells[#cells + 1] = { npc.cellX + d[1] * k, npc.cellY + d[2] * k } end
+      end
+      out[#out + 1] = {
+        name = info and info.name or json.null,
+        x = npc.cellX, y = npc.cellY, facing = npc.facing or json.null, sight = sight,
+        beaten = beaten, party_levels = levels,
+        movement = npc.def.movement or json.null,
+        sight_cells = cells,
+      }
+    end
+  end
+  return out
+end
+
+-- A trainer's display name and party levels (Trainers.lookup on the
+-- class constant and member number of an object's `trainer` struct).
+function A.trainerInfo(g, class, member)
+  local Trainers = try("src.world.gen2.Trainers")
+  local tdata = g and g.data and (g.data.trainers or g.data.gen2Trainers)
+  local info = Trainers and tdata and call(Trainers.lookup, tdata, class, member)
+  if not info then return nil end
+  local levels = {}
+  for _, row in ipairs(info.roster or {}) do levels[#levels + 1] = row.level end
+  return { name = (info.className or "") .. " " .. (info.name or ""), levels = levels }
+end
+
+-- An event flag by its numeric id (a trainer struct's beaten flag).
+function A.eventById(g, id)
+  local w = g and g.world
+  if not (w and w.events and id) then return false end
+  return call(w.events.get, w.events, id) and true or false
+end
+
+-- The facing an object's movement type gives it (src/world/gen2/Npc.lua
+-- MOVE): the four STANDING_* face one way; anything that turns or walks
+-- can face any way.
+function A.moveFacing(movement)
+  local NPC = try("src.world.gen2.Npc")
+  local MOVE = NPC and NPC.MOVE or {}
+  if movement == MOVE.STANDING_DOWN then return "down" end
+  if movement == MOVE.STANDING_UP then return "up" end
+  if movement == MOVE.STANDING_LEFT then return "left" end
+  if movement == MOVE.STANDING_RIGHT then return "right" end
+  return "any"
+end
+
+-- Cells an unbeaten trainer currently sees, as a set keyed y*4096+x.
+function A.sightSet(g)
+  local set = {}
+  for _, t in ipairs(A.trainers(g)) do
+    for _, c in ipairs(t.sight_cells) do set[c[2] * 4096 + c[1]] = true end
+  end
+  return set
+end
+
+-- ================================================================ map objects
+
+-- The live NPC whose object row (map def) uses `sprite`, or nil.
+function A.findNpc(g, pred)
+  local w = g and g.world
+  for _, npc in ipairs((w and w.npcs) or {}) do
+    if npc.def and not npc.hidden and pred(npc.def) then return npc end
+  end
+  return nil
+end
+
+function A.npcBySprite(g, sprite)
+  return A.findNpc(g, function(def) return def.sprite == sprite end)
+end
+
+function A.isCounter(map, x, y)
+  local P = permissions()
+  return map:inBounds(x, y) and P.isCounter and P.isCounter(map:cellCollision(x, y)) or false
+end
+
+function A.carpetDir(map, x, y)
+  local P = permissions()
+  if not map:inBounds(x, y) then return nil end
+  return P.carpetDirection(map:cellCollision(x, y))
+end
+
+function A.standable(g, x, y)
+  local map = A.map(g)
+  return map ~= nil and walkable(g, map, x, y) and not A.npcAt(g, x, y) and not A.isWarpTile(map, x, y)
+end
+
+-- ================================================================ screens
+-- Readable contents of menus that draw their own text: marts
+-- (src/ui/gen2/MartMenu.lua entries), the PACK and item PCs (rows), the clock
+-- setter (src/ui/gen2/InitClock.lua pageText/display) and anything else with
+-- a `rows` / `entries` list of { id, name, count?, price? }.
+
+local function rowList(rows)
+  if type(rows) ~= "table" then return nil end
+  local out = {}
+  for i, r in ipairs(rows) do
+    if type(r) ~= "table" then return nil end
+    out[i] = { id = r.id, name = r.name, count = r.count, price = r.price,
+      sold_out = r.soldOut or nil }
+  end
+  return out
+end
+
+function A.describeScreen(g, top, out)
+  local entries = rowList(top.entries) or rowList(top.rows)
+  if entries then out.entries = entries end
+  if isClass(top, "src.ui.gen2.MartMenu") then
+    out.kind = "mart"
+    out.money = A.money(g)
+    out.mart_type = top.martType
+    out.quantity = top.qty
+    if top.qtyItem then out.buying = top.qtyItem.id end
+    if top.message then out.text = top.message.pages and top.message.pages[top.message.page] end
+    if top.confirm then
+      out.text = top.confirm.pages and top.confirm.pages[top.confirm.page]
+      out.confirm = { choice = top.confirm.choice }
+    end
+  elseif isClass(top, "src.ui.gen2.PackMenu") then
+    out.kind = "pack"
+    local p = top.pocket and call(top.pocket, top)
+    out.pocket = p and p.id or json.null
+  end
+  if type(top.pageText) == "function" then
+    out.text = call(top.pageText, top)
+  end
+  if type(top.display) == "function" then
+    local v = call(top.display, top)
+    if v ~= nil then out.value = v end
+  end
+  if type(out.text) == "table" then out.text = table.concat(stringList(out.text) or {}, "\n") end
+end
+
+-- Dev aid: the plain (number/string/boolean) fields of a stack state and one
+-- level of its table fields, for working out what a new screen waits for.
+function A.debugScreen(g, depth)
+  local states = (g and g.stack and g.stack.states) or {}
+  local st = states[#states - (depth or 0)]
+  if not st then return json.null end
+  local function plain(t)
+    local out = json.object({})
+    for k, v in pairs(t) do
+      local tv = type(v)
+      if tv == "number" or tv == "string" or tv == "boolean" then out[tostring(k)] = v end
+    end
+    return out
+  end
+  local out = { name = A.screenName(st), fields = plain(st), tables = json.object({}) }
+  for k, v in pairs(st) do
+    if type(v) == "table" and k ~= "game" and getmetatable(v) == nil then out.tables[tostring(k)] = plain(v) end
+  end
+  return out
+end
+
+function A.mart(g)
+  local top = A.top(g)
+  if isClass(top, "src.ui.gen2.MartMenu") then return top end
+  return nil
+end
+
+-- ================================================================ levels
+-- The mod's level band for the badges held (exports.levelFor[k], ADR 0008),
+-- or nil when the mod does not publish one.
+function A.levelBand(g)
+  local loader = g and g.mods
+  local exports = loader and type(loader.exports) == "table" and loader.exports[MOD_ID] or nil
+  local lf = type(exports) == "table" and exports.levelFor or nil
+  if type(lf) ~= "table" then return nil end
+  local k = A.badges(g).count
+  return lf[k], k
+end
+
+-- ================================================================ route inputs
+
+-- What the running game gives the route planner: the native map tables, the
+-- mod's layout and scope, and the save's own seed (mod.save -> modData).
+function A.routeInputs(g)
+  local data = g and g.data or {}
+  local loader = g and g.mods
+  local exports = loader and type(loader.exports) == "table" and loader.exports[MOD_ID] or nil
+  local modData = g and g.save and g.save.modData and g.save.modData[MOD_ID]
+  return {
+    maps = data.gen2Maps, tilesets = data.gen2Tilesets,
+    pokemon = data.pokemon, encounters = data.gen2Encounters,
+    exports = type(exports) == "table" and exports or nil,
+    savedSeed = type(modData) == "table" and tonumber(modData.inputSeed) or nil,
+    savedScope = type(modData) == "table" and modData.scope or nil,
+  }
+end
+
+-- The party's field-move knowledge (move id -> true).
+function A.partyMoves(g)
+  local out = {}
+  for _, mon in ipairs((g and g.save and g.save.party) or {}) do
+    if not mon.isEgg then
+      for _, mv in ipairs(mon.moves or {}) do out[mv.id] = true end
+    end
+  end
+  return out
+end
+
+function A.inventory(g)
+  local inv = g and g.save and g.save.inventory
+  local out = {}
+  for id, n in pairs(type(inv) == "table" and inv or {}) do
+    if (tonumber(n) or 0) > 0 then out[id] = true end
+  end
+  return out
+end
+
+-- Probe a flag by name without the unknown-name noise: true/false, or nil
+-- when the game has no such flag.
+function A.flag(g, name)
+  local events, engine = flagTables(g)
+  local v = flagValue(g, events, engine, name)
+  if v == json.null then return nil end
+  return v
 end
 
 return A

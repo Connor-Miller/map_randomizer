@@ -159,6 +159,7 @@ return function(game)
   local function brief()
     local b = A.brief(game)
     b.frame = frame
+    b.party = A.partyBrief(game)
     return b
   end
 
@@ -217,6 +218,11 @@ return function(game)
   function C.state(req)
     local s = A.state(game, { flags = req.flags, seed_detail = req.seed_detail == true })
     s.frame = frame
+    s.party_brief = A.partyBrief(game)
+    s.nearby_trainers = A.trainers(game)
+    local band, badgeCount = A.levelBand(game)
+    s.level_band = band or json.null
+    s.level_band_badges = badgeCount or json.null
     s.held = {}
     for b in pairs(held) do s.held[#s.held + 1] = b end
     table.sort(s.held)
@@ -310,105 +316,6 @@ return function(game)
     return brief()
   end
 
-  function C.walk_to(req)
-    needReady()
-    local gx = int(req.x, nil, -1, 4095, "x")
-    local gy = int(req.y, nil, -1, 4095, "y")
-    if gx == nil or gy == nil then reject("bad_request", "walk_to needs x and y") end
-    local budget = int(req.max_frames, 3000, 1, MAX_STEP_FRAMES, "max_frames")
-    for b in pairs(held) do if b == "up" or b == "down" or b == "left" or b == "right" then held[b] = nil end end
-    A.releaseDirs(game)
-
-    local start, map0 = frame, A.mapId(game)
-    local map = A.map(game)
-    local goalIsWarp = map and map:inBounds(gx, gy) and A.isWarpTile(map, gx, gy)
-    local sx, sy = A.pos(game)
-    local steps, refusals = 0, 0
-    local lastX, lastY, stuck, blocker = nil, nil, 0, nil
-    local function result(ok, reason, extra)
-      local r = brief()
-      r.ok, r.reason = ok, reason
-      r.goal = { x = gx, y = gy }
-      r.start = { x = sx, y = sy, map = map0 }
-      r.steps, r.frames = steps, frame - start
-      for k, v in pairs(extra or {}) do r[k] = v end
-      return r
-    end
-    -- A warp's map load (World.mapSetup: fade out, load, fade in) runs for
-    -- a few dozen frames after the step lands; report the map it ends on.
-    -- Settled = loaded, not mid-step (stairs walk you one cell off), and
-    -- either free or showing a screen (a script's text box is the caller's
-    -- business, not something to wait out).
-    local function settleWarp()
-      local calm = 0
-      for _ = 1, 400 do
-        if not A.mapLoading(game) and not A.moving(game)
-            and (A.top(game) ~= nil or not A.busy(game)) then
-          calm = calm + 1
-          if calm >= 12 then break end
-        else
-          calm = 0
-        end
-        wait(1)
-      end
-    end
-    while true do
-      if A.mapId(game) ~= map0 or A.mapLoading(game) then
-        settleWarp()
-        if A.mapId(game) ~= map0 then
-          if goalIsWarp then return result(true, "warped") end
-          return result(false, "map_changed")
-        end
-      end
-      local px, py = A.pos(game)
-      if px == gx and py == gy then
-        if goalIsWarp then wait(2) settleWarp() end
-        if A.mapId(game) ~= map0 then return result(true, "warped") end
-        return result(true, "arrived")
-      end
-      if A.busy(game) then
-        return result(false, "interrupted", { busy_reason = A.busyReason(game) or json.null })
-      end
-      if frame - start >= budget then return result(false, "timeout", { blocker = blocker or json.null }) end
-      local path = A.planPath(game, gx, gy)
-      if not path then
-        local around = {}
-        for _, dir in ipairs(A.DIRS) do
-          local d = A.DELTA[dir]
-          around[dir] = A.describeCell(game, px + d[1], py + d[2])
-        end
-        return result(false, "no_path", { goal_cell = A.describeCell(game, gx, gy),
-                                          around = around })
-      end
-      if px == lastX and py == lastY then
-        stuck = stuck + 1
-        if stuck >= 3 then
-          return result(false, "blocked", { blocker = blocker or json.null, refusals = refusals })
-        end
-      else
-        stuck = 0
-      end
-      lastX, lastY = px, py
-      local dir = path[1]
-      local outcome = stepDir(dir)
-      if outcome == "moved" then
-        steps = steps + 1
-      elseif outcome == "refused" then
-        refusals = refusals + 1
-        local d = A.DELTA[dir]
-        blocker = A.describeCell(game, px + d[1], py + d[2])
-        blocker.dir = dir
-        -- The goal itself is occupied (an NPC, a counter, a sign): we are
-        -- next to it and facing it, which is what talking to it needs.
-        if px + d[1] == gx and py + d[2] == gy then
-          return result(true, "facing_goal", { blocker = blocker })
-        end
-        -- a wandering NPC: give it a moment before re-planning
-        if blocker.kind == "npc" then wait(30) end
-      end
-    end
-  end
-
   function C.screenshot(req)
     local path = req.path
     if path ~= nil and type(path) ~= "string" then reject("bad_request", "path must be a string") end
@@ -476,48 +383,9 @@ return function(game)
 
   function C.checkpoints() return { names = A.checkpointList() } end
 
-  -- Mash A through dialogue (bot.lua Bot:clearDialogue, minus its policy).
-  -- Stops at a YES/NO or other choice, a battle, a non-dialogue screen
-  -- (menus need a decision), or when the world is free again. Returns every
-  -- page it saw.
-  function C.advance_dialogue(req)
-    local maxPresses = int(req.max_presses, 40, 1, 500, "max_presses")
-    local budget = int(req.max_frames, 3000, 1, MAX_STEP_FRAMES, "max_frames")
-    local start, presses, pages, lastPage = frame, 0, {}, nil
-    local function result(reason)
-      if not held.a then A.setHeld(game, "a", false) end
-      local r = brief()
-      r.reason, r.presses, r.pages, r.frames = reason, presses, pages, frame - start
-      return r
-    end
-    while true do
-      local d = A.dialogue(game)
-      if d then
-        local page = d.page or table.concat(d.lines, " ")
-        if page ~= lastPage and page ~= "" then
-          pages[#pages + 1] = page
-          lastPage = page
-        end
-      end
-      if A.battle(game) ~= json.null then return result("battle") end
-      if not A.busy(game) then return result("done") end
-      if d and d.choice ~= json.null and not d.choice.pending then return result("choice") end
-      local top = A.top(game)
-      if top ~= nil and not d then return result("screen") end
-      if presses >= maxPresses then return result("max_presses") end
-      if frame - start >= budget then return result("timeout") end
-      if d and d.on_top and d.waiting_for_button then
-        A.setHeld(game, "a", false)
-        tap("a", 2, 2)
-        presses = presses + 1
-      elseif d and d.on_top and d.typing then
-        A.setHeld(game, "a", true)  -- a held A types every frame, like the cart
-        wait(1)
-      else
-        A.setHeld(game, "a", false)
-        wait(2)  -- a script, cutscene or page clear is running; nothing to press yet
-      end
-    end
+  -- Dev aid: dump a stack state's plain fields (depth 0 = top).
+  function C.debug_screen(req)
+    return A.debugScreen(game, int(req.depth, 0, 0, 20, "depth"))
   end
 
   function C.set_speed(req)
@@ -530,6 +398,24 @@ return function(game)
     quitting = true
     return { quitting = true, frame = frame }
   end
+
+  -- -------------------------------------------------------------- composites
+
+  -- play.lua (walking, dialogue, battles, talking, services, routes) builds
+  -- on these primitives; it reaches the game only through the adapter.
+  local P = {
+    A = A, json = json, here = here, MAX_STEP_FRAMES = MAX_STEP_FRAMES,
+    game = function() return game end,
+    frame = function() return frame end,
+    wait = wait, tap = tap, reject = reject, int = int, brief = brief,
+    needReady = needReady, face = face, stepDir = stepDir,
+    releaseHeldDirs = function()
+      for _, d in ipairs(A.DIRS) do held[d] = nil end
+      A.releaseDirs(game)
+    end,
+    releaseA = function() if not held.a then A.setHeld(game, "a", false) end end,
+  }
+  assert(loadfile(here .. "/play.lua"))(P, C)
 
   -- -------------------------------------------------------------- dispatch
 

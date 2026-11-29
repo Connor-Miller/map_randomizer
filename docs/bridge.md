@@ -6,6 +6,8 @@ The bridge (`tools/bridge/`) is a gen1recomp `POKEPORT_DRIVER` that serves the r
 | --- | --- |
 | `tools/bridge/driver.lua` | The driver: socket, command dispatch, frame timing. No engine reads. |
 | `tools/bridge/adapter.lua` | Every engine-internal read and write. The upgrade-risk surface. |
+| `tools/bridge/play.lua` | Composite commands for an AI player: walking, dialogue, battles, talking, services, travel. Timing and policy only; it reaches the game through the adapter. |
+| `tools/bridge/route.lua` | Route planning over the randomized world, built from `mod/logic/` (dev-only read, like `progress`). |
 | `tools/bridge/json.lua` | JSON codec (pure Lua, with a `null` sentinel). |
 | `tools/bridge/preset.lua` | Pre-launch writer for the identity's `options.lua` (seed, mod on/off). |
 | `tools/bridge/run.sh` | Launcher. Run `run.sh --help` for its options. |
@@ -113,7 +115,11 @@ Notes on the fields:
 
   `phase` is one of `intro`, `menu`, `moves`, `resolving`, `forced-switch`, `submenu`, `evolving` or `done`. `message` is the line in the battle text box (for example `"CYNDAQUIL\nused TACKLE!"`).
 
-- **`screen`**: `{name, depth, phase?, index?, cursor?, labels?, items?}`. Only `name` is always there. The rest appear when the screen object has fields with those names.
+- **`screen`**: `{name, depth, phase?, index?, cursor?, labels?, items?, entries?, text?, value?, kind?}`. Only `name` is always there. The rest appear when the screen object has fields with those names: `entries` from a `rows` / `entries` list (the PACK, item PCs, marts: id, name, count, price), `text` and `value` from `pageText()` / `display()` (the clock setter: `"What day is it?"`, `" SUNDAY"`), and `kind: "mart"` with `money`, `quantity`, `confirm` for marts.
+- **`party_brief`**: one line per Pokémon, `"CYNDAQUIL L6 21/21"` (plus a status). Every brief reply carries it as `party`.
+- **`level_band`**: the mod's expected level band for the badges held, `exports.levelFor[badges]` (`{center, min, max, gymAce}`), or `null` when the mod publishes none. `level_band_badges` is the count used.
+- **`nearby_trainers`**: every trainer object on the map: `name`, `x`, `y`, `facing`, `sight`, `sight_cells` (what it sees now; empty once beaten), `party_levels`, `beaten`, `movement`.
+- The brief shape also carries `picture` (`{species}` while the picture box waits) and `party`.
 
 ### `flags`
 
@@ -156,14 +162,21 @@ Plans a path on the current map on foot and walks it one press at a time, re-pla
 - one-way side walls, ledge hops and ice slides;
 - warp tiles: it avoids them unless one is the goal.
 
-It doesn't Surf.
+It doesn't Surf. By default it prefers paths outside unbeaten trainers' current sight lines: those cells cost 40 extra steps, so the direct way is still taken when there is no other (`avoid_trainers: false` turns this off). `on_encounter` is `stop` (default) or `run`: with `run`, a wild battle on the way is run from (up to 5 tries) and the walk carries on, and each one is listed in `encounters`.
+
+```json
+{"cmd":"walk_to","x":45,"y":12,"on_encounter":"run"}
+→ {..brief.., "ok":true, "reason":"arrived", "encounters":[{"species":"PIDGEY","level":5,"outcome":"run"}]}
+```
 
 On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps` and `frames`. `reason` is one of:
 
 - `arrived`: you're on the cell.
 - `warped`: the goal was a door, stair or warp tile. The bridge waits for the map load and the step off the stairs, then reports the new map.
 - `facing_goal`: the goal cell is occupied (an NPC, a sign or a counter). You're next to it and facing it, so `press a` talks to it. This reason has `ok: true`.
-- `interrupted`: a script, text box or battle took over. Comes with `busy_reason`.
+- `battle`: a wild or trainer battle started. Comes with `battle` (the snapshot). The bridge waits through the transition swirl first, so the battle is on screen. A step that lands just as an encounter rolls reports `battle`, never `arrived`.
+- `trainer`: a trainer's sight line caught you (the "!" scene is running). Comes with `trainer` (see `nearby_trainers`).
+- `interrupted`: a script or text box took over. Comes with `busy_reason`.
 - `no_path`: comes with `goal_cell` and `around` (the four neighbouring cells as `{x, y, kind: floor|wall|water|npc|warp|out_of_bounds, collision}`).
 - `blocked`: the same cell refused three times. Comes with `blocker`.
 - `map_changed`, `timeout`.
@@ -194,23 +207,155 @@ Dev/test only. It jumps to a cell through `World:warpToMapId`, the same path scr
 
 It returns a brief state after the map load settles. Errors: `teleport_failed` (`unknown_map`, `no_world`, or the engine refused).
 
-Exit mats inside buildings are carpet warps. `walk_to` onto the mat doesn't fire them. Stand on the mat and `hold` the direction toward the edge.
+Exit mats inside buildings are carpet warps. `walk_to` onto the mat doesn't fire them; `take_warp` does.
 
 ### `advance_dialogue`
 
 ```json
-{"cmd":"advance_dialogue","max_presses":40}
+{"cmd":"advance_dialogue","max_presses":40,"answers":["no","yes"]}
 → {..brief.., "reason":"screen", "presses":12, "frames":924,
    "pages":["Oh, CHRIS…! Our neighbor, PROF.","ELM, was looking for you.", ...]}
 ```
 
-Holds A while text types and taps A when a page waits for a button. It stops on one of these `reason`s:
+Holds A while text types and taps A when a page waits for a button. Three kinds of wait show no page arrow and are handled too:
 
-- `choice`: a YES/NO box is up.
+- a **jingle page** ("CHRIS received POKéGEAR."): `TextBox:sfxHeld` reads no input until the sound ends, and audio runs on the wall clock, so at a high speed it holds for thousands of frames. The bridge waits it out on the wall clock (up to 15 s), without counting presses or frames, then presses.
+- the **picture box** (the starter's picture in Elm's lab): a world-level `waitbutton` under `pokepic` (`World.waitButton`), with nothing on the stack. It's pressed, and logged as the page `[picture of CYNDAQUIL]`.
+- anything else: when nothing at all has changed for 40 frames while a text box is up, it presses A.
+
+`answers` answers YES/NO boxes in order: `"yes"`, `"no"` or a 1-based row. Each is recorded in `answered` with the question page. It stops on one of these `reason`s:
+
+- `choice`: a YES/NO box is up and no answer is left.
 - `battle`.
 - `screen`: a menu, or any screen that isn't a text box. For example, Mom's clock setter is `src.ui.gen2.InitClock`.
 - `done`: the world is free.
 - `max_presses` or `timeout`.
+
+### `take_warp`
+
+```json
+{"cmd":"take_warp","x":7,"y":7}  →  {..brief.., "ok":true, "reason":"warped", "mat":"down"}
+```
+
+Walk onto the warp at (x, y) and go through it. A door, stair or cave mouth fires on arrival. An exit mat (a carpet, `World:checkCarpetWhileStanding`) is held toward its edge until it fires. `reason` is `warped`, `mat_did_not_fire`, or any `walk_to` reason.
+
+### `talk_to`
+
+```json
+{"cmd":"talk_to","x":3,"y":1,"answers":["yes"]}
+→ {..brief.., "reason":"done", "pages":["Hello! Welcome to our POKéMON CENTER.", ...],
+   "answered":[{"question":"Shall we heal your POKéMON?","answer":"yes"}],
+   "talked_to":{"x":3,"y":1,"from":{"x":3,"y":3},"facing":"up","across_counter":true}}
+```
+
+Picks the nearest cell next to the target, or two cells back across a counter (a counter doubles an A press's reach, `CheckFacingObject`). It walks there, faces the target, presses A and runs `advance_dialogue`. `reason` is an `advance_dialogue` reason, `nothing_there` (nobody answered, e.g. the NPC walked off), `no_path`, or the walk's reason.
+
+### `heal`
+
+Inside a Pokémon Center 1F: `talk_to` the nurse (the map's `SPRITE_NURSE` object) and answer yes. Returns the `talk_to` reply plus `healed` (every Pokémon at full HP), `party_before` and `party`. Error `no_nurse` elsewhere.
+
+### `buy`
+
+```json
+{"cmd":"buy","item":"POKE_BALL","count":1}
+→ {..brief.., "ok":true, "bought":1, "spent":200, "money":0, "problem":null,
+   "stock":[{"id":"POKE_BALL","name":"POKé BALL","price":200}, ...]}
+```
+
+Inside a mart: talk to the clerk (`SPRITE_CLERK`, or `SPRITE_PHARMACIST` for the Mahogany shopkeeper, or the one at an explicit `x`, `y`). Then it drives `src/ui/gen2/MartMenu.lua`: BUY on the top menu, the row (by setting the list index), the quantity, YES on the price, then out. `problem` is set when the mart doesn't sell the item or you can't afford it. Nothing is bought then, and `stock` still lists the shelf. While a mart is open, `state.screen` shows `kind: "mart"`, `entries` (id, name, price), `money`, `quantity` and the current `text`.
+
+### Battles: `fight`, `run`, `switch`, `use_item`, `battle_continue`
+
+```json
+{"cmd":"fight","move":"EMBER"}
+{"cmd":"fight"}                                  // strongest move with PP left
+{"cmd":"run","attempts":5}
+{"cmd":"switch","slot":2}
+{"cmd":"use_item","item":"POTION","target":1}
+{"cmd":"use_item","item":"POKE_BALL"}
+{"cmd":"battle_continue"}
+```
+
+```json
+→ {..brief.., "stopped":"action", "outcome":"ongoing",
+   "text":["Wild SENTRET appeared!","Go! CYNDAQUIL!","CYNDAQUIL used TACKLE!","A critical hit!",
+           "Enemy SENTRET used DEFENSE CURL!","Enemy SENTRET's DEFENSE went up!"],
+   "chose":{"move":"TACKLE","slot":1}, "battle":{...,"waiting_for":"action"}, "party":["CYNDAQUIL L6 21/21"]}
+→ {..., "stopped":"ended", "outcome":"win",
+   "text":["CYNDAQUIL used TACKLE!","Enemy SENTRET fainted!","CYNDAQUIL gained 40 EXP. Points!","CYNDAQUIL grew to level 7!"]}
+```
+
+Each action first plays the battle forward to the action menu: intro lines, send-outs, the previous turn's tail. Then it makes its choice through the battle screen's own semantic entry points (`BattleState:chooseMenu`, `chooseMove`, `useItem`; a party slot through the party list's `onChoose`), never by steering the cursor. Then it plays the turn out to the next decision:
+
+- It taps A through every line and the level-up stats box. Taps, not a held A: those boxes read button edges.
+- It answers the yes/no prompts by policy: nickname no; the trainer's "change Pokémon?" offer `shift` (default no); "use next Pokémon?" after a faint yes (`on_faint: "run"` flees instead); "forget a move to learn X?" no unless `learn` is a slot 1-4 to replace.
+- On a forced switch it sends the first healthy Pokémon, or `next_mon`.
+- During an evolution it never presses B.
+
+`stopped` is `action` (your next turn), `ended` (see `outcome`: `win`, `lose`, `run`, `caught`, `fled`, `draw`), or a prompt the policy doesn't cover (`yes_no`, `party`, `pack`, `screen`). `run` refuses in a trainer battle. `use_item` outside a battle uses the item from the field PACK (`Game2:usePartyItem`) on `target` (default slot 1).
+
+`state.battle` gains `waiting_for`: what the battle is waiting for right now, worked out from `BattleState:update`'s early-return ladder. It is one of:
+
+- `action`: the FIGHT/PKMN/PACK/RUN menu;
+- `move`: the move list;
+- `button`: a line, the stats box or an item result;
+- `yes_no`: a prompt; `prompt` says which (`nickname`, `switch_offer`, `use_next_mon`, `forget_a_move`, `stop_learning`, `choice_box`);
+- `forget_slot`, `party`, `pack`, `dialogue`, `evolution`;
+- `animation`: the intro slide, typing, an animation or the HP drain;
+- `ending`.
+
+### `route_to`, `travel_to`
+
+```json
+{"cmd":"route_to","key_area":"BUGSY"}
+{"cmd":"route_to","map":"EARLS_POKEMON_ACADEMY"}
+{"cmd":"route_to","map":"AZALEA_GYM","assume":["SURF"],"avoid_wild":true}
+```
+
+```json
+→ {"ok":true, "hops":2, "scope":"johto", "layout":"mod exports", "target":"EARLS_POKEMON_ACADEMY",
+   "steps":[
+     {"kind":"door","from_map":"CHERRYGROVE_CITY","door":"CHERRYGROVE_CITY#2","shuffled_to":"ECRUTEAK_CITY#12",
+      "exit":{"x":29,"y":3,"warp":2,"mat":null},"to_map":"ECRUTEAK_CITY","arrival":{"x":37,"y":7},
+      "trainers":[],"wild":false,"needs_before":[],"req":null,"held":true},
+     {"kind":"door","from_map":"ECRUTEAK_CITY","door":"ECRUTEAK_CITY#4", ...}]}
+```
+
+The graph is the logic's own region graph (`mod/logic/world.lua`, built from the game's `gen2Maps` / `gen2Tilesets`). The door layout comes from the mod's `exports.layout`. If the mod hasn't published one, it is rebuilt from the save's stored seed and scope (`modData.map_randomizer`) with `logic/seed.lua`, the way `tools/seed.lua` does. With no seed at all it is the vanilla layout; `layout` says which. The search is a cheapest-path search over region edges, cost 1 per door, warp or connection. `avoid_wild` adds a cost for wild areas.
+
+Requirements are evaluated against what the player holds now:
+
+- party, badges (`ENGINE_*BADGE`) and bag items;
+- story flags mapped from the catalog's grant names in `route.lua` `STORY` (any the game lacks are listed in `unmapped_flags`);
+- `HM_USER_<MOVE>` = a party Pokémon knows the move;
+- the catalog's derived capabilities (CUT, SURF, TAKEOVER, ...).
+
+`assume` adds names on top.
+
+What each step carries:
+
+- `exit`: the cell to walk to. `mat` is the direction to push on an exit mat; for a `connection`, `dir` is the edge to step off.
+- `trainers`: unbeaten trainers (from the map's objects and their beaten flags) whose sight may cover the likely walk to the exit. A standing trainer sees the way it faces; a spinner or walker sees any way.
+- `needs_before`: in-map requirements on the way, like CUT or SURF.
+
+When nothing is reachable with what you hold, `ok:false` and `reason:"requirements"`, with `missing` (the names in the way) and the `steps` of the route that would work.
+
+`travel_to` takes the same target, plus `on_encounter` and `max_hops`. It re-plans after every hop, then walks to the exit and goes through: `take_warp` for doors, stairs and mats, a step off the edge for connections. It stops and says where, with `reason`:
+
+- `arrived`;
+- `battle` or `trainer`;
+- `interrupted` (dialogue or a script);
+- `needs` (a requirement you don't hold);
+- `hop_failed` or `unexpected_map`;
+- `manual_step` (an elevator or script ride);
+- `no_route`;
+- `max_hops`.
+
+`hops_done` lists each hop with its door and any encounters run from.
+
+### `debug_screen`
+
+Dev aid: the plain fields (numbers, strings, booleans, one level of tables) of a stack state, `depth` 0 = top. It's for working out what a new screen waits for.
 
 ### `screenshot`
 
@@ -284,9 +429,25 @@ Recheck these when the engine updates. All except the first two and the last are
 | `game.mods.{mods, exports, modOptions}` | `src/mods/Loader.lua` | seed info |
 | `GameVersion.get`, `GameSpeed.clamp` | `src/core/` | version, speed |
 | `options.lua` keys `modOptions`, `modsByVersion`; `tools/driver_preflight.lua` | `src/core/SaveData.lua`, `src/mods/Loader.lua` `_loadState` | `run.sh`, `preset.lua` |
+| `BattleState:{chooseMenu, chooseMove, useItem}` and the fields `phase, message, typedText, typer, anim, hpAnim, slideFrame, winSliding, trainerSlide, backpicSlide, faintSlide, captureFade, waitSfx, messageDelay, messageTimer, pendingLearn, forgetIndex`; yes/no index fields `nicknameIndex, shiftIndex, nextMonIndex, forgetChoice`; `BattleAnimView.SLIDE_FRAMES` | `src/ui/gen2/BattleState.lua` | battle commands, `waiting_for` |
+| `Battle.outcome` (`win, lose, run, caught, fled, draw`) | `src/battle/gen2/Battle.lua` | battle `outcome` |
+| `PartyMenu.{onChoose, onCancel, party, prompt, index, itemResult, submenu}` | `src/ui/gen2/PartyMenu.lua` | switch, item targets, forced switch |
+| `EvolutionAnim.phase` | `src/ui/gen2/EvolutionAnim.lua` | evolution waits |
+| the `Gen2BattleTransition` screen (`src.ui.gen2.BattleTransition`) | `src/world/gen2/World.lua` `pushBattleTransition` | encounter detection |
+| `MartMenu.{phase, entries, index, qty, qtyMax, qtyItem, message, confirm, topIndex, martType}` | `src/ui/gen2/MartMenu.lua` | `buy`, mart `screen` |
+| `PackMenu.rows`, `PackMenu:pocket()`; `InitClock:pageText()/display()` | `src/ui/gen2/PackMenu.lua`, `InitClock.lua` | readable `screen` |
+| `TextBox:sfxHeld()` / `sfxWait`; `World.waitButton`, `World.pokePicName` | `src/render/TextBox.lua`, `src/world/gen2/World.lua` | jingle and picture waits |
+| `Game2:usePartyItem` | `src/core/Game2.lua` | `use_item` outside battle |
+| `world.npcs[].def.{trainer, sight, movement, sprite}`, `World:trainerBeaten`, `Trainers.lookup`, `NPC.MOVE`; `data.trainers` | `src/world/gen2/World.lua`, `Trainers.lua`, `Npc.lua` | `nearby_trainers`, route trainer warnings, nurse/clerk lookup |
+| `Permissions.isCounter` | `src/world/gen2/Permissions.lua` | `talk_to` across counters |
+| `game.data.{gen2Maps, gen2Tilesets, pokemon, gen2Encounters}`, `save.modData.map_randomizer.{inputSeed, scope}`, mod `exports.{layout, scope, status, levelFor}` | `src/core/Game2.lua`, the mod | `route_to`, `level_band` |
+| `mod/logic/` (`seed`, `world`, `logic`, `req`, `collision`) and the catalog's grant names | this repo | `route_to` (and the `STORY` flag map in `route.lua`) |
 
 ## Traps
 
 - **The require guard blocks `require("socket")` in a driver.** `src/mods/Loader.lua` treats any chunk whose source path isn't under the engine's `src/` as a mod, and mods need the `network` manifest permission for `socket`. The adapter takes luasocket from `package.loaded` after `require("src.link.Net")` (engine code, allowed) has loaded it.
-- **Screens that draw their own text aren't readable yet.** `dialogue` reads `TextBox` only. Screens like `InitClock` and the menus report their module name and cursor, not their text. Take a `screenshot` to see them.
+- **Screens that draw their own text are only partly readable.** `dialogue` reads `TextBox` only. `screen` reads what a screen exposes (`pageText`, `display`, `rows`/`entries`): the clock setter, marts, the PACK. Anything else reports its module name and cursor; take a `screenshot` to see it.
+- **Jingles run on the wall clock.** A "received X" page holds until its sound ends in real time (`TextBox:sfxHeld`), so at `--speed 10` it holds about 1,800 frames. `advance_dialogue` waits on the wall clock there.
+- **A YES/NO box stays up 15 frames after the answer.** `ChoiceBox` holds before popping; reading it again in that window looks like a second question. `advance_dialogue` waits for the box to go.
+- **The starter's picture is not a screen.** It is a world `waitbutton` under `pokepic` with nothing on the stack and no text box; `brief.picture` shows it.
 - **Stairs walk you one cell.** After a warp the engine steps the player off the stairs a few frames after the map load. `walk_to` waits for 12 calm frames before it reports.

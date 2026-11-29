@@ -68,7 +68,10 @@ npm install
 npm run build
 npm test          # unit tests against a fake bridge
 npm run smoke     # launches the real game hidden, plays a few steps through MCP, quits
+npm run smoke:play  # the player tools on johto seed 12345: starter flow, battle, heal, buy, travel_to
 ```
+
+`smoke:play` starts its later segments from the playtest checkpoints `j12345-02-cherrygrove` and `j12345-14-route30-healed` in the crystal-dev identity. Set `SMOKE_ONLY=heal,buy` to pick segments.
 
 Add it to Claude Code with this command:
 
@@ -89,4 +92,11 @@ Or add it to a project's `.mcp.json`:
 }
 ```
 
-The tools are `launch_game`, `stop_game`, `get_state`, `get_flags`, `press`, `step`, `walk_to`, `advance_dialogue`, `screenshot`, `checkpoint_save`, `checkpoint_load`, `list_checkpoints` and `set_speed`. If a bridge is already running on the port (you started `run.sh` yourself), the tools attach to it instead of launching their own game.
+The tools fall into these groups:
+
+- **Game and state:** `launch_game`, `stop_game`, `get_state`, `get_flags`, `get_progress`, `screenshot`, `checkpoint_save`, `checkpoint_load`, `list_checkpoints`, `set_speed`.
+- **Raw input:** `press`, `step`.
+- **Moving:** `walk_to` (with `on_encounter: "run"`), `take_warp`, `route_to` / `travel_to` (planning and walking over the randomized door layout).
+- **People and services:** `talk_to`, `advance_dialogue` (with `answers`), `heal`, `buy`.
+- **Battles:** `fight`, `run`, `switch`, `use_item`, `battle_continue`.
+- **Tests only:** `debug_teleport`. If a bridge is already running on the port (you started `run.sh` yourself), the tools attach to it instead of launching their own game.

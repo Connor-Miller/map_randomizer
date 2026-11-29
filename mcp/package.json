@@ -14,7 +14,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "smoke": "node test/smoke.ts"
+    "smoke": "node test/smoke.ts",
+    "smoke:play": "node test/smoke-play.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

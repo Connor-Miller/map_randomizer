@@ -98,9 +98,10 @@ export function createServer(session = new Session()): McpServer {
       instructions: [
         "Play Pokémon Crystal (gen1recomp, with the map_randomizer mod) through these tools.",
         "Start with launch_game, then get_state. Coordinates are map cells: x grows right, y grows down, (0,0) is the map's top-left.",
-        "Movement: walk_to plans a path inside the current map and walks it; it stops if a script, text box or battle takes over.",
-        "Doors, stairs and cave mouths are listed in get_state.warps; walk_to a warp's (x, y) to go through it. Exit mats inside buildings fire only when you stand on the mat and press toward the edge (hold the direction): walk_to onto the mat, then press down.",
-        "Text: when get_state.dialogue is set, call advance_dialogue; answer YES/NO and menus with press.",
+        "Getting around: route_to plans door-by-door over the RANDOMIZED world (with trainers and requirements on the way) and travel_to walks that plan; walk_to moves inside the current map; take_warp goes through one door, stair or exit mat.",
+        "People: talk_to(x, y) walks next to someone (across a counter too), faces them and reads the conversation; heal (inside a Pokemon Center) and buy (inside a mart) do the whole service.",
+        "Battles: fight(move), run(), switch(slot), use_item(item, target) each play one turn out and return the battle text and both sides' HP; battle_continue plays to the next decision. get_state.battle.waiting_for says what the battle wants.",
+        "Text: when get_state.dialogue is set, call advance_dialogue (answers answers YES/NO boxes in order); use press for menus.",
         "The game runs at 60 frames per second of game time and keeps running between calls.",
         "Save a checkpoint before anything risky and checkpoint_load to retry.",
       ].join(" "),
@@ -140,7 +141,10 @@ export function createServer(session = new Session()): McpServer {
       "bag, badges, money, the current map's warps (door/stair cells and where they lead in the unrandomized game), " +
       "dialogue (the text box lines on screen, and choice labels/cursor when a YES/NO box is up), battle (phase, message, " +
       "your active mon and the enemy), screen (the name and cursor of any open menu), busy (true when a script, text, " +
-      "menu or battle owns the controls), and seed (the randomizer seed, or null if the mod has not published one).",
+      "menu or battle owns the controls), and seed (the randomizer seed, or null if the mod has not published one). " +
+      "Also: party_brief (one line per Pokemon: name, level, HP), level_band (the randomizer's expected wild/trainer level " +
+      "for your badge count, null if the mod publishes none), nearby_trainers (trainers on this map: position, facing, sight " +
+      "cells, party levels, beaten), and battle.waiting_for (action, move, button, yes_no, forget_slot, party, animation...).",
     inputSchema: {
       flags: z.array(z.string()).optional()
         .describe("Event/engine flag names to read, e.g. EVENT_GOT_A_POKEMON_FROM_ELM. A trailing * matches a prefix (EVENT_GOT_*)."),
@@ -193,16 +197,148 @@ export function createServer(session = new Session()): McpServer {
       "facing_goal (the target cell is occupied, e.g. an NPC or sign: you stand next to it facing it, so press a to talk). " +
       "ok=false with reason interrupted (a script, text box or battle took over: see busy_reason, then advance_dialogue), " +
       "no_path (unreachable on foot; 'around' describes your neighbouring cells), blocked (the same step kept failing; see blocker), " +
-      "map_changed (you left the map some other way) or timeout.",
+      "map_changed (you left the map some other way) or timeout; battle (a wild battle started: fight/run; with on_encounter=run " +
+      "wild battles are run from and the walk goes on, see encounters); trainer (a trainer spotted you; see trainer). " +
+      "Paths avoid unbeaten trainers' sight lines when another way exists.",
     inputSchema: {
       x: z.number().int().describe("Target cell x on the current map."),
       y: z.number().int().describe("Target cell y on the current map."),
       max_frames: z.number().int().min(1).max(36000).optional().describe("Give up after this many frames. Default 3000."),
+      on_encounter: z.enum(["stop", "run"]).optional().describe("stop (default): return at a wild battle. run: run from wild battles and keep walking."),
+      avoid_trainers: z.boolean().optional().describe("Prefer paths outside trainers' sight. Default true."),
     },
   }, (args) => guard(async () => {
     const budget = args.max_frames ?? 3000;
-    return ok(await session.request("walk_to", { x: args.x, y: args.y, max_frames: budget }, framesTimeout(budget + 600)));
+    return ok(await session.request("walk_to", { ...args, max_frames: budget }, framesTimeout(budget + 600) + 60_000));
   }));
+
+  server.registerTool("take_warp", {
+    title: "Go through a door",
+    description:
+      "Walk onto the warp at (x, y) and go through it: a door, stair or cave mouth fires on arrival; an exit mat is held " +
+      "toward its edge until it fires. Returns reason warped (with the new map and position) or why not.",
+    inputSchema: {
+      x: z.number().int().min(0), y: z.number().int().min(0),
+      on_encounter: z.enum(["stop", "run"]).optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("take_warp", args, 180_000))));
+
+  server.registerTool("talk_to", {
+    title: "Talk to someone",
+    description:
+      "Walk next to the person or object at (x, y) (or to the far side of a counter in front of it, like a nurse or clerk), " +
+      "face it, press A, and read the whole conversation. answers answers YES/NO boxes in order (\"yes\", \"no\" or a row " +
+      "number); without one it stops at the first choice (reason choice). Returns pages (all the text), reason " +
+      "(done, choice, battle, screen) and talked_to.",
+    inputSchema: {
+      x: z.number().int().min(0), y: z.number().int().min(0),
+      answers: z.array(z.union([z.enum(["yes", "no"]), z.number().int().min(1)])).optional(),
+      on_encounter: z.enum(["stop", "run"]).optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("talk_to", args, 240_000))));
+
+  server.registerTool("heal", {
+    title: "Heal at a Pokemon Center",
+    description: "Inside a Pokemon Center 1F: talk to the nurse, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), party_before and party.",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.request("heal", {}, 240_000))));
+
+  server.registerTool("buy", {
+    title: "Buy at a mart",
+    description:
+      "Inside a mart: talk to the clerk (or the one at x, y), buy count of item, and leave the menu. Returns bought, spent, " +
+      "money, stock (every item the mart sells with its price) and problem (not sold here, not enough money).",
+    inputSchema: {
+      item: z.string().describe("Item id, e.g. POKE_BALL, POTION, ANTIDOTE, REPEL."),
+      count: z.number().int().min(1).max(99).optional().describe("How many. Default 1."),
+      x: z.number().int().min(0).optional(), y: z.number().int().min(0).optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("buy", args, 240_000))));
+
+  const battleArgs = {
+    learn: z.union([z.literal("no"), z.number().int().min(1).max(4)]).optional()
+      .describe("If a Pokemon wants to learn a 5th move: \"no\" (default) keeps the four, or the slot (1-4) to replace."),
+    shift: z.boolean().optional().describe("Accept the offer to switch when a trainer sends out the next Pokemon. Default false."),
+    on_faint: z.enum(["next", "run"]).optional().describe("Wild battle, your Pokemon fainted: next (default) sends the first healthy one, run tries to flee."),
+    next_mon: z.number().int().min(1).max(6).optional().describe("Party slot to send in after a faint (default: first healthy)."),
+  };
+  const battleNote =
+    " It first plays the battle forward to the action menu (intro lines, send-outs), so the choice always lands on a " +
+    "menu that takes input. Returns text (every battle line in order), battle (both sides with HP, waiting_for), party, " +
+    "stopped (action = your next turn; ended = the battle is over, see outcome win/lose/run/caught/fled) and outcome.";
+
+  server.registerTool("fight", {
+    title: "Battle: use a move",
+    description: "Use a move this turn and play the turn out." + battleNote,
+    inputSchema: {
+      move: z.union([z.string(), z.number().int().min(1).max(4)]).optional()
+        .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the strongest move with PP left."),
+      ...battleArgs,
+    },
+  }, (args) => guard(async () => ok(await session.request("fight", args, 240_000))));
+
+  server.registerTool("run", {
+    title: "Battle: run away",
+    description: "Run from a wild battle (each failure costs a turn). attempts retries until it works or attempts run out." + battleNote,
+    inputSchema: { attempts: z.number().int().min(1).max(20).optional().describe("Default 1."), ...battleArgs },
+  }, (args) => guard(async () => ok(await session.request("run", args, 240_000))));
+
+  server.registerTool("switch", {
+    title: "Battle: switch Pokemon",
+    description: "Send in the party Pokemon in slot (1-6) this turn." + battleNote,
+    inputSchema: { slot: z.number().int().min(1).max(6), ...battleArgs },
+  }, (args) => guard(async () => ok(await session.request("switch", args, 240_000))));
+
+  server.registerTool("use_item", {
+    title: "Use an item",
+    description:
+      "Use a bag item. In battle it is this turn's action: a ball is thrown, a potion goes to target (party slot, default " +
+      "the first healthy). Outside battle a potion-like item is used on target (default slot 1)." + battleNote,
+    inputSchema: {
+      item: z.string().describe("Item id, e.g. POKE_BALL, POTION."),
+      target: z.number().int().min(1).max(6).optional(),
+      ...battleArgs,
+    },
+  }, (args) => guard(async () => ok(await session.request("use_item", args, 240_000))));
+
+  server.registerTool("battle_continue", {
+    title: "Battle: continue",
+    description: "Play the battle forward to the next decision (or its end) without choosing anything: intro lines, level-ups, the end-of-battle text." + battleNote,
+    inputSchema: { ...battleArgs },
+  }, (args) => guard(async () => ok(await session.request("battle_continue", args, 240_000))));
+
+  const routeTarget = {
+    map: z.string().optional().describe("Destination map id, e.g. AZALEA_TOWN."),
+    x: z.number().int().min(0).optional().describe("Optional cell on that map."),
+    y: z.number().int().min(0).optional(),
+    key_area: z.string().optional().describe("Or a logic key area id: a gym (FALKNER, BUGSY, WHITNEY, MORTY, CHUCK, JASMINE, PRYCE, CLAIR), ELITE_FOUR, STARTER, HM_SURF, ..."),
+    assume: z.array(z.string()).optional().describe("Requirement names to treat as held (e.g. [\"SURF\"]), to see a route you are about to unlock."),
+  };
+
+  server.registerTool("route_to", {
+    title: "Plan a route",
+    description:
+      "Plan the way from here to a map or key area over the randomized door layout, using what you hold now (badges, " +
+      "items, story flags, your party's field moves). Returns steps in order: kind (door, warp, connection), from_map, " +
+      "exit (the cell to walk to; mat = the direction to push on an exit mat; dir = the edge to step off), to_map, arrival, " +
+      "trainers (unbeaten trainers whose sight may cover the walk to that exit, with levels), wild (wild Pokemon on the way), " +
+      "needs_before (in-map requirements like CUT or SURF). If no route exists with what you hold, ok=false with missing " +
+      "(the requirements in the way) and the route that would work once you have them.",
+    inputSchema: { ...routeTarget, avoid_wild: z.boolean().optional().describe("Prefer routes through fewer wild areas.") },
+  }, (args) => guard(async () => ok(await session.request("route_to", args, 60_000))));
+
+  server.registerTool("travel_to", {
+    title: "Travel to a map",
+    description:
+      "Plan (as route_to) and walk it hop by hop, re-planning after each hop. Stops at battles (unless on_encounter=run " +
+      "for wild ones), trainers, dialogue, a requirement you do not hold, or a hop that did not go where the plan said, and " +
+      "returns where it stopped (reason) with hops_done. Call it again after dealing with the interruption.",
+    inputSchema: {
+      ...routeTarget,
+      on_encounter: z.enum(["stop", "run"]).optional().describe("stop (default) or run from wild battles and keep going."),
+      max_hops: z.number().int().min(1).max(500).optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("travel_to", args, 900_000))));
 
   server.registerTool("get_progress", {
     title: "Completion progress",
@@ -230,12 +366,15 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Read through the open text box: presses A whenever a page is waiting and holds A while text types. Stops at a " +
       "YES/NO or other choice (reason choice; answer with press), a battle (battle), a menu or other screen (screen), " +
-      "or when the conversation is over (done). Returns every page of text it saw, in order.",
+      "or when the conversation is over (done). Returns every page of text it saw, in order. Jingle pages and picture " +
+      "boxes that wait without an arrow are pressed through too.",
     inputSchema: {
       max_presses: z.number().int().min(1).max(500).optional().describe("Stop after this many A presses. Default 40."),
+      answers: z.array(z.union([z.enum(["yes", "no"]), z.number().int().min(1)])).optional()
+        .describe("Answers for YES/NO boxes in order (\"yes\", \"no\" or a row number). Without them it stops at the first choice."),
     },
   }, (args) => guard(async () => ok(await session.request("advance_dialogue",
-    { max_presses: args.max_presses ?? 40 }, framesTimeout(3000)))));
+    { max_presses: args.max_presses ?? 40, answers: args.answers }, framesTimeout(3000) + 120_000))));
 
   server.registerTool("screenshot", {
     title: "Take a screenshot",
