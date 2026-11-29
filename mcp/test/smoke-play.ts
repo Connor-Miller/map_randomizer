@@ -17,6 +17,8 @@
 // hatching mid-grind), door (stairs you stand on, the pocket Center 2F), pc,
 // menu (a vending machine's script menu), cianwood (path boulders and the
 // checkpoint keeping them), icepath (hole boulders), union (boulder past water).
+// Round 7: forget (teach drops the move named), cap (level cap, markers and
+// grind at_cap via debug_exports), lance (league_next through Lance's scene).
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -479,6 +481,44 @@ try {
     const p = await solveLoop({ x: 3, y: 11 });                     // across the water, past (7,10)
     log("Union Cave B1F boulder", { solved: p.solved, pushes: p.pushes });
     assert.equal(p.solved, true);
+  }
+
+  // round 7 ---------------------------------------------------------------
+
+  if (want("forget")) {
+    await call("checkpoint_load", { name: "j12345d-45-pre-grind" });
+    const t = await call("teach", { item: "TM_DYNAMICPUNCH", slot: 1, forget: "EMBER" });
+    log("teach forgetting by name", { forgot: t.forgot, moves: t.moves });
+    assert.equal(t.forgot, "EMBER");
+    assert.ok((t.moves as string[]).includes("IRON_TAIL"), "slot 1 (IRON_TAIL) is kept");
+  }
+
+  if (want("cap")) {
+    await call("checkpoint_load", { name: "j12345d-45-pre-grind" });
+    const before = await call("get_state");
+    log("level cap before the mod has one", { level_cap: before.level_cap, markers: before.markers });
+    // test setup until the mod publishes them: a cap every member is at, and markers
+    await call("debug_exports", { set: { levelCap: 17, levelCapOn: true,
+      markers: [{ x: 9, y: 1, kind: "quest", label: "test" }] } });
+    const st = await call("get_state");
+    log("level cap and markers", { level_cap: st.level_cap, on: st.level_cap_on, brief: st.party_brief, markers: st.markers });
+    assert.equal(st.level_cap, 17);
+    assert.ok((st.party_brief as string[])[0]?.endsWith("(cap)"));
+    const near = await call("route_to", { nearest: "MARKER" });
+    assert.equal(near.count, 1);
+    const g = await call("grind", { battles: 2 });
+    log("grind at the cap", { reason: g.reason, map: g.map });
+    assert.equal(g.reason, "at_cap");
+    assert.equal((g.battles as R[]).length, 0);
+    await call("debug_exports", { set: { levelCap: null, levelCapOn: null, markers: null } });
+  }
+
+  if (want("lance")) {
+    await call("checkpoint_load", { name: "j12345d-56-karen-beaten" });
+    const l = await call("league_next");             // through the walk-up scene in Lance's room
+    log("league_next to Lance", { reason: l.reason, map: l.map });
+    assert.equal(l.reason, "battle");
+    assert.equal(l.map, "LANCES_ROOM");
   }
 
   const stopped = await call("stop_game");

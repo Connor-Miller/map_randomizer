@@ -234,6 +234,12 @@ return function(game)
     local band, badgeCount = A.levelBand(game)
     s.level_band = band or json.null
     s.level_band_badges = badgeCount or json.null
+    -- the mod's level cap (exports.levelCap / levelCapOn; null on a mod
+    -- without one) and its "!" markers on this map (exports.markers)
+    local cap, capOn = A.levelCap(game)
+    s.level_cap = cap or json.null
+    s.level_cap_on = capOn == nil and json.null or capOn
+    s.markers = A.markers(game)
     s.held = {}
     for b in pairs(held) do s.held[#s.held + 1] = b end
     table.sort(s.held)
@@ -412,6 +418,23 @@ return function(game)
   -- Dev aid: dump a stack state's plain fields (depth 0 = top).
   function C.debug_screen(req)
     return A.debugScreen(game, int(req.depth, 0, 0, 20, "depth"))
+  end
+
+  -- Dev/test only: set keys on the mod's exports table (levelCap,
+  -- levelCapOn, markers, ...) to try the bridge's handling of a mod export
+  -- before the mod publishes it. The mod may overwrite them at any time.
+  function C.debug_exports(req)
+    local e = A.exportsOf(game)
+    if not e then reject("no_exports", "the mod has published no exports table") end
+    if type(req.set) ~= "table" then reject("bad_request", "set is an object of export keys") end
+    local keys = {}
+    for k, v in pairs(req.set) do
+      if v == json.null then v = nil end
+      e[k] = v
+      keys[#keys + 1] = k
+    end
+    table.sort(keys)
+    return { set = keys }
   end
 
   -- Dev aid: the current map as text rows, one char a cell: @ you, . floor,

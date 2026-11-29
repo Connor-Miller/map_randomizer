@@ -489,6 +489,11 @@ function P.advanceDialogue(opts)
       wait(2)
     elseif top ~= nil and not d then
       return result("screen")
+    elseif d and not d.on_top and top ~= nil and not A.isCallerBox(top) then
+      -- a screen over the text (the forget-a-move list, a party list, a
+      -- mart): it takes input of its own, so a stall press here would pick
+      -- its first row. Wait out an animation; hand anything else back.
+      if A.screenName(top) == "src.ui.gen2.EggHatchAnim" then wait(2) else return result("screen") end
     elseif not d and top == nil and A.pictureWait(g) then
       local pic = A.pictureWait(g)
       pages[#pages + 1] = "[picture of " .. tostring(pic.species) .. "]"
@@ -881,7 +886,12 @@ function C.fight(req)
     local before = A.battle(game())
     local hpBefore = before ~= json.null and before.player and before.player.hp or nil
     local monBefore = before ~= json.null and before.player and before.player.species or nil
+    -- the enemy out now, by party slot and table identity (two Dragonair
+    -- share a species)
     local enemyBefore = before ~= json.null and before.enemy and before.enemy.species or nil
+    local slotBefore = before ~= json.null and before.enemy_slot or nil
+    local stBefore = A.battleState(game())
+    local monBeforeRef = stBefore and stBefore.battle and stBefore.battle.enemy
     local r = fightOnce(req)
     last = r
     for _, line in ipairs(r.text or {}) do text[#text + 1] = line end
@@ -894,7 +904,12 @@ function C.fight(req)
     -- a named move was chosen for the Pokemon that was out: re-decide when
     -- the trainer sends in another
     local enemyNow = b and b.enemy and b.enemy.species
-    if req.move ~= nil and enemyBefore and enemyNow and enemyNow ~= enemyBefore then
+    local stNow = A.battleState(game())
+    local refNow = stNow and stNow.battle and stNow.battle.enemy
+    local switched = (enemyBefore and enemyNow and enemyNow ~= enemyBefore)
+      or (slotBefore ~= nil and b and b.enemy_slot ~= nil and b.enemy_slot ~= json.null and b.enemy_slot ~= slotBefore)
+      or (monBeforeRef ~= nil and refNow ~= nil and refNow ~= monBeforeRef)
+    if req.move ~= nil and switched and b and b.enemy and (b.enemy.hp or 0) > 0 then
       stoppedBy = "enemy_switched" break
     end
     -- the damage your Pokemon took this turn (same Pokemon still out)
@@ -1018,6 +1033,8 @@ function C.use_item(req)
   P.needReady()
   if A.busy(g) then reject("busy", "the game is busy (" .. tostring(A.busyReason(g)) .. ")") end
   local before = A.inventoryCount(g, item)
+  local levelsBefore = {}
+  for i, mon in ipairs(g.save.party or {}) do levelsBefore[i] = mon.level end
   local ok, why = A.fieldUseItem(g, item)
   if not ok then reject("item_refused", why or "the item cannot be used here") end
   for _ = 1, 30 do
@@ -1049,6 +1066,66 @@ function C.use_item(req)
   out.item, out.used = item, before - A.inventoryCount(game(), item)
   out.text = text
   out.party = A.partyBrief(game())
+  -- levels that moved (a Rare Candy, the mod's cap candy, which is a key
+  -- item: used stays 0)
+  local changed = {}
+  for i, mon in ipairs(game().save.party or {}) do
+    if levelsBefore[i] and mon.level ~= levelsBefore[i] then
+      changed[#changed + 1] = { slot = i, from = levelsBefore[i], to = mon.level }
+    end
+  end
+  if #changed > 0 then out.levels = changed end
+  local cap, on = A.levelCap(game())
+  if cap then out.level_cap, out.level_cap_on = cap, on end
+  return out
+end
+
+-- The mod's level-cap candy (a reusable key item that levels the party to
+-- the cap): its id is exports.levelCapItem when the mod names it, else the
+-- bag item whose id has SUPER_RARE_CANDY in it.
+local function capItem(g)
+  local e = A.exportsOf(g)
+  local named = e and type(e.levelCapItem) == "string" and e.levelCapItem or nil
+  if named and A.inventoryCount(g, named) > 0 then return named end
+  for id in pairs(A.inventory(g)) do
+    if tostring(id):find("SUPER_RARE_CANDY", 1, true) then return id end
+  end
+  return named
+end
+
+-- Level the party to the cap with the mod's candy: use it (on each Pokemon
+-- under the cap, if it asks for a target) until nobody below the cap is
+-- left or it stops changing anything.
+function C.level_to_cap(req)
+  P.needReady()
+  local g = game()
+  local cap, on = A.levelCap(g)
+  if not cap then reject("no_level_cap", "the mod publishes no level cap (exports.levelCap)") end
+  if not on then reject("level_cap_off", "the level cap option is off") end
+  local item = capItem(g)
+  if not item or A.inventoryCount(g, item) <= 0 then
+    reject("no_item", "the bag has no level-cap candy" .. (item and (" (" .. item .. ")") or ""))
+  end
+  local uses, text = {}, {}
+  for _ = 1, 6 do
+    local below
+    for i, mon in ipairs(game().save.party or {}) do
+      if not below and not mon.isEgg and (mon.level or 0) < cap then below = i end
+    end
+    if not below then break end
+    local r = C.use_item({ item = item, target = below })
+    for _, t in ipairs(r.text or {}) do text[#text + 1] = t end
+    uses[#uses + 1] = { target = below, levels = r.levels or json.null }
+    if not r.levels then break end
+  end
+  local out = P.brief()
+  out.item, out.uses, out.text, out.level_cap = item, uses, text, cap
+  local left = {}
+  for i, mon in ipairs(game().save.party or {}) do
+    if not mon.isEgg and (mon.level or 0) < cap then left[#left + 1] = i end
+  end
+  out.below_cap = left
+  out.ok = #left == 0
   return out
 end
 
@@ -1379,9 +1456,35 @@ local function routeTarget(req)
   reject("bad_request", "give map (a map id like AZALEA_TOWN) or key_area (a logic key area id like BUGSY)")
 end
 
+-- The mod's "!" markers on this map (exports.markers holds the current
+-- map's only), nearest first by walking steps; kind filters.
+function P.nearestMarkers(kind)
+  local g = game()
+  local list, published = A.markers(g)
+  local out = {}
+  for _, m in ipairs(list) do
+    if not kind or m.kind == kind then
+      local path = A.planPath(g, m.x, m.y, { surf = A.fieldMoveUser(g, "SURF") ~= nil })
+      m.steps = path and #path or json.null
+      out[#out + 1] = m
+    end
+  end
+  table.sort(out, function(a, b)
+    local sa = a.steps == json.null and math.huge or a.steps
+    local sb = b.steps == json.null and math.huge or b.steps
+    return sa < sb
+  end)
+  return { map = A.mapId(g), markers = out, count = #out,
+    published = published or false,
+    note = not published and "the mod publishes no markers (exports.markers)" or json.null }
+end
+
 function C.route_to(req)
   P.needReady()
   if req.trainers_left == true then return route().trainersLeft({ assume = req.assume }) end
+  if req.nearest == "MARKER" or req.marker ~= nil then
+    return P.nearestMarkers(type(req.marker) == "string" and req.marker or nil)
+  end
   if req.avoid ~= nil and type(req.avoid) ~= "table" then reject("bad_request", "avoid is a list of map ids") end
   return route().plan(routeTarget(req), { assume = req.assume, avoid_wild = req.avoid_wild, brief = req.brief == true,
     avoid = req.avoid })
@@ -1582,6 +1685,20 @@ end
 -- Pokemon drops under flee_below %), heal at the nearest Pokemon Center when
 -- the lead drops under heal_below % (heal = false: stop instead), until the
 -- lead reaches until_level or `battles` battles are done.
+-- Every party Pokemon (Eggs aside) at the mod's level cap, with the cap on.
+local function allAtCap()
+  local capped, cap, on = A.atCap(game())
+  if not (cap and on) then return false end
+  local any = false
+  for i, mon in ipairs(game().save.party or {}) do
+    if not mon.isEgg then
+      any = true
+      if not capped[i] then return false end
+    end
+  end
+  return any
+end
+
 function C.grind(req)
   P.needReady()
   local untilLevel = req.until_level and int(req.until_level, nil, 2, 100, "until_level") or nil
@@ -1613,6 +1730,7 @@ function C.grind(req)
     local back = P.route().travel({ map = area }, { on_encounter = "run", hp_guard = 0 })
     return back.ok
   end
+  if allAtCap() then return finish("at_cap", { level_cap = (A.levelCap(game())) }) end
   local a, b = grindPair()
   if not a then
     local t = P.route().travel({ nearest = "WILD" }, { on_encounter = "stop" })
@@ -1628,6 +1746,8 @@ function C.grind(req)
     if P.timeUp() then return finish("time_budget") end
     if stuck > 6 then return finish("stuck", { busy_reason = A.busyReason(game()) or json.null }) end
     if untilLevel and lead() and lead().level >= untilLevel then return finish("level_reached") end
+    -- the mod's level cap: nobody can gain a level, so battles are wasted
+    if allAtCap() then return finish("at_cap", { level_cap = (A.levelCap(game())) }) end
     if frame() - frames0 > maxFrames then return finish("max_frames") end
     local mon = lead()
     if not mon then return finish("no_pokemon") end
@@ -1794,7 +1914,43 @@ end
 
 -- A phone call ringing is the usual reason a save is "busy": read it first.
 local baseSave = C.checkpoint_save
+-- The Hall of Fame (World:hallOfFame): HallOfFame.induct saves the game
+-- itself (SaveGameData, with spawnAfterChampion = SPAWN_LANCE) before the
+-- ceremony screen goes up, and the ceremony and the credits keep the game busy
+-- until it returns to the title. A checkpoint taken then is that same save:
+-- it reloads, like CONTINUE after the credits, at the post-game spawn.
+local function hallOfFameUp(g)
+  for _, st in ipairs((g and g.stack and g.stack.states) or {}) do
+    local n = A.screenName(st)
+    if n == "src.ui.gen2.HallOfFame" or n == "src.ui.gen2.Credits" then return n end
+  end
+  return nil
+end
+
 function C.checkpoint_save(req)
+  local g = game()
+  -- in the Hall of Fame room before the ceremony: read Oak's lines up to it
+  if A.mapId(g) == "HALL_OF_FAME" and A.busy(g) and not hallOfFameUp(g) then
+    P.advanceDialogue({ max_presses = 60 })
+    for _ = 1, 300 do
+      if hallOfFameUp(game()) then break end
+      wait(1)
+    end
+  end
+  g = game()
+  local hof = hallOfFameUp(g)
+  if hof and g.save and g.save.spawnAfterChampion and g.save.spawnAfterChampion ~= 0 then
+    local name = type(req.name) == "string" and req.name or ""
+    if not name:match("^[%w_%-]+$") or #name > 64 then
+      reject("bad_request", "checkpoint name must be 1-64 of [A-Za-z0-9_-]")
+    end
+    local ok, info = A.checkpointSave(g, name)
+    if not ok then reject("checkpoint_failed", info) end
+    local r = P.brief()
+    r.name, r.path, r.hall_of_fame = name, info, true
+    r.note = "the game's own Hall of Fame save: it loads at the post-game spawn (New Bark Town), as CONTINUE after the credits; the ceremony and credits are still playing"
+    return r
+  end
   if A.phoneCall(game()) then
     P.advanceDialogue({ max_presses = 40 })
     P.settle(120, 6)
@@ -1850,6 +2006,7 @@ function C.teach(req)
   if A.busy(g) then reject("busy", "the game is busy (" .. tostring(A.busyReason(g)) .. ")") end
   local mon = g.save and g.save.party and g.save.party[slot]
   local forget = req.forget
+  local forgetId
   if forget ~= nil and mon then
     local n = tonumber(forget)
     if not n then
@@ -1860,7 +2017,11 @@ function C.teach(req)
       if not n then reject("bad_request", "slot " .. slot .. " has no move " .. tostring(forget)) end
     end
     forget = n
+    if not (mon.moves or {})[n] then reject("bad_request", "slot " .. slot .. " has no move in slot " .. n) end
+    forgetId = mon.moves[n].id
   end
+  local movesBefore = {}
+  for i, mv in ipairs((mon and mon.moves) or {}) do movesBefore[i] = mv.id end
   if mon and #(mon.moves or {}) >= 4 and not forget then
     local names = {}
     for _, mv in ipairs(mon.moves or {}) do names[#names + 1] = mv.id end
@@ -1874,11 +2035,20 @@ function C.teach(req)
     if learned ~= nil and not A.busy(game()) then break end
     local list = A.forgetList(game())
     if list then
-      -- the list settles its cursor on its first update: set it after that
-      list.row = forget
+      -- pick the row holding the move asked for (by id, not position) with
+      -- the list's own finish(index), the A press on that row
+      local row
+      for i, entry in ipairs(list.list or {}) do
+        if forgetId and entry.id == forgetId then row = i end
+      end
+      if not row then
+        list:finish(nil)  -- B: keep the old moves
+        wait(6)
+        reject("teach_refused", "the forget list has no " .. tostring(forgetId) .. "; nothing was forgotten")
+      end
       wait(2)
-      list.row = forget
-      tap("a", 2, 6)
+      list:finish(row)
+      wait(6)
     else
       local d = P.advanceDialogue({ answers = { "yes" }, max_presses = 12 })
       for _, p in ipairs(d.pages or {}) do pages[#pages + 1] = p end
@@ -1892,6 +2062,23 @@ function C.teach(req)
   r.pages = pages
   r.moves = {}
   for i, mv in ipairs((game().save.party[slot] or {}).moves or {}) do r.moves[i] = mv.id end
+  -- the move asked to go must be the one that went
+  if forgetId and learned == true then
+    r.forgot = forgetId
+    for _, id in ipairs(r.moves) do
+      if id == forgetId then
+        local lost = {}
+        for _, id0 in ipairs(movesBefore) do
+          local still = false
+          for _, id1 in ipairs(r.moves) do if id1 == id0 then still = true end end
+          if not still then lost[#lost + 1] = id0 end
+        end
+        r.ok = false
+        r.forgot = lost[1] or json.null
+        r.problem = ("asked to forget %s, but %s went; reload a checkpoint"):format(forgetId, tostring(lost[1]))
+      end
+    end
+  end
   return r
 end
 
@@ -2197,6 +2384,14 @@ function P.leagueNext()
   local log = {}
   for _ = 1, 8 do
     if P.timeUp() then break end
+    -- a room's walk-up scene (Lance's room walks you to him and he talks):
+    -- let the scripted movement finish and its text come up first
+    P.settle(300, 10)
+    for _ = 1, 240 do
+      local g0 = game()
+      if not A.busy(g0) or A.dialogue(g0) or A.battleState(g0) or A.battleStarting(g0) then break end
+      wait(1)
+    end
     local g = game()
     if A.busy(g) and not A.battleState(g) then
       local d = P.advanceDialogue({ max_presses = 40 })
@@ -2218,7 +2413,9 @@ function P.leagueNext()
     elseif room and not A.flag(game(), room.flag) then
       local t = P.talkTo(room.member[1], room.member[2], { max_presses = 40 })
       for _, p in ipairs(t.pages or {}) do log[#log + 1] = p end
-      break
+      P.awaitBattle(120)
+      -- a scene that took over mid-walk: go round again (it is read above)
+      if A.battleState(game()) or A.battleStarting(game()) then break end
     elseif room then
       if room.map == "LANCES_ROOM" then
         local r = P.brief(); r.reason, r.pages = "champion", log; return r

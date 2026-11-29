@@ -158,7 +158,10 @@ export function createServer(session = new Session()): McpServer {
       "menu or battle owns the controls), and seed (the randomizer seed, or null if the mod has not published one). " +
       "Also: party_brief (one line per Pokemon: name, level, HP), level_band (the randomizer's expected wild/trainer level " +
       "for your badge count, null if the mod publishes none), nearby_trainers (trainers on this map: position, facing, sight " +
-      "cells, party levels, beaten), and battle.waiting_for (action, move, button, yes_no, forget_slot, party, animation...).",
+      "cells, party levels, beaten), battle.waiting_for (action, move, button, yes_no, forget_slot, party, animation...) and " +
+      "battle.enemy_slot (which of the trainer's Pokemon is out). With the mod's level cap: level_cap and level_cap_on " +
+      "(null when the mod has none), and party_brief marks Pokemon at the cap with (cap). markers: the mod's \"!\" markers " +
+      "on this map ({x, y, kind, label}; [] when it publishes none).",
     inputSchema: {
       flags: z.array(z.string()).optional()
         .describe("Event/engine flag names to read, e.g. EVENT_GOT_A_POKEMON_FROM_ELM. A trailing * matches a prefix (EVENT_GOT_*)."),
@@ -301,7 +304,7 @@ export function createServer(session = new Session()): McpServer {
     description: "Use a move this turn and play the turn out. A trainer's intro text and the battle transition are read first, so call it straight after a trainer spots you. A move with no PP falls back to the strongest move with PP (STRUGGLE when every move is dry). With repeat=true it keeps fighting turn after turn until the battle " +
       "ends or the until guard trips, and returns one line per turn in turns (move, your HP, enemy HP, text) instead of text; " +
       "stopped_by says why it stopped: the stopped value, or enemy_switched (with a named move, the trainer sent in another " +
-      "Pokemon: choose again), lethal_risk, hp_below, hp_below_next, status, max_turns, time_budget. A named move is looked " +
+      "Pokemon, told apart by party slot so a second Dragonair counts: choose again), lethal_risk, hp_below, hp_below_next, status, max_turns, time_budget. A named move is looked " +
       "up on whichever Pokemon is out each turn." + battleNote,
     inputSchema: {
       move: z.union([z.string(), z.number().int().min(1).max(4)]).optional()
@@ -332,7 +335,8 @@ export function createServer(session = new Session()): McpServer {
     title: "Use an item",
     description:
       "Use a bag item. In battle it is this turn's action: a ball is thrown, a potion goes to target (party slot, default " +
-      "the first healthy). Outside battle a potion-like item is used on target (default slot 1)." + battleNote,
+      "the first healthy). Outside battle a potion-like item (or a key item such as the mod's level-cap candy) is used " +
+      "on target (default slot 1); levels lists level changes and level_cap the cap." + battleNote,
     inputSchema: {
       item: z.string().describe("Item id, e.g. POKE_BALL, POTION."),
       target: z.number().int().min(1).max(6).optional(),
@@ -371,7 +375,8 @@ export function createServer(session = new Session()): McpServer {
       "on the way is read out (no nickname). Ends with reason choice or screen when something asks a question it has no " +
       "safe answer for, stuck when the game will not let go, and time_budget when out of wall-clock time. " +
       "Returns battles (species, level, outcome, turns), heals, level_before/level_after and the level band. Under level " +
-      "scaling trainers give most of the EXP: see route_to trainers_left.",
+      "scaling trainers give most of the EXP: see route_to trainers_left. With the mod's level cap on it stops with " +
+      "at_cap (before any battle) once every party Pokemon is at the cap.",
     inputSchema: {
       until_level: z.number().int().min(2).max(100).optional(),
       battles: z.number().int().min(1).max(500).optional().describe("Default 5 (30 with until_level)."),
@@ -388,7 +393,8 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Teach the move on a TM or HM in the bag to the party Pokemon in slot (the PACK's own teach path: it checks the " +
       "species can learn it). When it already knows four moves, pass forget = the move slot (1-4) or move name to drop " +
-      "(HM moves can't be dropped). A TM is used up; an HM is not. Returns learned, the new move list and the text.",
+      "(HM moves can't be dropped). The move is found by name in the forget list, never by position; if another move " +
+      "went anyway ok is false with problem. A TM is used up; an HM is not. Returns learned, forgot, the new move list and the text.",
     inputSchema: {
       item: z.string().describe("HM_SURF, HM_STRENGTH, TM_ROCK_SMASH, ..."),
       slot: z.number().int().min(1).max(6),
@@ -418,7 +424,7 @@ export function createServer(session = new Session()): McpServer {
   }, (args) => guard(async () => ok(await session.request("debug_party", args, 30_000))));
 
   const routeTarget = {
-    nearest: z.enum(["POKECENTER", "HEAL"]).optional().describe("Or the nearest Pokemon Center (POKECENTER) or any heal point (HEAL: also Elm's lab machine and the Route 26 heal house) reachable with what you hold."),
+    nearest: z.enum(["POKECENTER", "HEAL", "MARKER"]).optional().describe("Or the nearest Pokemon Center (POKECENTER) or any heal point (HEAL: also Elm's lab machine and the Route 26 heal house) reachable with what you hold. route_to only: MARKER lists the mod's \"!\" markers on this map, nearest first by steps (no route)."),
     map: z.string().optional().describe("Destination map id, e.g. AZALEA_TOWN."),
     x: z.number().int().min(0).optional().describe("Optional cell on that map."),
     y: z.number().int().min(0).optional(),
@@ -440,6 +446,7 @@ export function createServer(session = new Session()): McpServer {
       avoid_wild: z.boolean().optional().describe("Prefer routes through fewer wild areas."),
       avoid: z.array(z.string()).optional().describe("Map ids the route must not enter (a puzzle to go round, e.g. ICE_PATH_B2F_MAHOGANY_SIDE)."),
       brief: z.boolean().optional().describe("true (default here): one short line per hop { map, door, to, exit, arrival, warn }. false: full step detail."),
+      marker: z.string().optional().describe("Like nearest MARKER, only markers of this kind."),
       trainers_left: z.boolean().optional()
         .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Trainers give most of the EXP under level scaling."),
     },
@@ -523,6 +530,8 @@ export function createServer(session = new Session()): McpServer {
   server.registerTool("checkpoint_save", {
     title: "Save a checkpoint",
     description:
+      "In the Hall of Fame (the ceremony or the credits, which keep the game busy) it saves the game's own Hall of Fame " +
+      "save, which loads at the post-game spawn (hall_of_fame true); it reads Oak's lines to the ceremony first. " +
       "Save the whole game (position, party, bag, flags, randomizer state) under a name, plus where you pushed this map's " +
       "Strength boulders (the game's own save forgets that; checkpoint_load puts them back, boulders_restored). Refused while " +
       "a script, text box or battle is running, because those are not part of a save; pass force=true to save anyway (they are lost on load).",
@@ -543,6 +552,14 @@ export function createServer(session = new Session()): McpServer {
     description: "Names of the saved checkpoints for this save identity.",
     inputSchema: {},
   }, () => guard(async () => ok(await session.request("checkpoints", {}, 10_000))));
+
+  server.registerTool("level_to_cap", {
+    title: "Level the party to the cap",
+    description:
+      "With the mod's level cap on and its level-cap candy (a reusable key item: exports.levelCapItem, or the bag item " +
+      "named SUPER_RARE_CANDY) in the bag: use it until every party Pokemon is at the cap. Returns uses, below_cap and ok.",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.request("level_to_cap", {}, 240_000))));
 
   server.registerTool("league_next", {
     title: "Elite Four: next room",
@@ -581,6 +598,12 @@ export function createServer(session = new Session()): McpServer {
     description: "DEV/TEST ONLY: every story grant the logic uses, and which of them the bridge cannot read from the game's flags (unmapped). Unmapped grants are guessed from progress, so routes past them may be wrong.",
     inputSchema: {},
   }, () => guard(async () => ok(await session.request("grant_audit", {}, 30_000))));
+
+  server.registerTool("debug_exports", {
+    title: "Debug: set mod exports",
+    description: "DEV/TEST ONLY: set keys on the mod's exports table (levelCap, levelCapOn, markers, ...) to try the tools' handling of a mod feature before the mod publishes it. The mod may overwrite them.",
+    inputSchema: { set: z.record(z.string(), z.unknown()) },
+  }, (args) => guard(async () => ok(await session.request("debug_exports", args, 30_000))));
 
   server.registerTool("debug_map", {
     title: "Debug: map as text",

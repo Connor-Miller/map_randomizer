@@ -121,7 +121,10 @@ Notes on the fields:
   `phase` is one of `intro`, `menu`, `moves`, `resolving`, `forced-switch`, `submenu`, `evolving` or `done`. `message` is the line in the battle text box (for example `"CYNDAQUIL\nused TACKLE!"`).
 
 - **`screen`**: `{name, depth, phase?, index?, cursor?, labels?, items?, entries?, text?, value?, kind?}`. Only `name` is always there. The rest appear when the screen object has fields with those names: `entries` from a `rows` / `entries` list (the PACK, item PCs, marts: id, name, count, price), `text` and `value` from `pageText()` / `display()` (the clock setter: `"What day is it?"`, `" SUNDAY"`), and `kind: "mart"` with `money`, `quantity`, `confirm` for marts.
-- **`party_brief`**: one line per Pokémon, `"CYNDAQUIL L6 21/21"` (plus a status). Every brief reply carries it as `party`.
+- **`party_brief`**: one line per Pokémon, `"CYNDAQUIL L6 21/21"` (plus a status, and ` (cap)` when it is at the mod's level cap). Every brief reply carries it as `party`.
+- **`level_cap`**, **`level_cap_on`**: the mod's level cap (`exports.levelCap`, a number or a function of the game; `exports.levelCapOn`, a boolean or function, taken as on when only a cap is given). Both `null` when the mod publishes no cap.
+- **`markers`**: the mod's "!" markers on the current map (`exports.markers`: a list of `{x, y, kind, label}`, a table keyed by map id, or a function of the map id), cleaned to `{x, y, kind, label}`; `[]` when it publishes none.
+- **`battle.enemy_slot`** / **`player_slot`**: which party member is out on each side (`Battle.enemyIndex` / `playerIndex`), so two Pokémon of one species are told apart.
 - **`seed`** also has `layout_source`, `logic_version` and `layout_warning` from the mod's exports.
 - **`level_band`**: the mod's expected level band for the badges held, `exports.levelFor[badges]` (`{center, min, max, gymAce}`), or `null` when the mod publishes none. `level_band_badges` is the count used.
 - **`nearby_trainers`**: every trainer object on the map: `name`, `x`, `y`, `facing`, `sight`, `sight_cells` (what it sees now; empty once beaten), `party_levels` (scaled, see route_to's trainer levels), `vanilla_levels`, `party_species`, `scaled`, `beaten`, `movement`.
@@ -349,6 +352,8 @@ Battle text is de-duplicated. A long line pages on with its last row carried to 
 
 A move with no PP falls back to the strongest move with PP (`chose.fallback` says so). When every move is dry, FIGHT itself submits STRUGGLE (`chose.move: "STRUGGLE"`, as `BattleState:chooseMenu` does). A move list left open by a refused choice is backed out of (`BattleState:cancelMove`) before the next action.
 
+Enemy switches are told apart by party slot (`battle.enemy_slot`) and by the enemy's table identity, not species, so Lance's second Dragonair after his first is `enemy_switched`.
+
 `stopped` is `action` (your next turn), `ended` (see `outcome`: `win`, `lose`, `run`, `caught`, `fled`, `draw`), `fainted` (above), `move_unavailable` (a named move the Pokémon out now doesn't have; `note` lists its moves, and the text so far is kept), `time_budget`, or a prompt the policy doesn't cover (`yes_no`, `party`, `pack`, `screen`). A named `move` is looked up on whichever Pokémon is out at each turn. With `repeat`, `stopped_by` is the `stopped` value or `enemy_switched` (a named move was given and the trainer sent in another Pokémon: choose again), `lethal_risk`, `hp_below`, `hp_below_next`, `status`, `max_turns` or `time_budget`. `run` refuses in a trainer battle. `use_item` outside a battle uses the item from the field PACK (`Game2:usePartyItem`) on `target` (default slot 1).
 
 `state.battle` gains `waiting_for`: what the battle is waiting for right now, worked out from `BattleState:update`'s early-return ladder. It is one of:
@@ -373,7 +378,7 @@ A move with no PP falls back to the strongest move with PP (`chose.fallback` say
 
 `brief: true` (the MCP tool's default) gives one short line per hop: `{ map, door, to, exit {x, y, mat?, dir?}, arrival, warn? }`. `warn` collects the trainers that may see the walk (scaled levels), unheld requirements and manual steps. A 37-hop plan is about 5.5 KB brief against 11.8 KB in full.
 
-A `key_area` target goes all the way to the key area's cell (next to it and facing it when a person stands there), not just its map. `nearest: "POKECENTER"` targets the nurses and `nearest: "HEAL"` every heal point (see `heal`); either picks the cheapest. Plans carry `warn` (and `cut_off` on the hop, `CUT OFF:` in brief) when a step crosses an edge after which no heal point is reachable without blacking out, or a one-way edge (no way straight back) that raises the distance to the nearest heal by 4 or more hops. Example: the Ruins of Alph drop at (6,27) takes the nearest heal from 4 to 12 hops. The distance comes from a reverse search from every heal point over the edges you can use now. A hop into a map with a forced battle carries `forced: [{ species, level, vanilla_level, escape }]`. It reads the logic's forced-battle data when there is some (`mod/logic/forced.lua` `forMap`, or `catalog.forcedBattles`); the level is the scaled one (`scaledLevel`, or `Scaling.preview("static", ...)`), else vanilla. Without such data there is no `forced` field. `trainers_left: true` returns, instead of a plan, every unbeaten trainer that has spawned (its object's event flag, `Events:objectVisible`) and that is reachable with what you hold through the logic's gates (Route 30's battle demo, for instance), nearest first by door hops, with `levels` (scaled) and `vanilla_levels`:
+A `key_area` target goes all the way to the key area's cell (next to it and facing it when a person stands there), not just its map. `nearest: "POKECENTER"` targets the nurses and `nearest: "HEAL"` every heal point (see `heal`); either picks the cheapest. Plans carry `warn` (and `cut_off` on the hop, `CUT OFF:` in brief) when a step crosses an edge after which no heal point is reachable without blacking out, or a one-way edge (no way straight back) that raises the distance to the nearest heal by 4 or more hops. Example: the Ruins of Alph drop at (6,27) takes the nearest heal from 4 to 12 hops. The distance comes from a reverse search from every heal point over the edges you can use now. A hop into a map with a forced battle carries `forced: [{ species, level, vanilla_level, escape }]`. It reads the logic's forced-battle data when there is some (`mod/logic/forced.lua` `forMap`, or `catalog.forcedBattles`); the level is the scaled one (`scaledLevel`, or `Scaling.preview("static", ...)`), else vanilla. Without such data there is no `forced` field. `nearest: "MARKER"` (or `marker: "<kind>"`) returns, instead of a plan, the mod's markers on this map (`exports.markers` holds the current map's only), nearest first by walking `steps` (`null` when unreachable, e.g. behind a counter: `talk_to` it). `trainers_left: true` returns, instead of a plan, every unbeaten trainer that has spawned (its object's event flag, `Events:objectVisible`) and that is reachable with what you hold through the logic's gates (Route 30's battle demo, for instance), nearest first by door hops, with `levels` (scaled) and `vanilla_levels`:
 
 ```json
 → {"count":152,"trainers_left":[{"map":"RUINS_OF_ALPH_OUTSIDE","name":"PSYCHIC NATHAN","x":4,"y":20,"levels":[5],"vanilla_levels":[26],"hops":0}, ...]}
@@ -441,7 +446,7 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 → {..brief.., "ok":true, "learned":"WHIRLPOOL", "moves":["SURF","ICY_WIND","VICEGRIP","WHIRLPOOL"], "pages":[...]}
 ```
 
-It takes the PACK's teach path (`PackMenu:openTeachParty`'s choose arm): the species' TM/HM list, "already knows", then `Game2:learnMoveOn`. When the Pokémon knows four moves, `forget` (a move slot 1–4 or a move name) is required. The flow answers yes to "delete an older move?" and picks that row in the forget list (`src/ui/gen2/MoveDeleter.lua`); HM moves can't be dropped. A TM is used up and HAPPINESS LEARNMOVE applied; an HM is kept.
+It takes the PACK's teach path (`PackMenu:openTeachParty`'s choose arm): the species' TM/HM list, "already knows", then `Game2:learnMoveOn`. When the Pokémon knows four moves, `forget` (a move slot 1–4 or a move name) is required. The flow answers yes to "delete an older move?" and picks, in the forget list (`src/ui/gen2/MoveDeleter.lua`), the row holding that move by id (its own `finish(index)`, A on that row), never by position; with no such row it backs out and refuses. The reply's `forgot` names the move that went; if it isn't the one asked for, `ok` is false with `problem`. HM moves can't be dropped. (A stall press in `advance_dialogue` used to land on the list's first row: a screen over the text box is now handed back as `screen`, never pressed.) A TM is used up and HAPPINESS LEARNMOVE applied; an HM is kept.
 
 In battle, `learn: <slot>` on `fight` and the other battle commands replaces that move when a level-up offers a fifth. `learn` takes `"no"`, `"1"`–`"4"` or 1–4: the MCP schema uses an enum, because a JSON Schema `const` trips some clients.
 
@@ -488,11 +493,19 @@ A testing aid that plays the real UI. If no puzzle is open, it talks to the pane
    "heals":0, "level_before":6, "level_after":7, "level_band":{"center":4,"min":2,"max":6}}
 ```
 
-It walks back and forth between two neighbouring encounter cells you can reach from where you stand (`A.reachable`). That includes surfing encounter water when the party can SURF: Route 42's west and middle sections have only ponds. When no damaging move has PP left it heals (or stops with `pp_empty`). `battles` goes up to 500, and `max_frames` (default 600000) is the frame budget for the whole grind. Encounter cells are grass, any floor in a cave or dungeon, or encounter water (`A.encounterCells`); with none here it travels to the nearest wild area. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25) it runs. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. Other `reason`s: `level_reached`, `battles_done`, `pp_empty`, `lost`, `no_area`, `max_frames`, `battle_needs_you`, `time_budget`, `stuck` (a script won't let go after 6 tries), and `choice` / `screen` when something asks a question with no safe answer (`dialogue`, `screen` say what). Text on the way (an Egg hatching, a phone call) is read with `advance_dialogue`'s safe defaults (no nickname), so it never waits on a prompt. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
+It walks back and forth between two neighbouring encounter cells you can reach from where you stand (`A.reachable`). That includes surfing encounter water when the party can SURF: Route 42's west and middle sections have only ponds. When no damaging move has PP left it heals (or stops with `pp_empty`). `battles` goes up to 500, and `max_frames` (default 600000) is the frame budget for the whole grind. Encounter cells are grass, any floor in a cave or dungeon, or encounter water (`A.encounterCells`); with none here it travels to the nearest wild area. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25) it runs. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. With the mod's level cap on, it ends with `at_cap` (before travelling or fighting) once every party Pokémon but Eggs is at the cap. Other `reason`s: `level_reached`, `battles_done`, `pp_empty`, `lost`, `no_area`, `max_frames`, `battle_needs_you`, `time_budget`, `stuck` (a script won't let go after 6 tries), and `choice` / `screen` when something asks a question with no safe answer (`dialogue`, `screen` say what). Text on the way (an Egg hatching, a phone call) is read with `advance_dialogue`'s safe defaults (no nickname), so it never waits on a prompt. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
 
 ### `debug_party`
 
 Dev/test only, like `debug_teleport`: `{"cmd":"debug_party","slot":1,"hp":8,"status":"poison","pp":[0]}` sets a party Pokémon's HP, status (`none` clears it) and PP (a number for every move, or a list per slot) to set up a test. `"hatch": true` makes the Egg in `slot` hatch on the next step (one egg cycle left, the step counter one short of `Breeding.EGG_STEP_PHASE`).
+
+### `debug_exports`
+
+Dev/test only: `{"cmd":"debug_exports","set":{"levelCap":17,"levelCapOn":true,"markers":[{"x":9,"y":1,"kind":"quest","label":"test"}]}}` sets keys on the mod's exports table (`null` removes one), to try the bridge's handling of a mod feature before the mod publishes it. The mod may overwrite them.
+
+### `level_to_cap`
+
+With the cap on and the mod's level-cap candy in the bag (`exports.levelCapItem`, else the bag item whose id contains `SUPER_RARE_CANDY`), uses it (`use_item`, on the first Pokémon under the cap when it asks for a target) until nobody but Eggs is under the cap or a use changes nothing. Returns `uses`, `below_cap` and `ok`. `use_item` outside battle now reports `levels` (`{slot, from, to}`) and `level_cap`; a key item is not used up (`used: 0`).
 
 ### `debug_map`
 
@@ -504,7 +517,7 @@ Dev aid: `{grants, unmapped}`. `grants` is one row per grant the logic's key are
 
 ### `league_next`
 
-In the Indigo Plateau, from the Pokemon Center 1F on: walk through the Elite Four rooms (WILLS, KOGAS, BRUNOS, KARENS, LANCES; beaten by `EVENT_BEAT_ELITE_4_*` / `EVENT_BEAT_CHAMPION_LANCE`) to the first member not beaten, and talk to them. `reason` is `battle` (the battle started; fight it), `champion` (Lance is beaten too: the league is done), `choice`, `entry_failed`, `exit_failed` or `stopped`; `league` lists `{room, beaten}`. Rooms already beaten are walked through to their far door.
+In the Indigo Plateau, from the Pokemon Center 1F on: walk through the Elite Four rooms (WILLS, KOGAS, BRUNOS, KARENS, LANCES; beaten by `EVENT_BEAT_ELITE_4_*` / `EVENT_BEAT_CHAMPION_LANCE`) to the first member not beaten, and talk to them. Each room's walk-up scene (Lance's room walks you to him and he speaks) is let finish first, and a talk the scene cut short is retried. `reason` is `battle` (the battle started; fight it), `champion` (Lance is beaten too: the league is done), `choice`, `entry_failed`, `exit_failed` or `stopped`; `league` lists `{room, beaten}`. Rooms already beaten are walked through to their far door.
 
 ### `pc_deposit`, `pc_withdraw`, `pc_box`
 
@@ -532,6 +545,8 @@ An optional `path` writes the PNG there instead. The default directory is `<save
 ```
 
 A checkpoint is the ordinary save file under another name: `Game2:snapshotSave`, written with `SaveSerializer`, and loaded through `Game2:continueGame`, which is CONTINUE. It holds position, party, bag, flags, map scenes and `modData`, so it also holds the mod's state.
+
+**Hall of Fame.** The ceremony and the credits keep the game busy until it returns to the title. `HallOfFame.induct` has already saved the game itself (`spawnAfterChampion = SPAWN_LANCE`) before the ceremony screen goes up, so `checkpoint_save` while `HallOfFame` or `Credits` is on the stack writes that same save without `force` (`hall_of_fame: true`); it loads, like CONTINUE after the credits, at New Bark Town. In the Hall of Fame room before the ceremony it reads Oak's lines up to it first.
 
 Strength boulders aren't part of the engine's save either (only object visibility is), so a reload puts every boulder back at its start. The bridge records the current map's moved boulders (start cell and cell now) in the checkpoint (`bridgeBoulders`) and moves them back after `checkpoint_load` (`NPC:placeAt`); the reply says `boulders_restored`. Only the map you saved on is kept; boulders on other maps reset when you enter them, as in the game. Checkpoints saved before this have nothing to restore.
 
@@ -610,6 +625,10 @@ Recheck these when the engine updates. All except the first two and the last are
 | `ScriptMenu` (`items`, `finish(index)`) | `src/ui/gen2/ScriptMenu.lua`, `World:openScriptMenu` | `menu`, script-menu `answers` |
 | `EggHatchAnim` (timed, no input); `Breeding.{isEgg, EGG_STEP_PHASE, STEP_CYCLE}`, `mon.eggSteps`, `save.stepCount` | `src/ui/gen2/EggHatchAnim.lua`, `src/core/gen2/Breeding.lua` | hatch waits, `debug_party` `hatch` |
 | `Boxes.{canDeposit, deposit, canWithdraw, withdraw}`, `save.currentBox` | `src/core/gen2/Boxes.lua` | `pc_*` |
+| `Battle.{enemyIndex, playerIndex}` | `src/battle/gen2/Battle.lua` | `enemy_slot`, `enemy_switched` |
+| `MoveDeleter.{list, finish(index)}` | `src/ui/gen2/MoveDeleter.lua` | `teach` forget by move id |
+| the `HallOfFame` / `Credits` screens, `save.spawnAfterChampion`, `World:hallOfFame` (induct saves first) | `src/world/gen2/World.lua`, `src/core/gen2/HallOfFame.lua` | Hall of Fame checkpoints |
+| mod `exports.{levelCap, levelCapOn, levelCapItem, markers}` (assumed shapes, see `state`) | the mod | `level_cap`, `at_cap`, `level_to_cap`, `markers` |
 | mod `exports.completed`; `Completion.evaluate(getFlag, scope, stored)` | the mod, `mod/logic/completion.lua` | sticky `progress` |
 | `mod/logic/ice.lua` `Ice.route`, catalog `BLACKTHORN_BOULDER_n` / `ICE_PATH_BOULDER_n` key areas | this repo | ice walks, boulder planning |
 | `vm.curPhoneCaller` (the call script), the `CallerBox` screen | `src/world/gen2/World.lua` `receivePhoneCall`, `src/ui/gen2/CallerBox.lua` | phone calls |

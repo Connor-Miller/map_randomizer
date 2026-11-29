@@ -96,11 +96,11 @@ The tools fall into these groups:
 
 - **Game and state:** `launch_game`, `stop_game`, `get_state`, `get_flags`, `get_progress`, `screenshot`, `checkpoint_save`, `checkpoint_load`, `list_checkpoints`, `set_speed`.
 - **Raw input:** `press`, `step`.
-- **Moving:** `walk_to` (with `on_encounter: "run"` and a poison HP guard), `take_warp`, `ride_elevator`, `route_to` / `travel_to` (planning and walking over the randomized door layout; `nearest: "POKECENTER"`; `trainers_left`; `key_area: "ELITE_FOUR"`), `league_next` (the next Elite Four member).
+- **Moving:** `walk_to` (with `on_encounter: "run"` and a poison HP guard), `take_warp`, `ride_elevator`, `route_to` / `travel_to` (planning and walking over the randomized door layout; `nearest: "POKECENTER"`; `trainers_left`; `key_area: "ELITE_FOUR"`), `league_next` (the next Elite Four member), `route_to({nearest: "MARKER"})` (the mod's "!" markers on this map, also in `get_state.markers`).
 - **People and services:** `talk_to`, `advance_dialogue` (with `answers` for YES/NO boxes and script menus; no to nicknames and phone numbers by default), `heal` (with `go`: Centers, Elm's lab machine, the Route 26 heal house), `buy`.
 - **Battles:** `fight` (with `repeat`; stops at `fainted` for `switch`), `run`, `switch`, `use_item`, `battle_continue`, `grind`.
-- **Party:** `teach` (TMs and HMs), `pc_deposit`, `pc_withdraw`, `pc_box`.
+- **Party:** `teach` (TMs and HMs), `pc_deposit`, `pc_withdraw`, `pc_box`, `level_to_cap` (the mod's level-cap candy; `get_state` shows `level_cap` and `party_brief` marks `(cap)`; `grind` stops `at_cap`).
 - **Testing aids:** `solve_puzzle` (Unown sliders, the Underground switch room, Strength boulders on any map: holes, or a path to `x, y`).
-- **Tests only:** `debug_teleport`, `debug_party` (with `hatch`), `debug_map`, `grant_audit`.
+- **Tests only:** `debug_teleport`, `debug_party` (with `hatch`), `debug_map`, `debug_exports` (try a mod export before it lands), `grant_audit`.
 
 Long tools carry a wall-clock budget a little under their MCP timeout and return `time_budget` instead of hanging; checkpoints keep the current map's pushed boulders. If a bridge is already running on the port (you started `run.sh` yourself), the tools attach to it instead of launching their own game.

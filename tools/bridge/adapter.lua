@@ -428,6 +428,10 @@ function A.battle(g)
     move_index = st.moveIndex,
     player = monSummary(b.player),
     enemy = monSummary(b.enemy),
+    -- which party member is out on each side (1-based): two of the same
+    -- species are told apart by this, not by name
+    enemy_slot = type(b.enemyIndex) == "number" and b.enemyIndex or json.null,
+    player_slot = type(b.playerIndex) == "number" and b.playerIndex or json.null,
   }
 end
 
@@ -1307,10 +1311,12 @@ end
 -- A compact party line for every reply: "CYNDAQUIL L6 21/21".
 function A.partyBrief(g)
   local out = {}
+  local capped = A.atCap(g)
   for i, mon in ipairs((g and g.save and g.save.party) or {}) do
     local name = mon.nickname or mon.name or mon.species
-    out[i] = ("%s L%s %s/%s%s"):format(tostring(name), tostring(mon.level), tostring(mon.hp),
-      tostring(mon.maxHp or (mon.stats and mon.stats.hp)), mon.status and (" " .. mon.status) or "")
+    out[i] = ("%s L%s %s/%s%s%s"):format(tostring(name), tostring(mon.level), tostring(mon.hp),
+      tostring(mon.maxHp or (mon.stats and mon.stats.hp)), mon.status and (" " .. mon.status) or "",
+      capped[i] and " (cap)" or "")
   end
   return out
 end
@@ -1685,6 +1691,69 @@ function A.levelBand(g)
   if type(lf) ~= "table" then return nil end
   local k = A.badges(g).count
   return lf[k], k
+end
+
+-- The mod's level cap (exports.levelCap, exports.levelCapOn), read the way
+-- the other exports are: a number, or a function of the game returning one.
+-- Returns cap, on; cap is nil when the mod publishes none (older mod), and on
+-- is then nil too. The cap applies when on is true (or unset with a cap).
+local function exportsOf(g)
+  local loader = g and g.mods
+  local e = loader and type(loader.exports) == "table" and loader.exports[MOD_ID] or nil
+  return type(e) == "table" and e or nil
+end
+A.exportsOf = exportsOf
+
+function A.levelCap(g)
+  local e = exportsOf(g)
+  if not e then return nil end
+  local cap = e.levelCap
+  if type(cap) == "function" then
+    local ok, v = pcall(cap, g)
+    cap = ok and v or nil
+  end
+  cap = tonumber(cap)
+  if not cap then return nil end
+  local on = e.levelCapOn
+  if type(on) == "function" then
+    local ok, v = pcall(on, g)
+    on = ok and v or nil
+  end
+  if on == nil then on = true end
+  return cap, on == true
+end
+
+-- Party slots at the cap (level >= cap), when the cap is on.
+function A.atCap(g)
+  local cap, on = A.levelCap(g)
+  local out = {}
+  if not (cap and on) then return out, cap, on end
+  for i, mon in ipairs((g and g.save and g.save.party) or {}) do
+    if not mon.isEgg and (mon.level or 0) >= cap then out[i] = true end
+  end
+  return out, cap, on
+end
+
+-- The mod's "!" markers for the current map (exports.markers): a list of
+-- { x, y, kind, label }, a table keyed by map id, or a function(mapId).
+-- Returns a clean list ([] when the mod publishes none).
+function A.markers(g)
+  local e = exportsOf(g)
+  local m = e and e.markers
+  local map = A.mapId(g)
+  if type(m) == "function" then
+    local ok, v = pcall(m, map, g)
+    m = ok and v or nil
+  end
+  if type(m) == "table" and m[1] == nil and map and type(m[map]) == "table" then m = m[map] end
+  local out = {}
+  for _, k in ipairs(type(m) == "table" and m or {}) do
+    if type(k) == "table" and tonumber(k.x) and tonumber(k.y) and (k.map == nil or k.map == map) then
+      out[#out + 1] = { x = tonumber(k.x), y = tonumber(k.y), kind = k.kind and tostring(k.kind) or json.null,
+        label = k.label and tostring(k.label) or json.null }
+    end
+  end
+  return out, m ~= nil
 end
 
 -- ================================================================ route inputs

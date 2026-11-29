@@ -62,6 +62,8 @@ function answer(req: Req): Record<string, unknown> {
     case "pc_box":
     case "grant_audit":
     case "debug_map":
+    case "level_to_cap":
+    case "debug_exports":
       return { ok: true, result: { echo: req.cmd } };
     default:
       return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
@@ -346,4 +348,18 @@ test("budgetFor leaves headroom under the tool timeout", () => {
   assert.equal(budgetFor(30_000), 20);
   assert.equal(budgetFor(900_000), 855);
   assert.equal(budgetFor(10_000), 5);
+});
+
+test("MCP round 7: level_to_cap, nearest MARKER / marker, debug_exports", async () => {
+  const client = await mcpClient();
+  const r = await client.callTool({ name: "level_to_cap", arguments: {} });
+  assert.ok(!r.isError);
+  assert.equal(seen.at(-1)!.cmd, "level_to_cap");
+  await client.callTool({ name: "route_to", arguments: { nearest: "MARKER" } });
+  assert.equal(seen.at(-1)!.nearest, "MARKER");
+  await client.callTool({ name: "route_to", arguments: { marker: "quest" } });
+  assert.equal(seen.at(-1)!.marker, "quest");
+  await client.callTool({ name: "debug_exports", arguments: { set: { levelCap: 20, levelCapOn: true } } });
+  assert.deepEqual(seen.at(-1)!.set, { levelCap: 20, levelCapOn: true });
+  await client.close();
 });
