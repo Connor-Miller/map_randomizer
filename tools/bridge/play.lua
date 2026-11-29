@@ -156,6 +156,12 @@ function P.walkTo(gx, gy, opts)
         if goalIsWarp then return result(true, "warped") end
         return result(false, "map_changed")
       end
+      -- a warp whose destination is this same map (GOLDENROD_UNDERGROUND #4
+      -- -> #3): the map id never changes, the position jumps
+      local nx, ny = A.pos(game())
+      if goalIsWarp and (math.abs(nx - gx) + math.abs(ny - gy)) > 1 then
+        return result(true, "warped", { same_map = true })
+      end
     end
     g = game()
     local px, py = A.pos(g)
@@ -185,8 +191,11 @@ function P.walkTo(gx, gy, opts)
       return result(false, "timeout", { blocker = blocker or json.null })
     else
       px, py = A.pos(g)
-      local avoid = opts.avoid_trainers ~= false and A.sightSet(g) or nil
-      local path = A.planPath(g, gx, gy, { avoid = avoid })
+      local avoid = opts.avoid_trainers ~= false and A.sightSet(g) or {}
+      -- coord_event cells start scenes (Route 32's "Wait up!"): walk round
+      -- them when there is a way
+      for k in pairs(A.coordCells(g)) do avoid[k] = true end
+      local path = A.planPath(g, gx, gy, { avoid = avoid, noHop = opts.no_hop })
       if not path then
         local around = {}
         for _, dir in ipairs(A.DIRS) do
@@ -254,6 +263,10 @@ function P.takeWarp(x, y, opts)
   local r = P.walkTo(x, y, opts)
   if r.reason == "warped" or not carpet then return r end
   if r.reason ~= "arrived" then return r end
+  local function jumped()
+    local px, py = A.pos(game())
+    return A.mapId(game()) ~= map0 or (math.abs(px - x) + math.abs(py - y)) > 1
+  end
   -- on the mat: hold its direction
   P.releaseHeldDirs()
   for _ = 1, 3 do
@@ -264,11 +277,12 @@ function P.takeWarp(x, y, opts)
       if A.mapId(game()) ~= map0 or A.mapLoading(game()) then break end
     end
     A.releaseDirs(game())
-    if A.mapId(game()) ~= map0 or A.mapLoading(game()) then break end
+    if A.mapId(game()) ~= map0 or A.mapLoading(game()) or jumped() then break end
   end
   P.settle(400, 12)
   local out = P.brief()
-  out.ok = A.mapId(game()) ~= map0
+  out.ok = jumped()
+  out.same_map = out.ok and A.mapId(game()) == map0 or nil
   out.reason = out.ok and "warped" or "mat_did_not_fire"
   out.goal = { x = x, y = y }
   out.mat = carpet
@@ -670,7 +684,11 @@ function C.fight(req)
   local maxTurns = int(req.max_turns, 30, 1, 200, "max_turns")
   local turns, text = {}, {}
   local last, stoppedBy
+  local lethalGuard = req.lethal_risk ~= false
   for i = 1, maxTurns do
+    local before = A.battle(game())
+    local hpBefore = before ~= json.null and before.player and before.player.hp or nil
+    local monBefore = before ~= json.null and before.player and before.player.species or nil
     local r = fightOnce(req)
     last = r
     for _, line in ipairs(r.text or {}) do text[#text + 1] = line end
@@ -680,11 +698,19 @@ function C.fight(req)
       text = table.concat(r.text or {}, " / ") }
     if r.stopped ~= "action" then stoppedBy = r.stopped break end
     local me = b and b.player
+    -- the damage your Pokemon took this turn (same Pokemon still out)
+    local hit = (me and hpBefore and me.species == monBefore and hpBefore - (me.hp or 0)) or 0
+    turns[#turns].hit_taken = hit > 0 and hit or 0
     if guard.kind == "status" and me and me.status ~= json.null and me.status ~= nil then
       stoppedBy = "status" break
     elseif guard.kind == "hp" and me then
       local limit = guard.pct and (guard.n / 100) * (me.max_hp or 0) or guard.n
       if (me.hp or 0) < limit then stoppedBy = "hp_below" break end
+      -- one more hit like the last one would cross the line: stop now
+      if hit > 0 and (me.hp or 0) - hit < limit then stoppedBy = "hp_below_next" break end
+    end
+    if lethalGuard and me and hit > 0 and hit >= (me.hp or 0) then
+      stoppedBy = "lethal_risk" break
     end
     if i == maxTurns then stoppedBy = "max_turns" end
   end
@@ -810,6 +836,7 @@ function P.talkTo(x, y, opts)
   local map = A.map(g)
   if not map:inBounds(x, y) then reject("bad_request", ("(%d,%d) is outside the map"):format(x, y)) end
   local px, py = A.pos(g)
+  local startMap = A.mapId(g)
   local candidates = {}
   for _, dir in ipairs(A.DIRS) do
     local d = A.DELTA[dir]
@@ -820,10 +847,13 @@ function P.talkTo(x, y, opts)
     end
   end
   local best
+  local noHop = not opts.allow_one_way
+  local oneWayOnly = false
   for _, c in ipairs(candidates) do
     local here = c.x == px and c.y == py
     if here or A.standable(g, c.x, c.y) then
-      local path = here and {} or A.planPath(g, c.x, c.y)
+      local path = here and {} or A.planPath(g, c.x, c.y, { noHop = noHop })
+      if not path and noHop and A.planPath(g, c.x, c.y) then oneWayOnly = true end
       if path and (not best or #path < best.len) then
         best = { x = c.x, y = c.y, dir = c.dir, len = #path, counter = c.counter }
       end
@@ -832,12 +862,16 @@ function P.talkTo(x, y, opts)
   if not best then
     local r = P.brief()
     r.ok, r.reason, r.target = false, "no_path", { x = x, y = y }
-    r.note = "no reachable cell next to the target (or across a counter from it)"
+    r.note = oneWayOnly
+      and "the only way there drops down a one-way ledge; pass allow_one_way: true if you mean it"
+      or "no reachable cell next to the target (or across a counter from it)"
+    if oneWayOnly then r.reason = "one_way_only" end
     return r
   end
   local walked
   if best.x ~= px or best.y ~= py then
-    walked = P.walkTo(best.x, best.y, { on_encounter = opts.on_encounter, max_frames = opts.max_frames })
+    walked = P.walkTo(best.x, best.y, { on_encounter = opts.on_encounter, max_frames = opts.max_frames,
+      no_hop = noHop })
     if not walked.ok or walked.reason ~= "arrived" then
       walked.talked = false
       return walked
@@ -863,6 +897,16 @@ function P.talkTo(x, y, opts)
     r.pages = {}
   end
   r.ok = r.reason ~= "nothing_there"
+  if opts.allow_one_way then
+    local okh, can, after = pcall(function() local fx, fy = A.pos(game()) return P.route().healReachableAt(A.mapId(game()), fx, fy) end)
+    local _, _, before = pcall(function() return P.route().healReachableAt(startMap, px, py) end)
+    if okh and can == false then
+      r.warn = { "after this walk no heal point is reachable without blacking out (a one-way drop was taken)" }
+    elseif okh and after and before and after - before >= 4 then
+      r.warn = { ("a one-way drop was taken: the nearest heal went from %d to %d hops"):format(
+        math.floor(before + 0.5), math.floor(after + 0.5)) }
+    end
+  end
   r.talked_to = { x = x, y = y, from = { x = best.x, y = best.y }, facing = best.dir, across_counter = best.counter or false }
   return r
 end
@@ -873,17 +917,32 @@ function C.talk_to(req)
   if x == nil or y == nil then reject("bad_request", "talk_to needs x and y") end
   if req.answers ~= nil and type(req.answers) ~= "table" then reject("bad_request", "answers must be a list") end
   return P.talkTo(x, y, { answers = req.answers, on_encounter = req.on_encounter,
+    allow_one_way = req.allow_one_way == true,
     max_presses = req.max_presses and int(req.max_presses, 40, 1, 500, "max_presses") })
 end
 
 -- ------------------------------------------------------------------ services
 
--- Full heal from the nurse on this map (a Pokemon Center 1F): talk to her,
--- answer YES, read the whole flow.
+-- Full heal at this map's heal point (a Pokemon Center nurse, Elm's lab
+-- machine, the Route 26 heal house): talk to it, answer YES, read the flow.
 function C.heal(req)
   P.needReady()
   local g = game()
-  local nurse = A.npcBySprite(g, "SPRITE_NURSE")
+  -- the heal point here: a nurse, Elm's machine or the Route 26 heal house
+  local function spotHere()
+    local n = A.npcBySprite(game(), "SPRITE_NURSE")
+    if n then return { x = n.cellX, y = n.cellY, kind = "nurse" } end
+    local ok, h = pcall(function() return P.route().healSpotOn(A.mapId(game())) end)
+    if ok and h then
+      if h.kind == "heal_house" then
+        local npc = A.npcAt(game(), h.x, h.y)
+        if npc then return { x = npc.cellX, y = npc.cellY, kind = h.kind } end
+      end
+      return { x = h.x, y = h.y, kind = h.kind }
+    end
+    return nil
+  end
+  local nurse = spotHere()
   local trip
   local cured = {}
   if not nurse and req and req.go == true then
@@ -893,7 +952,7 @@ function C.heal(req)
     -- does not cure it either).
     local guard = 5
     for _ = 1, 8 do
-      trip = P.route().travel({ nearest = "POKECENTER" }, {
+      trip = P.route().travel({ nearest = req.centers_only and "POKECENTER" or "HEAL" }, {
         on_encounter = req.on_encounter or "run", hp_guard = guard, max_hops = 60 })
       if trip.reason ~= "hp_low" then break end
       local slot = trip.hp_low.slot
@@ -913,13 +972,15 @@ function C.heal(req)
       return trip
     end
     g = game()
-    nurse = A.npcBySprite(g, "SPRITE_NURSE")
+    nurse = spotHere()
   end
   if not nurse then
-    reject("no_nurse", "no nurse on " .. tostring(A.mapId(g)) .. "; heal works inside a Pokemon Center (or pass go=true)")
+    reject("no_nurse", "no heal point on " .. tostring(A.mapId(g))
+      .. "; heal works at a Pokemon Center nurse, Elm's lab machine or the Route 26 heal house (or pass go=true)")
   end
   local before = A.partyBrief(g)
-  local r = P.talkTo(nurse.cellX, nurse.cellY, { answers = { "yes" }, max_presses = 30 })
+  local r = P.talkTo(nurse.x, nurse.y, { answers = { "yes", "yes" }, max_presses = 30, allow_one_way = true })
+  r.heal_point = nurse.kind
   if r.reason == "choice" or r.reason == "max_presses" or r.reason == "timeout" then
     -- more prompts than expected: keep going, still saying yes
     local more = P.advanceDialogue({ answers = { "yes", "yes" }, max_presses = 20 })
@@ -1057,8 +1118,10 @@ P.route = route
 
 local function routeTarget(req)
   if req.nearest ~= nil then
-    if req.nearest ~= "POKECENTER" then reject("bad_request", "nearest supports POKECENTER") end
-    return { nearest = "POKECENTER" }
+    if req.nearest ~= "POKECENTER" and req.nearest ~= "HEAL" then
+      reject("bad_request", "nearest is POKECENTER (nurses) or HEAL (any heal point: Centers, Elm's machine, the Route 26 heal house)")
+    end
+    return { nearest = req.nearest }
   end
   if type(req.map) == "string" then
     return { map = req.map, x = req.x and int(req.x, nil, 0, 4095, "x"), y = req.y and int(req.y, nil, 0, 4095, "y") }
@@ -1081,6 +1144,7 @@ function C.travel_to(req)
     max_hops = int(req.max_hops, 50, 1, 500, "max_hops"),
     hp_guard = req.hp_guard and int(req.hp_guard, 5, 0, 999, "hp_guard") or nil,
     ignore_puzzles = req.ignore_puzzles == true,
+    auto_scenes = req.auto_scenes ~= false,
   })
 end
 

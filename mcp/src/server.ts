@@ -238,14 +238,17 @@ export function createServer(session = new Session()): McpServer {
       x: z.number().int().min(0), y: z.number().int().min(0),
       answers: z.array(z.union([z.enum(["yes", "no"]), z.number().int().min(1)])).optional(),
       on_encounter: z.enum(["stop", "run"]).optional(),
+      allow_one_way: z.boolean().optional()
+        .describe("Allow the walk to drop down one-way ledges (default false: reason one_way_only when a drop is the only way). With it, warn says when the drop puts the nearest heal much further away."),
     },
   }, (args) => guard(async () => ok(await session.request("talk_to", args, 240_000))));
 
   server.registerTool("heal", {
     title: "Heal at a Pokemon Center",
-    description: "Inside a Pokemon Center 1F: talk to the nurse, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), party_before and party. With go=true it first travels to the nearest Center (over the randomized doors).",
+    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before and party. With go=true it first travels to the nearest heal point (over the randomized doors).",
     inputSchema: {
-      go: z.boolean().optional().describe("Not in a Center? Travel to the nearest one first (running from wild battles; poison is treated with a cure or potion from the bag on the way), then heal."),
+      go: z.boolean().optional().describe("Not at a heal point? Travel to the nearest one first (a Center nurse, Elm's lab healing machine or the Route 26 heal house; running from wild battles; poison is treated with a cure or potion from the bag on the way), then heal."),
+      centers_only: z.boolean().optional().describe("With go: only Pokemon Centers."),
       on_encounter: z.enum(["stop", "run"]).optional().describe("With go: what to do with wild battles on the way. Default run."),
     },
   }, (args) => guard(async () => ok(await session.request("heal", args, 900_000))));
@@ -285,6 +288,8 @@ export function createServer(session = new Session()): McpServer {
       until: z.string().regex(/^(end|status|hp_below:\d+%?)$/).optional()
         .describe("With repeat: end (default), status (your Pokemon got a status), hp_below:N or hp_below:N% (your active Pokemon's HP)."),
       max_turns: z.number().int().min(1).max(200).optional().describe("With repeat: at most this many turns. Default 30."),
+      lethal_risk: z.boolean().optional()
+        .describe("With repeat (default true): stop before your next move when the enemy's last hit was at least your current HP (stopped_by lethal_risk). hp_below also stops one turn early when another hit like the last would cross it (hp_below_next)."),
       ...battleArgs,
     },
   }, (args) => guard(async () => ok(await session.request("fight", args, 900_000))));
@@ -357,7 +362,7 @@ export function createServer(session = new Session()): McpServer {
   }, (args) => guard(async () => ok(await session.request("debug_party", args, 30_000))));
 
   const routeTarget = {
-    nearest: z.enum(["POKECENTER"]).optional().describe("Or the nearest Pokemon Center reachable with what you hold."),
+    nearest: z.enum(["POKECENTER", "HEAL"]).optional().describe("Or the nearest Pokemon Center (POKECENTER) or any heal point (HEAL: also Elm's lab machine and the Route 26 heal house) reachable with what you hold."),
     map: z.string().optional().describe("Destination map id, e.g. AZALEA_TOWN."),
     x: z.number().int().min(0).optional().describe("Optional cell on that map."),
     y: z.number().int().min(0).optional(),
@@ -391,11 +396,13 @@ export function createServer(session = new Session()): McpServer {
       "returns where it stopped (reason) with hops_done. Call it again after dealing with the interruption. reason is the real " +
       "cause: battle, trainer, interrupted (a script or text), timeout, blocked, no_path, hp_low (a poisoned Pokemon is about " +
       "to faint: heal first), manual_step (a puzzle such as the Unown slider must be solved first: solve_puzzle), needs, " +
-      "unexpected_map, no_route.",
+      "unexpected_map, no_route, choice (a scene asks something). warn lists one-way drops that put the nearest heal much " +
+      "further away or out of reach; scenes lists the scenes read out on the way.",
     inputSchema: {
       ...routeTarget,
       hp_guard: z.number().int().min(0).optional().describe("As walk_to: stop with hp_low when a poisoned Pokemon is at or under this HP. Default 5."),
       ignore_puzzles: z.boolean().optional().describe("Do not stop before manual puzzle steps."),
+      auto_scenes: z.boolean().optional().describe("Default true: a scene that takes over on the way and asks nothing (Route 32's \"Wait up!\") is read out and the trip goes on; listed in scenes."),
       on_encounter: z.enum(["stop", "run"]).optional().describe("stop (default) or run from wild battles and keep going."),
       max_hops: z.number().int().min(1).max(500).optional(),
     },

@@ -415,17 +415,127 @@ local function hasNurse(def)
   return false
 end
 
-local function goalNodes(world, target)
-  local goals, label, keyArea = {}, nil, nil
-  if target.nearest == "POKECENTER" then
-    for _, mapId in ipairs(world.ids) do
-      if hasNurse(world.maps[mapId]) and not world.outOfScope[mapId] then
-        for _, n in pairs(world.nodeOf[mapId]) do
-          if world.nodes[n].kind == "land" then goals[n] = true end
+-- Every repeatable heal point. Found by scanning the cart's map scripts for
+-- `special HealParty` (the player's own scripts data, every object, bg and
+-- coord event): the Pokemon Center nurses, Elm's lab healing machine
+-- (ElmsLab.asm ElmsLabHealingMachine, bg_event 2, 1) and the Route 26 heal
+-- house (Route26HealHouse.asm, the teacher at 2, 3). The rest of the hits are
+-- one-time scenes (the rival in Cherrygrove, Lance in the Rocket base,
+-- Proton in the well, Red) or pocket rooms (the S.S. Aqua, the mobile room).
+-- Mom does not heal in Crystal.
+local EXTRA_HEALS = {
+  { map = "ELMS_LAB", x = 2, y = 1, kind = "machine" },
+  { map = "ROUTE_26_HEAL_HOUSE", x = 2, y = 3, kind = "heal_house" },
+}
+
+function R.healSpots(world, nursesOnly)
+  local out = {}
+  for _, mapId in ipairs(world.ids) do
+    if not world.outOfScope[mapId] then
+      for _, obj in ipairs(world.maps[mapId].objects or {}) do
+        if obj.sprite == "SPRITE_NURSE" then out[#out + 1] = { map = mapId, x = obj.x, y = obj.y, kind = "nurse" } end
+      end
+    end
+  end
+  if not nursesOnly then
+    for _, h in ipairs(EXTRA_HEALS) do
+      if world.maps[h.map] and not world.outOfScope[h.map] then out[#out + 1] = h end
+    end
+  end
+  return out
+end
+
+-- The heal point on a map, for heal(): { map, x, y, kind } or nil.
+function R.healSpotOn(mapId)
+  local world = context()
+  for _, h in ipairs(R.healSpots(world)) do
+    if h.map == mapId then return h end
+  end
+  return nil
+end
+
+-- Nodes from which a heal point can be reached with what the player holds
+-- (a reverse search over the usable edges).
+local function healReach(world, adj, usable)
+  local rev = {}
+  for from, list in pairs(adj) do
+    for _, e in ipairs(list) do
+      if usable(e) then
+        local l = rev[e.to]
+        if not l then l = {}; rev[e.to] = l end
+        l[#l + 1] = { from = from, kind = e.kind }
+      end
+    end
+  end
+  -- reverse cheapest-path search: dist[n] = hops from n to the nearest heal
+  local dist, h = {}, {}
+  for _, spot in ipairs(R.healSpots(world)) do
+    for _, n in ipairs(world.nodesAt(spot.map, spot.x, spot.y)) do
+      if not dist[n] then dist[n] = 0; heapPush(h, { 0, n }) end
+    end
+  end
+  while #h > 0 do
+    local item = heapPop(h)
+    local d, n = item[1], item[2]
+    if d <= (dist[n] or math.huge) then
+      for _, back in ipairs(rev[n] or {}) do
+        local nd = d + (KIND_COST[back.kind] or 1)
+        if nd < (dist[back.from] or math.huge) then
+          dist[back.from] = nd
+          heapPush(h, { nd, back.from })
         end
       end
     end
-    label = "nearest Pokemon Center"
+  end
+  return dist
+end
+
+-- Can the player at (map, x, y) still reach a heal point without blacking
+-- out? (talk_to's one-way warning)
+function R.healReachableAt(mapId, x, y)
+  local world, layout = context()
+  local Logic, Req = logicReq("logic.logic"), logicReq("logic.req")
+  local has = liveHas(world)
+  local dist = healReach(world, Logic.adjacency(world, layout), function(e) return Req.eval(e.req, has) end)
+  local best
+  for _, n in ipairs(world.nodesAt(mapId, x, y)) do
+    if dist[n] and (not best or dist[n] < best) then best = dist[n] end
+  end
+  return best ~= nil, best
+end
+
+-- Forced battles a hop runs into (a scene that starts a battle you cannot run
+-- from, like Tin Tower 1F's Suicune). The logic owns this data; read it from
+-- mod/logic when it is there (logic/forced.lua with forMap(world, map), or
+-- catalog.forcedBattles rows { map, species, level, ... }), else nothing.
+local function forcedOn(world, mapId)
+  local rows = {}
+  local F = P.logic.require("logic.forced", true)
+  if F and type(F.forMap) == "function" then
+    local ok, r = pcall(F.forMap, world, mapId)
+    if ok and type(r) == "table" then rows = r end
+  elseif type(world.catalog.forcedBattles) == "table" then
+    for _, b in ipairs(world.catalog.forcedBattles) do
+      if b.map == mapId then rows[#rows + 1] = b end
+    end
+  end
+  local out = {}
+  for _, b in ipairs(rows) do
+    if not (b.flag and A.flag(P.game(), b.flag)) then
+      out[#out + 1] = { species = b.species, level = P.logic.staticLevel(b), vanilla_level = b.level,
+        escape = b.escape == true or b.canRun == true }
+    end
+  end
+  return out
+end
+
+local function goalNodes(world, target)
+  local goals, label, keyArea = {}, nil, nil
+  if target.nearest == "POKECENTER" or target.nearest == "HEAL" then
+    for _, h in ipairs(R.healSpots(world, target.nearest == "POKECENTER")) do
+      for _, n in ipairs(world.nodesAt(h.map, h.x, h.y)) do goals[n] = true end
+    end
+    label = target.nearest == "HEAL" and "nearest heal point" or "nearest Pokemon Center"
   elseif target.nearest == "WILD" then
     for n in pairs(world.wildNodes) do goals[n] = true end
     label = "nearest wild area"
@@ -490,19 +600,71 @@ function R.plan(target, opts)
         end
       end
       out.missing = missing
-      out.steps = steps
+      out.steps = opts.brief and R.briefSteps(steps) or steps
       out.final_needs = tail
     end
     if #unmapped > 0 then out.unmapped_flags = unmapped end
     return out
   end
   local steps, tail = buildSteps(world, layout, path, has, px, py, pending)
+  -- one-way warnings: an edge out of the region set that can still reach a
+  -- heal point into one that cannot (a ledge, a hole, a one-way door)
+  local usable = function(e) return Req.eval(e.req, has) end
+  local hdist = healReach(world, adj, usable)
+  local warns = {}
+  local startCan = false
+  for _, n in ipairs(start) do if hdist[n] then startCan = true end end
+  if not startCan then
+    warns[#warns + 1] = "already cut off: no heal point is reachable from here without blacking out"
+  end
+  local function oneWay(e)
+    for _, back in ipairs(adj[e.to] or {}) do
+      if back.to == e.from and usable(back) then return false end
+    end
+    return true
+  end
+  local idx = 1
+  for _, e in ipairs(path) do
+    local da, db = hdist[e.from], hdist[e.to]
+    local w
+    if da and not db then
+      w = "no heal point is reachable after it without blacking out"
+    elseif da and db and db - da >= 4 and oneWay(e) then
+      w = ("the nearest heal goes from %d to %d hops and there is no way straight back"):format(
+        math.floor(da + 0.5), math.floor(db + 0.5))
+    end
+    if w then
+      local a, b = world.nodes[e.from], world.nodes[e.to]
+      w = ("one-way %s on %s to (%d,%d) %s: %s"):format(e.kind == "walk" and "drop" or e.kind, a.map,
+        b.x, b.y, b.map, w)
+      warns[#warns + 1] = w
+      if steps[idx] then steps[idx].cut_off = w end
+    end
+    if e.kind ~= "walk" then idx = idx + 1 end
+  end
+  for _, st in ipairs(steps) do
+    local f = forcedOn(world, st.to_map)
+    if #f > 0 then st.forced = f end
+  end
+  if #warns > 0 then out.warn = warns end
   out.ok = true
   out.hops = #steps
   out.to_map = #steps > 0 and steps[#steps].to_map or map
   if opts.brief then
-    -- one line per hop: { map, door, exit, arrival } (+ warn when a trainer
-    -- may see the walk, or a requirement / puzzle stands on the way)
+    out.steps = R.briefSteps(steps)
+  else
+    out.steps = steps
+  end
+  out.final_needs = tail
+  if target.x and target.y then out.final = { x = target.x, y = target.y } end
+  if #unmapped > 0 then out.unmapped_flags = unmapped end
+  return out
+end
+
+-- one line per hop: { map, door, exit, arrival } (+ warn when a trainer may
+-- see the walk, or a requirement / puzzle / one-way drop stands on the way)
+function R.briefSteps(steps)
+  do
     local short = {}
     for i, st in ipairs(steps) do
       local ex = st.exit ~= json.null and st.exit or nil
@@ -516,17 +678,13 @@ function R.plan(target, opts)
       end
       for _, n in ipairs(st.needs_before or {}) do warn[#warn + 1] = "needs " .. tostring(n.need) end
       if st.manual then warn[#warn + 1] = "manual: " .. st.manual.how end
+      if st.cut_off then warn[#warn + 1] = "CUT OFF: " .. st.cut_off end
       if #warn > 0 then h.warn = table.concat(warn, "; ") end
+      if st.forced then h.forced = st.forced end
       short[i] = h
     end
-    out.steps = short
-  else
-    out.steps = steps
+    return short
   end
-  out.final_needs = tail
-  if target.x and target.y then out.final = { x = target.x, y = target.y } end
-  if #unmapped > 0 then out.unmapped_flags = unmapped end
-  return out
 end
 
 -- ------------------------------------------------------------------ travel
@@ -545,21 +703,50 @@ function R.travel(target, opts)
   opts = opts or {}
   local done = {}
   local walkOpts = { on_encounter = opts.on_encounter, hp_guard = opts.hp_guard }
+  local warns, seenWarn, scenes, sceneCount = {}, {}, {}, {}
   local function stop(reason, extra)
     local r = P.brief()
     r.ok = reason == "arrived"
     r.reason = reason
     r.hops_done = done
+    if #warns > 0 then r.warn = warns end
+    if #scenes > 0 then r.scenes = scenes end
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
   end
+  -- A coord_event scene that took over (Route 32's "Wait up!"): read it out
+  -- when it asks nothing, and carry on. Returns true to continue.
+  local function scene()
+    if opts.auto_scenes == false then return false end
+    local g = P.game()
+    if A.battleState(g) or A.battleStarting(g) then return false end
+    local x, y = A.pos(g)
+    local key = tostring(A.mapId(g)) .. ":" .. tostring(x) .. "," .. tostring(y)
+    sceneCount[key] = (sceneCount[key] or 0) + 1
+    if sceneCount[key] > 3 then return false end
+    local d = P.advanceDialogue({ max_presses = 40 })
+    if d.reason ~= "done" then return false, d end
+    P.settle(200, 8)
+    scenes[#scenes + 1] = { map = A.mapId(P.game()), x = x, y = y, pages = d.pages }
+    return true
+  end
   for _ = 1, opts.max_hops or 50 do
+    if A.busy(P.game()) and not A.battleState(P.game()) then
+      local go, d = scene()
+      if not go then
+        return stop(d and d.reason == "choice" and "choice" or "interrupted",
+          { busy_reason = A.busyReason(P.game()) or json.null, dialogue = d and d.pages or nil })
+      end
+    end
     if A.busy(P.game()) then
       return stop("interrupted", { busy_reason = A.busyReason(P.game()) or json.null })
     end
     local low = P.hpLow(opts.hp_guard)
     if low then return stop("hp_low", { hp_low = low }) end
     local plan = R.plan(target, opts)
+    for _, w in ipairs(plan.warn or {}) do
+      if not seenWarn[w] then seenWarn[w] = true; warns[#warns + 1] = w end
+    end
     if not plan.ok then
       return stop("no_route", { missing = plan.missing or json.null, plan_reason = plan.reason })
     end
@@ -597,7 +784,14 @@ function R.travel(target, opts)
     local after = A.mapId(P.game())
     done[#done + 1] = { from = before, to = after, kind = step.kind, door = step.door, exit = step.exit,
       result = r.reason, encounters = r.encounters }
-    if after == before then
+    -- a same-map warp (GOLDENROD_UNDERGROUND #4 -> #3) leaves the map id
+    -- alone; takeWarp says "warped" from the jump in position
+    local hopped = after ~= before or r.reason == "warped"
+    if not hopped and r.reason == "interrupted" then
+      local go = scene()
+      if go then goto continue end
+    end
+    if not hopped then
       -- the hop did not happen: say why (the walk's own reason), not just that
       local cause = r.reason or "hop_failed"
       if cause == "arrived" or cause == "facing_goal" then cause = "hop_failed" end
@@ -615,9 +809,7 @@ function R.travel(target, opts)
     if r.reason == "battle" or r.reason == "trainer" then
       return stop(r.reason, { step = compact(step), walk = r })
     end
-    if A.busy(P.game()) then
-      return stop("interrupted", { busy_reason = A.busyReason(P.game()) or json.null })
-    end
+    ::continue::
   end
   return stop("max_hops")
 end
@@ -657,7 +849,8 @@ function R.trainersLeft(opts)
     if not world.outOfScope[mapId] then
       for _, obj in ipairs(world.maps[mapId].objects or {}) do
         local t = obj.trainer
-        if t and not A.eventById(g, t.event) then
+        -- spawned (its object flag), unbeaten, and reachable below
+        if t and not A.eventById(g, t.event) and A.objectVisible(g, obj.eventFlag) then
           local best
           for _, n in ipairs(world.nodesAt(mapId, obj.x, obj.y)) do
             if dist[n] and (not best or dist[n] < best) then best = dist[n] end

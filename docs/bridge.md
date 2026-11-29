@@ -163,7 +163,7 @@ Plans a path on the current map on foot and walks it one press at a time, re-pla
 - one-way side walls, ledge hops and ice slides;
 - warp tiles: it avoids them unless one is the goal.
 
-It doesn't Surf. By default it prefers paths outside unbeaten trainers' current sight lines: those cells cost 40 extra steps, so the direct way is still taken when there is no other (`avoid_trainers: false` turns this off). `on_encounter` is `stop` (default) or `run`: with `run`, a wild battle on the way is run from (up to 5 tries) and the walk carries on, and each one is listed in `encounters`.
+It doesn't Surf. It steers around `coord_event` cells (scene triggers like Route 32's "Wait up!") at the same extra cost, unless the cell is the goal. By default it prefers paths outside unbeaten trainers' current sight lines: those cells cost 40 extra steps, so the direct way is still taken when there is no other (`avoid_trainers: false` turns this off). `on_encounter` is `stop` (default) or `run`: with `run`, a wild battle on the way is run from (up to 5 tries) and the walk carries on, and each one is listed in `encounters`.
 
 ```json
 {"cmd":"walk_to","x":45,"y":12,"on_encounter":"run"}
@@ -175,7 +175,7 @@ It doesn't Surf. By default it prefers paths outside unbeaten trainers' current 
 On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps` and `frames`. `reason` is one of:
 
 - `arrived`: you're on the cell.
-- `warped`: the goal was a door, stair or warp tile. The bridge waits for the map load and the step off the stairs, then reports the new map.
+- `warped`: the goal was a door, stair or warp tile. The bridge waits for the map load and the step off the stairs, then reports the new map. A warp to the same map (GOLDENROD_UNDERGROUND #4 → #3) is detected from the jump in position and carries `same_map: true`.
 - `facing_goal`: the goal cell is occupied (an NPC, a sign or a counter). You're next to it and facing it, so `press a` talks to it. This reason has `ok: true`.
 - `battle`: a wild or trainer battle started. Comes with `battle` (the snapshot). The bridge waits through the transition swirl first, so the battle is on screen. A step that lands just as an encounter rolls reports `battle`, never `arrived`.
 - `trainer`: a trainer's sight line caught you (the "!" scene is running). Comes with `trainer` (see `nearby_trainers`).
@@ -252,13 +252,23 @@ Walk onto the warp at (x, y) and go through it. A door, stair or cave mouth fire
    "talked_to":{"x":3,"y":1,"from":{"x":3,"y":3},"facing":"up","across_counter":true}}
 ```
 
+`talk_to` never drops down a one-way ledge unless you pass `allow_one_way: true`. When a drop is the only way, `reason` is `one_way_only`. With it allowed, `warn` says when the drop put the nearest heal point out of reach, or 4 or more hops further away.
+
 Picks the nearest cell next to the target, or two cells back across a counter (a counter doubles an A press's reach, `CheckFacingObject`). It walks there, faces the target, presses A and runs `advance_dialogue`. `reason` is an `advance_dialogue` reason, `nothing_there` (nobody answered, e.g. the NPC walked off), `no_path`, or the walk's reason.
 
 ### `heal`
 
-Inside a Pokémon Center 1F: `talk_to` the nurse (the map's `SPRITE_NURSE` object) and answer yes. Returns the `talk_to` reply plus `healed` (every Pokémon at full HP), `party_before` and `party`. Error `no_nurse` elsewhere.
+At a heal point: `talk_to` it and answer yes. Returns the `talk_to` reply plus `healed` (every Pokémon at full HP), `heal_point` (`nurse`, `machine` or `heal_house`), `party_before` and `party`. Error `no_nurse` elsewhere.
 
-With `"go": true` it first runs `travel_to({ nearest: "POKECENTER" })`, running from wild battles (`on_encounter`, default `run`). When poison trips the HP guard on the way, it uses a cure or potion from the bag (ANTIDOTE, FULL_HEAL, FULL_RESTORE, then the potions) and goes on. With none, it goes on without the guard. `travel.used_on_the_way` lists what was spent.
+The heal points were found by scanning the cart's map scripts (the imported `scripts.lua`) for `special HealParty`, then keeping the repeatable ones:
+
+- every Pokémon Center nurse;
+- Elm's lab healing machine (bg_event (2,1));
+- the Route 26 heal house teacher (2,3).
+
+The other hits are one-time scenes (the Cherrygrove rival, Lance in the Rocket base, the Slowpoke Well, Red) or pocket rooms (the S.S. Aqua). Mom doesn't heal in Crystal.
+
+With `"go": true` it first runs `travel_to({ nearest: "HEAL" })` (`centers_only: true` for `POKECENTER`), running from wild battles (`on_encounter`, default `run`). When poison trips the HP guard on the way, it uses a cure or potion from the bag (ANTIDOTE, FULL_HEAL, FULL_RESTORE, then the potions) and goes on. With none, it goes on without the guard. `travel.used_on_the_way` lists what was spent.
 
 ```json
 {"cmd":"heal","go":true}
@@ -309,7 +319,12 @@ Each action first plays the battle forward to the action menu: intro lines, send
 - `hp_below:N` or `hp_below:N%`: your active Pokémon's HP;
 - `status`: it got a status.
 
-`max_turns` defaults to 30. With repeat, the reply carries `turns` (one entry per turn: `move`, `you`, `enemy` HP and the turn's text joined with " / ") and `stopped_by` instead of `text`:
+`max_turns` defaults to 30. Two guards stop it before your next move:
+
+- `hp_below_next`: with `hp_below`, another hit like the last one would cross the line.
+- `lethal_risk`: the enemy's last hit was at least your current HP (on by default; `lethal_risk: false` turns it off).
+
+Each turn records `hit_taken`. With repeat, the reply carries `turns` (one entry per turn: `move`, `you`, `enemy` HP and the turn's text joined with " / ") and `stopped_by` instead of `text`:
 
 ```json
 {"cmd":"fight","repeat":true,"until":"hp_below:25%"}
@@ -344,7 +359,7 @@ Battle text is de-duplicated. A long line pages on with its last row carried to 
 
 `brief: true` (the MCP tool's default) gives one short line per hop: `{ map, door, to, exit {x, y, mat?, dir?}, arrival, warn? }`. `warn` collects the trainers that may see the walk (scaled levels), unheld requirements and manual steps. A 37-hop plan is about 5.5 KB brief against 11.8 KB in full.
 
-`nearest: "POKECENTER"` targets every map with a nurse and picks the cheapest. `trainers_left: true` returns, instead of a plan, every unbeaten trainer reachable with what you hold, nearest first by door hops, with `levels` (scaled) and `vanilla_levels`:
+`nearest: "POKECENTER"` targets the nurses and `nearest: "HEAL"` every heal point (see `heal`); either picks the cheapest. Plans carry `warn` (and `cut_off` on the hop, `CUT OFF:` in brief) when a step crosses an edge after which no heal point is reachable without blacking out, or a one-way edge (no way straight back) that raises the distance to the nearest heal by 4 or more hops. Example: the Ruins of Alph drop at (6,27) takes the nearest heal from 4 to 12 hops. The distance comes from a reverse search from every heal point over the edges you can use now. A hop into a map with a forced battle carries `forced: [{ species, level, vanilla_level, escape }]`. It reads the logic's forced-battle data when there is some (`mod/logic/forced.lua` `forMap`, or `catalog.forcedBattles`); the level is the scaled one (`scaledLevel`, or `Scaling.preview("static", ...)`), else vanilla. Without such data there is no `forced` field. `trainers_left: true` returns, instead of a plan, every unbeaten trainer that has spawned (its object's event flag, `Events:objectVisible`) and that is reachable with what you hold through the logic's gates (Route 30's battle demo, for instance), nearest first by door hops, with `levels` (scaled) and `vanilla_levels`:
 
 ```json
 → {"count":152,"trainers_left":[{"map":"RUINS_OF_ALPH_OUTSIDE","name":"PSYCHIC NATHAN","x":4,"y":20,"levels":[5],"vanilla_levels":[26],"hops":0}, ...]}
@@ -395,7 +410,7 @@ When nothing is reachable with what you hold, `ok:false` and `reason:"requiremen
 - `no_route`;
 - `max_hops`.
 
-`hops_done` lists each hop with its door and any encounters run from.
+`hops_done` lists each hop with its door and any encounters run from. A scene that takes over on the way and asks nothing (Route 32's "Wait up!") is read out and the trip goes on (`auto_scenes`, default true; listed in `scenes`). A scene that asks a question stops it with `choice`, and the same scene firing more than 3 times stops it with `interrupted`. `warn` collects the plans' one-way warnings.
 
 ### `solve_puzzle`
 
@@ -512,6 +527,8 @@ Recheck these when the engine updates. All except the first two and the last are
 | `mod/logic/` (`seed`, `world`, `logic`, `req`, `collision`, `manual`) and the catalog's grant names | this repo | `route_to` (and the `STORY` flag map in `route.lua`) |
 | `mod/logic/scaling.lua` `Scaling.preview / party / GYM_LEADERS / BADGE_FLAGS`, mod `exports.scaling.on` | this repo | scaled trainer levels |
 | `UnownPuzzle.{pieces, cursor, holding, held, solved, waiting, puzzle}`, `UnownPuzzle.moveCursor`, `UnownPuzzle.SOLVED` | `src/ui/gen2/UnownPuzzle.lua` | puzzle `screen`, `solve_puzzle` |
+| `Events:objectVisible`, `map.def.coordEvents`, object `eventFlag` | `src/world/gen2/Events.lua`, `Map.lua` | `trainers_left`, scene avoidance |
+| the heal-point list (nurses, Elm's machine (2,1), the Route 26 heal house (2,3)), from a scan of `scripts.lua` for `special HealParty` | the cart's map scripts | `heal`, `nearest: "HEAL"`, one-way warnings |
 | `Permissions.isEncounterCollision`, `map.def.environment` | `src/world/gen2/Permissions.lua`, `Map.lua` | `grind` |
 | party `status` values `poison` / `toxic` | `src/battle/gen2/Battle.lua` | the HP guard |
 

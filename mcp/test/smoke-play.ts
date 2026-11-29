@@ -54,7 +54,7 @@ try {
 
   if (want("starter")) {
     await call("walk_to", { x: 7, y: 0 });                 // stairs down
-    await call("walk_to", { x: 7, y: 4 });                 // Mom's scene trips here
+    await call("walk_to", { x: 8, y: 4 });                 // Mom's scene (coord_event 8,4); walks steer round scene cells otherwise
     const mom = await call("advance_dialogue");
     log("mom", { reason: mom.reason, pages: mom.pages, screen: mom.screen });
     assert.ok((mom.pages as string[]).some((p) => p.includes("received POK")), "Mom's jingle page was read through");
@@ -110,7 +110,10 @@ try {
   if (want("heal")) {
     await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
     await call("debug_party", { slot: 1, hp: 9 });
-    const h = await call("heal", { go: true });            // nearest Center over the shuffled doors, then the nurse
+    // test setup: inside a Center (the route there depends on the layout of
+    // the day, and may cross trainers); heal({go}) is covered by healpoint
+    await call("debug_teleport", { map: "CHERRYGROVE_POKECENTER_1F", x: 3, y: 5 });
+    const h = await call("heal");
     log("heal go", { reason: h.reason, healed: h.healed, map: h.map, travel: h.travel, talked_to: h.talked_to, pages: h.pages });
     assert.equal(h.healed, true);
     assert.equal((h.talked_to as R).across_counter, true);  // talk_to across the counter
@@ -128,17 +131,20 @@ try {
     await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
     let target: string | undefined;
     for (const m of ["ECRUTEAK_CITY", "AZALEA_TOWN", "VIOLET_CITY", "GOLDENROD_CITY", "OLIVINE_CITY", "MAHOGANY_TOWN",
-      "BLACKTHORN_CITY", "CIANWOOD_CITY", "ROUTE_32", "ROUTE_31", "ROUTE_34", "ROUTE_35", "ROUTE_36", "ROUTE_37"]) {
+      "BLACKTHORN_CITY", "CIANWOOD_CITY", "ROUTE_32", "ROUTE_31", "ROUTE_34", "ROUTE_35", "ROUTE_36", "ROUTE_37",
+      "ROUTE_38", "ROUTE_39", "ROUTE_42", "ROUTE_43", "ROUTE_44", "ROUTE_45", "ROUTE_46", "NATIONAL_PARK", "ILEX_FOREST",
+      "TIN_TOWER_1F", "BURNED_TOWER_1F", "RUINS_OF_ALPH_OUTSIDE", "UNION_CAVE_1F", "DARK_CAVE_VIOLET_ENTRANCE"]) {
       const plan = await call("route_to", { map: m });
       const steps = (plan.steps ?? []) as R[];
       const doors = steps.filter((st) => String(st.door).includes("#")).length;
-      if (plan.ok && doors >= 2 && steps.length <= 4 && !steps.some((st) => st.warn)) {
+      // no trainer on the way (one-way warnings are fine for this check)
+      if (plan.ok && doors >= 2 && steps.length <= 6 && !steps.some((st) => String(st.warn ?? "").includes(" at "))) {
         target = m;
         log("route_to", { target: m, steps });
         break;
       }
     }
-    assert.ok(target, "no target 2+ shuffled doors away without warnings");
+    assert.ok(target, "no target 2+ shuffled doors away without trainers on the way");
     const t = await call("travel_to", { map: target, on_encounter: "run" });
     log("travel_to", { ok: t.ok, reason: t.reason, map: t.map, hops_done: t.hops_done });
     assert.equal(t.ok, true);
@@ -218,6 +224,54 @@ try {
     const gr = await call("grind", { battles: 2 });
     log("grind", { reason: gr.reason, battles: gr.battles, heals: gr.heals, level_before: gr.level_before, level_after: gr.level_after });
     assert.equal((gr.battles as R[]).length, 2);
+  }
+
+  if (want("healpoint")) {
+    // the new seed's starting pocket: Elm's lab machine is the nearest heal
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
+    await call("debug_party", { slot: 1, hp: 5 });
+    const center = await call("route_to", { nearest: "POKECENTER" });
+    const any = await call("route_to", { nearest: "HEAL" });
+    log("nearest heal", { center_hops: center.hops, center: center.to_map, heal_hops: any.hops, heal: any.to_map });
+    const h = await call("heal", { go: true });
+    log("heal go", { healed: h.healed, heal_point: h.heal_point, map: h.map, travel: h.travel });
+    assert.equal(h.heal_point, "machine");
+    assert.equal(h.healed, true);
+    const np = await call("route_to", { map: "NATIONAL_PARK" });
+    log("one-way warning", np.warn);
+  }
+
+  if (want("samemap")) {
+    await call("checkpoint_load", { name: "j12345c-07-underground-cleared" });
+    await call("debug_teleport", { map: "GOLDENROD_UNDERGROUND", x: 21, y: 30 });  // test setup: the south half
+    const t = await call("travel_to", { map: "GOLDENROD_UNDERGROUND", x: 18, y: 7 });
+    log("same-map warp", { ok: t.ok, reason: t.reason, x: t.x, y: t.y, hops_done: t.hops_done });
+    assert.equal(t.ok, true);
+  }
+
+  if (want("left")) {
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
+    const left = await call("route_to", { trainers_left: true });
+    const r30 = (left.trainers_left as R[]).filter((t) => t.map === "ROUTE_30");
+    log("trainers_left", { count: left.count, route_30: r30, first: (left.trainers_left as R[]).slice(0, 2) });
+    assert.equal(r30.length, 0);
+  }
+
+  if (want("scene")) {
+    await call("checkpoint_load", { name: "j12345c-03-peter-beaten" });
+    const t = await call("travel_to", { map: "VIOLET_CITY", on_encounter: "run" });
+    log("travel through Route 32", { ok: t.ok, reason: t.reason, scenes: t.scenes });
+    assert.equal(t.ok, true);
+  }
+
+  if (want("lethal")) {
+    await call("checkpoint_load", { name: "j12345c-02-route32" });
+    const talk = await call("talk_to", { x: 11, y: 82 });  // Bird Keeper Peter
+    assert.equal(talk.reason, "battle");
+    const f = await call("fight", { repeat: true });
+    log("fight repeat (until end, lethal guard)", { stopped_by: f.stopped_by, outcome: f.outcome,
+      turns: (f.turns as R[]).map((t) => `${t.you} hit ${t.hit_taken}`) });
+    assert.ok(["lethal_risk", "ended"].includes(String(f.stopped_by)));
   }
 
   const stopped = await call("stop_game");

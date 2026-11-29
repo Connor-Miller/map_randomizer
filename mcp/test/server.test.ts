@@ -263,3 +263,20 @@ test("MCP heal go, walk_to hp_guard, solve_puzzle and grind pass their options",
   assert.deepEqual([gr.cmd, gr.until_level, gr.heal], ["grind", 12, false]);
   await client.close();
 });
+
+test("MCP round 3 options: allow_one_way, centers_only, lethal_risk, nearest HEAL, auto_scenes", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "talk_to", arguments: { x: 2, y: 1, allow_one_way: true } });
+  assert.equal(seen.at(-1)!.allow_one_way, true);
+  await client.callTool({ name: "heal", arguments: { go: true, centers_only: true } });
+  assert.deepEqual([seen.at(-1)!.go, seen.at(-1)!.centers_only], [true, true]);
+  await client.callTool({ name: "fight", arguments: { repeat: true, lethal_risk: false } });
+  assert.equal(seen.at(-1)!.lethal_risk, false);
+  await client.callTool({ name: "route_to", arguments: { nearest: "HEAL" } });
+  assert.equal(seen.at(-1)!.nearest, "HEAL");
+  await client.callTool({ name: "travel_to", arguments: { map: "VIOLET_CITY", auto_scenes: false } });
+  assert.equal(seen.at(-1)!.auto_scenes, false);
+  const bad = await client.callTool({ name: "route_to", arguments: { nearest: "MART" } });
+  assert.equal(bad.isError, true);
+  await client.close();
+});

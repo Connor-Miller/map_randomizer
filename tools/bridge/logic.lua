@@ -96,6 +96,21 @@ function L.trainerPreview(info)
   return out
 end
 
+-- The level a forced static battle (a scene's loadwildmon) will have: the
+-- data's own scaled level when it carries one, else Scaling.preview("static",
+-- ...) when the mod offers it, else the vanilla level.
+function L.staticLevel(row)
+  if type(row.scaledLevel) == "number" then return row.scaledLevel end
+  local Scaling = L.require("logic.scaling", true)
+  if Scaling and type(Scaling.preview) == "function" and scalingOn() then
+    local g = P.game()
+    local ok, r = pcall(Scaling.preview, "static", nil, { { species = row.species, level = row.level } },
+      badgeCount(Scaling), g.data and g.data.pokemon)
+    if ok and type(r) == "table" and r[1] and r[1].level then return r[1].level end
+  end
+  return row.level
+end
+
 -- The expected wild band now (exports.levelFor[badges]) for summaries.
 function L.wildBand()
   local band = A.levelBand(P.game())

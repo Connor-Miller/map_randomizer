@@ -705,13 +705,13 @@ end
 
 -- Where one press of dir from (x, y) comes to rest: one cell, a two-cell
 -- ledge hop, or the end of an ice slide.
-local function slideRest(g, map, x, y, dir, gx, gy)
+local function slideRest(g, map, x, y, dir, gx, gy, noHop)
   local P = permissions()
   local d = DELTA[dir]
   local collOf = function(cx, cy) return map:cellCollision(cx, cy) end
   local cx, cy = x + d[1], y + d[2]
   if not P.stepPermitted(collOf, x, y, dir) or not passable(g, map, cx, cy, gx, gy) then
-    local hop = map:inBounds(x, y) and P.ledgeFacings(map:cellCollision(x, y))
+    local hop = not noHop and map:inBounds(x, y) and P.ledgeFacings(map:cellCollision(x, y))
     if hop and hop[dir] then
       local hx, hy = x + d[1] * 2, y + d[2] * 2
       if passable(g, map, hx, hy, gx, gy) then return hx, hy, 2 end
@@ -735,6 +735,9 @@ end
 function A.planPath(g, gx, gy, opts)
   local avoid = opts and opts.avoid
   local avoidCost = opts and opts.avoidCost or 40
+  -- opts.noHop: no ledge hops (one-way drops), for callers that must be able
+  -- to walk back
+  local noHop = opts and opts.noHop
   local map = A.map(g)
   local sx, sy = A.pos(g)
   if not (map and sx) then return nil end
@@ -762,7 +765,7 @@ function A.planPath(g, gx, gy, opts)
         return path
       end
       for _, dir in ipairs(A.DIRS) do
-        local nx, ny, steps = slideRest(g, map, best.x, best.y, dir, gx, gy)
+        local nx, ny, steps = slideRest(g, map, best.x, best.y, dir, gx, gy, noHop)
         if nx then
           local nk = key(nx, ny)
           local nd = best.d + steps + ((avoid and avoid[ny * 4096 + nx]) and avoidCost or 0)
@@ -1050,6 +1053,26 @@ function A.trainerInfo(g, class, member)
   for _, row in ipairs(info.roster or {}) do levels[#levels + 1] = row.level end
   return { name = (info.className or "") .. " " .. (info.name or ""), levels = levels,
     roster = info.roster, classId = info.classId }
+end
+
+-- Is a map object present? Events:objectVisible: an object whose event flag
+-- is set is hidden (0xFFFF = always there).
+function A.objectVisible(g, flag)
+  local w = g and g.world
+  if not (w and w.events and w.events.objectVisible) then return true end
+  local ok, v = pcall(w.events.objectVisible, w.events, flag)
+  return not ok or v
+end
+
+-- Cells on the current map with a coord_event (a scene that fires when you
+-- step there), as a set keyed y*4096+x.
+function A.coordCells(g)
+  local map = A.map(g)
+  local out = {}
+  for _, ev in ipairs((map and map.def and map.def.coordEvents) or {}) do
+    if ev.x and ev.y then out[ev.y * 4096 + ev.x] = true end
+  end
+  return out
 end
 
 -- An event flag by its numeric id (a trainer struct's beaten flag).
