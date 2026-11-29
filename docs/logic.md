@@ -110,8 +110,10 @@ Each entry names the script it models.
   `close` patches lock a block until something happens (the basement door, the
   Burned Tower hole, the Tin Tower stairs, the Route 19 rocks), or lock it for
   good (Celadon's roof stairs).
-- **key areas** (64): every gym leader, HM and key-item giver, and story event
-  on the way to Red, Johto and Kanto. Each names its map and NPC cell and what
+- **key areas** (63): every gym leader, HM and key-item giver, and story event
+  on the way to Red, Johto and Kanto. Tin Tower's Suicune is not one: the
+  Rainbow Wing needs the Elite Four and all three beasts owned, so the logic
+  never grants it and the 1F stairs stay closed (ADR 0010). Each names its map and NPC cell and what
   it grants. `tools/seed.lua` lists them.
 - **script edges** (the sweep may travel them): the S.S. Aqua (Olivine 7,15 →
   Vermilion 7,17 and Vermilion 7,11 → Olivine 7,23, S.S. Ticket), the Magnet Train
@@ -152,6 +154,23 @@ sphere 14 with 0 strandings.
 The logic is access-only: it never asks whether a battle is winnable. Level
 scaling (`scaling.lua`, ADR 0008) makes any order the doors allow playable by
 fitting wild and trainer levels to the badges held at battle time.
+
+Static battles (a script's `loadwildmon`) scale too, through the
+`script.command` hook (ADR 0010). They keep the species. A legendary gets
+the next gym's ace, and anything else gets the curve + 4.
+`catalog.staticBattles` lists them all; `logic/forced.lua` `forMap(world,
+map)` returns the ones that start on their own (Tin Tower's Suicune, the
+Rocket Base traps), with their region, for a driver to warn about.
+
+**Scene guards** (`catalog.sceneGuards`, ADR 0010) are scenes that do harm
+when a door brings the player there early. The mod ends their script before
+it starts until a flag allows it:
+
+- Tin Tower 1F's Suicune waits for the Clear Bell.
+- Radio Tower 5F's fake director waits for the takeover.
+
+The logic needs nothing for them: the guard keeps the game in the order the
+catalog already assumes.
 
 ## Changeblock audit and manual steps
 

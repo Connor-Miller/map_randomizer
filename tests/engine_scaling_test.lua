@@ -99,8 +99,46 @@ local fish = Runtime.call("encounter.fishing", function() return { species = "GY
 check(fish and fish.level <= 6 and fish.species == "MAGIKARP", ("a Lv 40 Gyarados on the line comes out a low Magikarp (%s %s)")
   :format(tostring(fish and fish.species), tostring(fish and fish.level)))
 
+-- static battles (ADR 0010): TinTower1F's `loadwildmon SUICUNE, 40 /
+-- startbattle`, run through the real gen2 Vm, so the script.command hook
+-- sees the decoded row the way it does in game
+local Vm = require("src.script.gen2.Vm")
+local function runStatic(species, level)
+  local idx = data.pokemon[species].index
+  local row = { op = "loadwildmon", species = idx, level = level, args = { idx, level } }
+  local fought
+  local vm = Vm.new({ static = { row, { op = "startbattle" }, { op = "end" } } }, {}, nil, {
+    startBattle = function(_, wild, done) fought = wild; done("win") end,
+    mapId = function() return "TIN_TOWER_1F" end,
+  })
+  vm:start("static")
+  return fought, row
+end
+local fought, row = runStatic("SUICUNE", 40)
+print(("  Tin Tower Suicune at 0 badges: species index %s, Lv %s"):format(tostring(fought and fought.species),
+  tostring(fought and fought.level)))
+check(fought and fought.species == data.pokemon.SUICUNE.index and fought.level == 9,
+  "a Lv 40 static Suicune at 0 badges is fought at the next gym's ace (9)")
+check(row.level == 40, "the cart's own script row is left at 40")
+local sudo = runStatic("SUDOWOODO", 20)
+check(sudo and sudo.level == 8, "a non-legendary static (Sudowoodo 20) is the curve + 4 (8), got " ..
+  tostring(sudo and sudo.level))
+local okWorld2, World2 = pcall(require, "src.world.gen2.World")
+if okWorld2 and World2.startScriptedBattle then
+  -- and the battle the World builds from that pair is a real Lv 9 Suicune
+  local built
+  local fake = setmetatable({ game = { data = data }, scriptVars = {} }, { __index = World2 })
+  function fake:battleType() return nil end
+  function fake:startBattle(opts) built = opts.wild; return true end
+  fake:startScriptedBattle(nil, fought, function() end)
+  check(built and built.species == "SUICUNE" and built.level == 9 and built.maxHp and built.maxHp < 40,
+    ("World:startScriptedBattle builds a Lv 9 Suicune (hp %s)"):format(tostring(built and built.maxHp)))
+end
+
 -- off: vanilla levels
 loader.modOptions.map_randomizer = { scaling = "off" }
+local offFought = runStatic("SUICUNE", 40)
+check(offFought and offFought.level == 40, "scaling off leaves the static Suicune at 40")
 local vanilla = Runtime.call("trainer.party", function(_, _, p) return p end, "PSYCHIC_T", "NATHAN", nathan())
 check(vanilla[1].level == 26, "scaling off leaves Nathan at 26")
 local wildOff = Runtime.call("encounter.roll", function() return { species = "GIRAFARIG", level = 26 } end, {}, { data = data })

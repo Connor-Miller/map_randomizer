@@ -362,6 +362,54 @@ do
   check(band.center == 31 and band.min == 29 and band.max == 33, "wildBand(8) is 29-33")
 end
 
+-- ------------------------------------------------------------ static battles
+section("static battles and scene guards")
+do
+  local Scaling = require("logic.scaling")
+  local Forced = require("logic.forced")
+  local catalog = require("logic.catalog")
+  local pokemon = Cache.load("pokemon")
+  local s = Scaling.preview("static", nil, { { species = "SUICUNE", level = 40 } }, 0, pokemon)
+  check(s[1].species == "SUICUNE" and s[1].level == 9, "static preview: Suicune at 0 badges is Lv 9 (next gym ace)")
+  check(Scaling.staticLevel("SUICUNE", 7) == 40, "static: Suicune with 7 badges is vanilla's 40 (Clair's ace)")
+  check(Scaling.staticLevel("SUDOWOODO", 3) == 19, "static: Sudowoodo with 3 badges is curve + 4 (19)")
+  check(Scaling.staticLevel("LUGIA", 16) == 58, "static: a legendary at 16 badges stops at the last ace (58)")
+  for _, row in ipairs(catalog.staticBattles) do
+    check(pokemon[row.species] ~= nil and maps[row.map] ~= nil, "static battle " .. row.id .. " names a real species and map")
+  end
+  local w = Seed.world(maps, tilesets, Cache.worldData())
+  local tin = Forced.forMap(w, "TIN_TOWER_1F")
+  check(#tin == 1 and tin[1].species == "SUICUNE" and tin[1].escape == false and tin[1].region ~= nil
+    and tin[1].flag == "EVENT_FOUGHT_SUICUNE", "forMap(TIN_TOWER_1F): the forced Suicune, no escape, with a region")
+  check(#Forced.forMap(w, "ROUTE_36") == 0, "forMap(ROUTE_36): Sudowoodo is talked to, not forced")
+  check(#Forced.forMap(w, "TEAM_ROCKET_BASE_B1F") == 3, "forMap(TEAM_ROCKET_BASE_B1F): the three exploding traps")
+  check(#Forced.all(w) == #catalog.staticBattles, "all() lists every static battle")
+  -- guards resolve to the scripts the engine runs (scene 0, coord 0,3)
+  local keys, missing = Forced.guardKeys(maps, catalog.sceneGuards)
+  check(#missing == 0, "every scene guard finds its script (" .. table.concat(missing, ",") .. ")")
+  local byId = {}
+  for key, g in pairs(keys) do byId[g.id] = key end
+  check(byId.tin_tower_suicune == maps.TIN_TOWER_1F.sceneScripts[0].scriptKey, "the Suicune guard holds scene 0's script")
+  check(byId.radio_tower_fake_director == maps.RADIO_TOWER_5F.coordEvents[1].scriptKey, "the 5F guard holds coord 0,3's script")
+  local flags = {}
+  local function getFlag(f) return flags[f] == true end
+  local tg, rg
+  for _, g in ipairs(catalog.sceneGuards) do
+    if g.id == "tin_tower_suicune" then tg = g elseif g.id == "radio_tower_fake_director" then rg = g end
+  end
+  flags.EVENT_RADIO_TOWER_ROCKET_TAKEOVER = true -- InitializeEventsScript
+  check(Forced.guardHolds(tg, getFlag), "no Clear Bell: Tin Tower's scene waits")
+  check(Forced.guardHolds(rg, getFlag), "before the takeover: the fake director waits")
+  flags.EVENT_RADIO_TOWER_ROCKET_TAKEOVER = nil -- RadioTowerRocketsScript clears it
+  check(not Forced.guardHolds(rg, getFlag), "during the takeover: the fake director fires")
+  flags.EVENT_GOT_CLEAR_BELL = true
+  check(not Forced.guardHolds(tg, getFlag), "with the Clear Bell: Suicune fires (scaled)")
+  -- nothing in the logic hands out the Rainbow Wing any more
+  for _, k in ipairs(w.keyAreas) do
+    for _, gr in ipairs(k.grants or {}) do check(gr ~= "RAINBOW_WING", k.id .. " does not grant RAINBOW_WING") end
+  end
+end
+
 -- ------------------------------------------------------------ johto scope
 section("scope johto")
 do

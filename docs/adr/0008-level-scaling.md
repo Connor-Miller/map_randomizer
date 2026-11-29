@@ -31,5 +31,5 @@ Door shuffling puts late areas early. The first Johto playthrough (johto seed 12
 - Verified in game (johto seed 12345, 0 badges): Psychic Nathan's Girafarig came out Lv 5 (TACKLE, GROWL, CONFUSION, STOMP, 22/22 HP), and a Route 44 wild Tangela came out Lv 5.
 - **Not covered**:
   - Headbutt, Rock Smash and roamer encounters: the engine doesn't route them through `encounter.roll` (mod-api-gen2-compat.md).
-  - Static and scripted battles: Sudowoodo, the Red Gyarados, Lugia, Ho-Oh, Suicune, Snorlax, the Electrodes (`loadwildmon`), and Bug Contest catches. Their levels stay vanilla. `trainer.party` does cover every trainer battle, including the Rocket executives.
+  - Static and scripted battles: Sudowoodo, the Red Gyarados, Lugia, Ho-Oh, Suicune, Snorlax, the Electrodes (`loadwildmon`), and Bug Contest catches. Their levels stay vanilla (amended: `loadwildmon` statics scale since ADR 0010). `trainer.party` does cover every trainer battle, including the Rocket executives.
   - Held items are kept, not scaled.

@@ -16,6 +16,10 @@
 --     returns: { { species, min, max }, ... } one per distinct species, fitted
 --              at the band's centre (a species may evolve or devolve inside
 --              the band; min/max are the levels a roll can take)
+--   Scaling.preview("static", nil, rows, badges, pokemon)
+--     rows:    { { species = "SUICUNE", level = 40 } } (a script's loadwildmon)
+--     returns: { { species, level } }, what that battle fields (ADR 0010)
+--   Scaling.staticLevel(species, badges) -> the same level
 --   Scaling.wildBand(badges) -> { center, min, max } for any wild roll
 --   Scaling.levelFor()       -> { [0..16] = { center, min, max, gymAce } }
 -- `badges` is the count of the 16 gym-leader EVENT_BEAT_* flags set
@@ -251,10 +255,45 @@ function Scaling.wildBand(k)
     max = clamp(c + Scaling.WILD_SPREAD, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL) }
 end
 
+-- Static battles (ADR 0010): a script's `loadwildmon` pair (Tin Tower's
+-- Suicune, Sudowoodo, the Red Gyarados, the Rocket base Electrodes and traps,
+-- Snorlax, Lapras, Lugia, Ho-Oh). The species is kept, because the script and
+-- its text are about that species, and the level follows the badges:
+--   legendary: the ace of the next gym, GYM_ACES[k + 1]. That is a gym
+--              leader's fight, curve + 5..16. With 7 badges it is Clair's 40,
+--              vanilla's Tin Tower Suicune exactly, which is where a vanilla
+--              player meets it.
+--   other:     CURVE[k] + STATIC_BONUS. Vanilla statics sit about 4 over the
+--              routes around them when a vanilla player meets them
+--              (data/wild/johto_grass.asm): Sudowoodo 20 at 3 badges (+5),
+--              the Lapras 20 at 4 (+4), the Electrodes 23 at 5 (+5), the
+--              exploding traps 21-23 at 5 (+3..+5).
+-- Raikou and Entei roam (no `loadwildmon`); they are listed so a preview of
+-- them reads as a legendary.
+Scaling.LEGENDARY = { SUICUNE = true, RAIKOU = true, ENTEI = true, LUGIA = true, HO_OH = true, CELEBI = true }
+Scaling.STATIC_BONUS = 4
+
+function Scaling.staticLevel(species, k)
+  k = badgeIndex(k)
+  local lv
+  if Scaling.LEGENDARY[species] then lv = Scaling.GYM_ACES[math.min(k + 1, 16)]
+  else lv = Scaling.CURVE[k] + Scaling.STATIC_BONUS end
+  return clamp(lv, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
+end
+
 -- Deterministic previews (see the header):
 --   Scaling.preview("trainer", classId, party, badges, pokemon)
 --   Scaling.preview("wild", nil, rows, badges, pokemon)
+--   Scaling.preview("static", nil, { { species, level } }, badges, pokemon)
+--     -> { { species, level } }: the species kept, the level staticLevel's
 function Scaling.preview(kind, classId, party, k, pokemon)
+  if kind == "static" then
+    local out = {}
+    for i, row in ipairs(party or {}) do
+      out[i] = { species = row.species, level = Scaling.staticLevel(row.species, k) }
+    end
+    return out
+  end
   if kind == "wild" then
     local band = Scaling.wildBand(k)
     local out, seen = {}, {}

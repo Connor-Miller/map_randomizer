@@ -346,7 +346,10 @@ C.keyAreas = {
   { id = "DIRECTOR", map = "GOLDENROD_UNDERGROUND_WAREHOUSE", x = 12, y = 8, req = "TAKEOVER", grants = { "CARD_KEY" } },
   { id = "RADIO_TOWER", map = "RADIO_TOWER_5F", x = 16, y = 5, req = { "TAKEOVER", "STARTER" },
     grants = { "CLEARED_RADIO_TOWER", "CLEAR_BELL" }, note = "RadioTower5FRocketBossScript" },
-  { id = "TIN_TOWER_SUICUNE", map = "TIN_TOWER_1F", x = 9, y = 12, req = { "CLEAR_BELL", "STARTER" }, grants = { "RAINBOW_WING" } },
+  -- No Tin Tower key area: Suicune grants nothing, and the RAINBOW_WING
+  -- (TinTower1FSage5Script) needs EVENT_BEAT_ELITE_FOUR and all three beasts
+  -- owned (special BeastsCheck), so it is never counted (ADR 0010). The
+  -- tin_tower_stairs patch above stays closed in the logic.
   { id = "HM_WATERFALL", map = "ICE_PATH_1F", x = 31, y = 7, grants = { "HM_WATERFALL" } },
   { id = "CLAIR", map = "BLACKTHORN_GYM_1F", x = 5, y = 3, req = "STARTER", grants = { "BEAT_CLAIR" } },
   { id = "RISING", map = "DRAGON_SHRINE", x = 5, y = 1, req = "BEAT_CLAIR", grants = { "RISING" }, note = "DragonShrineTakeTestScript" },
@@ -428,6 +431,65 @@ C.scriptEdges = {
   -- (EVENT_TELEPORT_GUY hides him at the Hall of Fame)
   { id = "INDIGO_TELEPORT", from = { map = "INDIGO_PLATEAU_POKECENTER_1F", x = 1, y = 9 },
     to = { map = "NEW_BARK_TOWN", x = 13, y = 6 }, req = { none = "BEAT_ELITE_FOUR" } },
+}
+
+-- Static battles (ADR 0010): every script `loadwildmon` a player can meet,
+-- as pret wrote it (maps/*.asm). The mod scales them through the
+-- script.command hook (Scaling.staticLevel); this list is for drivers.
+--   forced   the battle starts without the player choosing it (a scene or a
+--            coord event); the others are an object the player talks to
+--   escape   false where the battle type forbids running
+--            (TryToRunAwayFromBattle: FORCESHINY, TRAP, SUICUNE)
+--   flag     set once the battle is done (it does not come back)
+--   requires a flag the battle waits for (a scene guard below)
+C.staticBattles = {
+  { id = "SUICUNE", map = "TIN_TOWER_1F", x = 9, y = 9, species = "SUICUNE", level = 40, forced = true,
+    escape = false, flag = "EVENT_FOUGHT_SUICUNE", requires = "EVENT_GOT_CLEAR_BELL",
+    label = "Suicune (Tin Tower 1F, on entry)" },
+  { id = "TRAP_VOLTORB", map = "TEAM_ROCKET_BASE_B1F", species = "VOLTORB", level = 23, forced = true,
+    escape = false, label = "exploding trap: Voltorb (floor tiles, once each)" },
+  { id = "TRAP_GEODUDE", map = "TEAM_ROCKET_BASE_B1F", species = "GEODUDE", level = 21, forced = true,
+    escape = false, label = "exploding trap: Geodude (floor tiles, once each)" },
+  { id = "TRAP_KOFFING", map = "TEAM_ROCKET_BASE_B1F", species = "KOFFING", level = 21, forced = true,
+    escape = false, label = "exploding trap: Koffing (floor tiles, once each)" },
+  { id = "SUDOWOODO", map = "ROUTE_36", x = 35, y = 9, species = "SUDOWOODO", level = 20, escape = true,
+    flag = "EVENT_FOUGHT_SUDOWOODO", label = "Sudowoodo (SquirtBottle)" },
+  { id = "RED_GYARADOS", map = "LAKE_OF_RAGE", x = 18, y = 22, species = "GYARADOS", level = 30, escape = false,
+    flag = "EVENT_LAKE_OF_RAGE_RED_GYARADOS", label = "Red Gyarados" },
+  { id = "ELECTRODE_1", map = "TEAM_ROCKET_BASE_B2F", x = 7, y = 5, species = "ELECTRODE", level = 23, escape = true,
+    flag = "EVENT_TEAM_ROCKET_BASE_B2F_ELECTRODE_1", label = "Electrode 1 (generator)" },
+  { id = "ELECTRODE_2", map = "TEAM_ROCKET_BASE_B2F", x = 7, y = 7, species = "ELECTRODE", level = 23, escape = true,
+    flag = "EVENT_TEAM_ROCKET_BASE_B2F_ELECTRODE_2", label = "Electrode 2 (generator)" },
+  { id = "ELECTRODE_3", map = "TEAM_ROCKET_BASE_B2F", x = 7, y = 9, species = "ELECTRODE", level = 23, escape = true,
+    flag = "EVENT_TEAM_ROCKET_BASE_B2F_ELECTRODE_3", label = "Electrode 3 (generator)" },
+  { id = "LAPRAS", map = "UNION_CAVE_B2F", x = 11, y = 31, species = "LAPRAS", level = 20, escape = true,
+    flag = "EVENT_UNION_CAVE_B2F_LAPRAS", label = "Lapras (Fridays)" },
+  { id = "SNORLAX", map = "VERMILION_CITY", x = 34, y = 8, species = "SNORLAX", level = 50, escape = true,
+    flag = "EVENT_FOUGHT_SNORLAX", label = "Snorlax (Poke Flute)" },
+  { id = "LUGIA", map = "WHIRL_ISLAND_LUGIA_CHAMBER", x = 9, y = 5, species = "LUGIA", level = 60, escape = true,
+    flag = "EVENT_FOUGHT_LUGIA", label = "Lugia" },
+  { id = "HO_OH", map = "TIN_TOWER_ROOF", x = 9, y = 5, species = "HO_OH", level = 60, escape = true,
+    flag = "EVENT_FOUGHT_HO_OH", label = "Ho-Oh" },
+}
+
+-- Scene guards (ADR 0010): a scene or coord event that does harm when a
+-- shuffled door brings the player to it early. The mod ends the script before
+-- its first command until `allow` holds (`flag` equals `is`), so the scene
+-- waits and fires later as vanilla would. scene = the map's scene number, or
+-- x/y = the coord event's cell.
+C.sceneGuards = {
+  -- TinTower1F.asm scene 0: a forced Suicune you cannot run from, every entry
+  -- until it is beaten or caught (a loss skips `setscene`). Vanilla reaches it
+  -- only through the sages, who want the Clear Bell.
+  { id = "tin_tower_suicune", map = "TIN_TOWER_1F", scene = 0, flag = "EVENT_GOT_CLEAR_BELL", is = true },
+  -- RadioTower5F.asm coord 0,3 (scene 0) fires with no takeover check: before
+  -- the takeover it hands over the Basement Key and arms the boss at 16,5,
+  -- whose win clears the tower and gives the Clear Bell. The 7th badge then
+  -- starts the takeover again (RadioTowerRocketsScript) with the boss scene
+  -- spent, so the Rockets never leave Goldenrod. Wait for the takeover
+  -- (InitializeEventsScript sets the flag; the takeover clears it).
+  { id = "radio_tower_fake_director", map = "RADIO_TOWER_5F", x = 0, y = 3,
+    flag = "EVENT_RADIO_TOWER_ROCKET_TAKEOVER", is = false },
 }
 
 -- Forced one-time moves (script warps the player does not choose). The sweep

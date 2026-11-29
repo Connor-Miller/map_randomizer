@@ -338,6 +338,73 @@ return function(mod)
     end, party)
   end)
 
+  -- Static battles and scene guards (ADR 0010), both on script.command, the
+  -- one seam every script command passes through (src/script/gen2/Vm.lua
+  -- runList). `cmd` is the decoded row, shared by every run of that script,
+  -- so a change goes down as a copy and the cart's row is never written.
+  --
+  -- loadwildmon: the species is kept and the level becomes
+  -- Scaling.staticLevel at the badges held. startScriptedBattle builds the
+  -- mon from the pair (Mon.new), so stats and moves follow the new level.
+  --
+  -- Guards (catalog.sceneGuards): a scene script or coord event that must
+  -- wait ends before its first command, so nothing in it runs; the scene
+  -- is still armed and fires once the guard's flag allows it.
+  local Catalog = modRequire("logic.catalog")
+  local Forced = modRequire("logic.forced")
+  local guardKeys
+  local function guardsByKey()
+    if guardKeys then return guardKeys end
+    local maps = state.data and state.data.maps
+    if not maps then return nil end
+    local missing
+    guardKeys, missing = Forced.guardKeys(maps, Catalog.sceneGuards)
+    for _, id in ipairs(missing) do mod.log:warn("scene guard %s: no script found", id) end
+    return guardKeys
+  end
+  local function getFlag(name)
+    return mod.world and mod.world:getFlag(name) == true
+  end
+  -- a loadwildmon row names its species by index (the view may hand it over
+  -- as a number or a numeric string)
+  local function speciesId(value)
+    local n = tonumber(value)
+    if not n then return value end
+    for id, def in pairs(speciesTable() or {}) do
+      if type(def) == "table" and def.index == n then return id end
+    end
+  end
+  exports.guards = {}
+  mod.hooks:wrap("script.command", function(next, ctx, name, args, cmd)
+    if not state.failed then
+      local keys = ctx and ctx.scriptKey ~= nil and guardsByKey()
+      local g = keys and keys[ctx.scriptKey]
+      if g and mod.world and Forced.guardHolds(g, getFlag) then
+        exports.guards[g.id] = (exports.guards[g.id] or 0) + 1
+        return "end"
+      end
+    end
+    if name == "loadwildmon" and type(cmd) == "table" and cmd.level and scalingOn() then
+      local level = guarded("static", function()
+        local sp = speciesId(cmd.species)
+        return sp and Scaling.staticLevel(sp, badges())
+      end, nil)
+      if level and level ~= cmd.level then
+        -- the API 3 boundary writes a changed field back into the native row
+        -- when `next` runs, and again when this returns; so the row carries
+        -- the scaled level for the command and its own level afterwards
+        local vanilla = cmd.level
+        cmd.level = level
+        local ok, result = pcall(next, ctx, name, args, cmd)
+        cmd.level = vanilla
+        if not ok then error(result, 0) end
+        exports.lastStatic = { species = speciesId(cmd.species), vanilla = vanilla, level = level }
+        return result
+      end
+    end
+    return next(ctx, name, args, cmd)
+  end)
+
   -- Whiteouts (ADR 0009). The engine copies the cart: entering a Pokemon
   -- Center from an outdoor map stores that map, and a whiteout lands on its
   -- spawn row (a town) or its first warp tile (a route), else at home. With

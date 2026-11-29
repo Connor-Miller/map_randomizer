@@ -521,7 +521,11 @@ local function forcedOn(world, mapId)
   end
   local out = {}
   for _, b in ipairs(rows) do
-    if not (b.flag and A.flag(P.game(), b.flag)) then
+    -- `flag`: the battle is done. `requires`: a scene guard (ADR 0010) holds
+    -- the battle back until that flag is set, so it can't fire yet.
+    local done = b.flag and A.flag(P.game(), b.flag)
+    local held = b.requires and not A.flag(P.game(), b.requires)
+    if not done and not held then
       out[#out + 1] = { species = b.species, level = P.logic.staticLevel(b), vanilla_level = b.level,
         escape = b.escape == true or b.canRun == true }
     end

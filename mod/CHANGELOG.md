@@ -35,6 +35,14 @@
   (`manual = true`); `logic/manual.lua` answers which ones a route crosses.
 - `Scaling.preview` / `Scaling.wildBand` for drivers (no RNG).
 
+- Static battles scale too (`script.command` on `loadwildmon`). The species
+  is kept. Legendaries take the next gym's ace (Suicune at 0 badges is Lv 9,
+  at 7 badges vanilla's 40), and other statics take the curve + 4.
+  `catalog.staticBattles`, `logic/forced.lua` (`forMap`) and
+  `Scaling.preview("static", ...)` / `Scaling.staticLevel` are there for
+  drivers (ADR 0010).
+- Scene guards: Tin Tower 1F's forced Suicune waits for the Clear Bell, and
+  Radio Tower 5F's fake director waits for the takeover (ADR 0010).
 - A save stores its layout (seed, scope, logic version, door pairs) the first
   time it needs one and keeps it across mod updates and option changes;
   `exports.layoutSource` (`save` / `built`), `exports.logicVersion` (ADR 0007).
@@ -51,6 +59,9 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- The logic no longer counts the Rainbow Wing as a Tin Tower 1F reward (it
+  needs the Elite Four and all three beasts), so the Tin Tower stairs stay
+  closed; `LOGIC_VERSION` 2026-11-29.5 (ADR 0010).
 - `logic/scaling.lua` defined `Scaling.preview` and `wildBand` six times, some
   inside other functions' bodies; one definition each now, and a test fails on
   any duplicate `function M.name` in `mod/logic`.
