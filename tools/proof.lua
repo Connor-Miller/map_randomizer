@@ -1,7 +1,7 @@
 -- Dev-only: write the proof for a seed (ADR 0002): the region and door graph
 -- colored by sphere, plus the playthrough as JSON.
 --
---   luajit tools/proof.lua [seed] [--vanilla] [--out DIR]
+--   luajit tools/proof.lua [seed] [--scope full|johto] [--vanilla] [--out DIR]
 --
 -- Writes to out/ (gitignored):
 --   proof-<seed>.dot   region graph (Graphviz): regions that hold a door, a
@@ -27,12 +27,13 @@ local Req = require("logic.req")
 local Strand = require("logic.strand")
 local Completion = require("logic.completion")
 
-local input, vanilla, outDir
+local input, vanilla, outDir, scope = nil, nil, nil, "full"
 local i = 1
 while i <= #arg do
   local a = arg[i]
   if a == "--vanilla" then vanilla = true
   elseif a == "--out" then i = i + 1; outDir = arg[i]
+  elseif a == "--scope" then i = i + 1; scope = arg[i]
   elseif tonumber(a) then input = tonumber(a)
   else io.stderr:write("unknown argument " .. a .. "\n"); os.exit(2) end
   i = i + 1
@@ -41,7 +42,10 @@ input = input or (os.time() % 4294967296)
 outDir = outDir or (ROOT .. "/out")
 os.execute(("mkdir -p '%s'"):format(outDir))
 
-local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"), Cache.worldData())
+if scope ~= "full" and scope ~= "johto" then io.stderr:write("--scope must be full or johto\n"); os.exit(2) end
+local wd = Cache.worldData()
+wd.scope = scope
+local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"), wd)
 local derived, layout, result
 if vanilla then
   layout = World.vanillaLayout(world)
@@ -51,7 +55,7 @@ if vanilla then
 else
   derived, layout, result = Seed.beatable(world, input)
 end
-local name = "proof-" .. tostring(derived)
+local name = "proof-" .. (scope == "full" and "" or (scope .. "-")) .. tostring(derived)
 
 -- ---------------------------------------------------------------- colors
 local PALETTE = { "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#e377c2", "#17becf",
@@ -114,8 +118,8 @@ end
 local fixedReasons = {}
 for k, v in pairs(counts.reasons) do fixedReasons[k] = v end
 local proof = {
-  inputSeed = not vanilla and input or nil, seed = derived, attempts = result.attempts,
-  beatable = result.beatable, goal = world.catalog.goal, goalReached = result.goalReached,
+  scope = scope, inputSeed = not vanilla and input or nil, seed = derived, attempts = result.attempts,
+  beatable = result.beatable, goal = world.goal, goalReached = result.goalReached,
   spheres = sphereList, keyAreas = keyList, layout = pairs_,
   doors = { total = counts.total, pairable = counts.pairable, fixed = counts.fixed, fixedByReason = fixedReasons },
   strandings = result.strand.strandings,
@@ -142,7 +146,7 @@ local proof = {
       return out
     end)(),
   },
-  completion = Completion.spheres(result),
+  completion = Completion.spheres(result, scope),
   missing = result.missing,
 }
 local f = assert(io.open(outDir .. "/" .. name .. ".json", "w"))
@@ -307,9 +311,9 @@ end
 local html = {
   "<!doctype html><html><head><meta charset=\"utf-8\"><title>map_randomizer " .. esc(name) .. "</title>",
   "<style>body{font-family:Helvetica,Arial,sans-serif;margin:16px} .wrap{overflow:auto;border:1px solid #ccc}</style></head><body>",
-  ("<h1>map_randomizer proof, seed %s</h1>"):format(esc(derived)),
+  ("<h1>map_randomizer proof, seed %s, scope %s</h1>"):format(esc(derived), esc(scope)),
   ("<p>beatable: <b>%s</b>; goal %s reached: %s; %d spheres; %d of %d key areas; %d pairable doors (%d pairs), %d fixed; strandings: %d (%d one-way edges in use, all checked)</p>")
-    :format(tostring(result.beatable), esc(world.catalog.goal), tostring(result.goalReached), #sphereList,
+    :format(tostring(result.beatable), esc(world.goal), tostring(result.goalReached), #sphereList,
       #keyList - #result.missing, #keyList, counts.pairable, counts.pairable / 2, counts.fixed, proof.strandings,
       #proof.strandCheck.oneWayEdges),
   "<ol start=\"0\">" .. table.concat(spheresHtml) .. "</ol>",
@@ -326,6 +330,6 @@ if os.execute("command -v dot >/dev/null 2>&1") == 0 or os.execute("command -v d
   rendered = os.execute(("dot -Tsvg '%s/%s.dot' -o '%s/%s.svg'"):format(outDir, name, outDir, name))
 end
 print(("wrote %s/%s.{json,dot,html}%s"):format(outDir, name, rendered and " and .svg" or " (no dot on PATH: HTML is the rendered view)"))
-print(("seed %s: beatable %s, %d spheres, %d/%d key areas, strandings %d (%d one-way edges checked), %d interesting regions in the DOT graph")
-  :format(tostring(derived), tostring(result.beatable), #sphereList, #keyList - #result.missing, #keyList,
+print(("scope %s, seed %s: beatable %s, %d spheres, %d/%d key areas, strandings %d (%d one-way edges checked), %d interesting regions in the DOT graph")
+  :format(scope, tostring(derived), tostring(result.beatable), #sphereList, #keyList - #result.missing, #keyList,
     proof.strandings, #proof.strandCheck.oneWayEdges, #ids))

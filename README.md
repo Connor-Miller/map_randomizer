@@ -6,14 +6,19 @@ Status: seed logic and hook wiring in place (Crystal only). Every pairable door 
 
 ## Seeds
 
-Set the mod option **SEED** (0 = random; the random choice is kept per save). The mod builds the layout at boot through `beatable(seed)`, which only accepts layouts that reach Red and cannot strand the player. It publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas, strandings }, completion, status }` for the AI bridge. The start menu's **GOALS** row shows run progress: 16 leaders, the Elite Four, Lance and Red, in any order.
+Mod options:
+
+- **SEED**: 0 = random.
+- **SCOPE**: `FULL GAME` (goal Red) or `JOHTO` (goal Champion Lance; Kanto and everything after the league stay vanilla).
+
+A save keeps the seed and scope it started with, so changing them takes a new game. The mod builds the layout at boot through `beatable(seed)`, which only accepts layouts that reach Red and cannot strand the player. It publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas, strandings }, completion, status }` for the AI bridge. The start menu's **GOALS** row shows run progress: 16 leaders, the Elite Four, Lance and Red, in any order.
 
 Dev CLIs (LuaJIT, read the imported Crystal cache; set `CRYSTAL_CACHE` to the cache root if it isn't the `crystal-dev` identity):
 
 ```sh
-luajit tools/seed.lua 12345            # beatable seed + spoiler: spheres, key areas (--doors lists every pairing)
+luajit tools/seed.lua 12345            # beatable seed + spoiler: spheres, key areas (--doors lists every pairing; --scope johto)
 luajit tools/seed.lua --vanilla        # the calibration run: the unshuffled layout
-luajit tools/proof.lua 12345           # out/proof-<seed>.{json,dot,html}; .svg too if Graphviz is on PATH
+luajit tools/proof.lua 12345           # out/proof-[johto-]<seed>.{json,dot,html}; .svg too if Graphviz is on PATH (--scope johto)
 luajit tools/inspect.lua map ROUTE_36  # warps, objects with flag names, coord events, regions (for catalog work)
 luajit tools/audit.lua                 # objects/coord events that split a map's exits and the catalog does not cover
 tests/run.sh                           # logic tests, plus the engine integration test if ../gen1recomp exists

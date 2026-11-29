@@ -106,7 +106,7 @@ do
   local r = Logic.run(world, layout)
   vanillaResult = r
   check(r.beatable, "the vanilla layout is beatable (" .. tostring(r.reason) .. ")")
-  check(r.goalReached, "the vanilla layout reaches " .. world.catalog.goal)
+  check(r.goalReached, "the vanilla layout reaches " .. world.goal)
   check(#r.missing == 0, "the vanilla layout reaches every key area")
   for _, m in ipairs(r.missing) do print("  missing " .. m.id .. ": " .. m.why) end
   local keys, required = 0, 0
@@ -117,7 +117,7 @@ do
   for _, f in ipairs(strand.failures) do print("  strands " .. Strand.describe(world, f)) end
   for _, f in ipairs(strand.forced) do check(f.ok, "vanilla forced move " .. f.id .. " lands somewhere safe") end
   print(("vanilla: %d spheres, %d/%d key areas, goal %s in sphere %s, strandings %d"):format(#r.spheres, keys, required,
-    world.catalog.goal, tostring(r.firstSphere[world.catalog.goal]), strand.strandings))
+    world.goal, tostring(r.firstSphere[world.goal]), strand.strandings))
   -- story order sanity: these must come strictly before those
   local order = {
     { "STARTER", "FALKNER" }, { "FALKNER", "VIOLET_AIDE" }, { "SLOWPOKE_WELL", "ILEX_CUT" },
@@ -176,8 +176,9 @@ do
 end
 
 -- ------------------------------------------------------------ seeds
-local function islandsConnected(layout)
-  local I = Shuffle.islands(world)
+local function islandsConnected(layout, w)
+  w = w or world
+  local I = Shuffle.islands(w)
   local parent = {}
   local function find(x) while parent[x] ~= x do x = parent[x] end return x end
   for _, isl in ipairs(I.list) do parent[isl] = isl end
@@ -192,9 +193,10 @@ local function islandsConnected(layout)
   return true
 end
 
-local function checkLayout(label, layout)
-  local pairable = {}
-  for _, d in ipairs(world.doors.list) do if d.pairable then pairable[d.id] = true end end
+local function checkLayout(label, layout, w)
+  w = w or world
+  local pairable, npairable = {}, 0
+  for _, d in ipairs(w.doors.list) do if d.pairable then pairable[d.id] = true; npairable = npairable + 1 end end
   local seenAsTarget, n = {}, 0
   for a, b in pairs(layout) do
     n = n + 1
@@ -207,8 +209,8 @@ local function checkLayout(label, layout)
   for id in pairs(pairable) do
     check(layout[id] ~= nil, label .. ": " .. id .. " is paired")
   end
-  check(n == counts.pairable, label .. ": every pairable door is paired exactly once (" .. n .. ")")
-  check(islandsConnected(layout), label .. ": the doors connect every island to the start")
+  check(n == npairable, label .. ": every pairable door is paired exactly once (" .. n .. ")")
+  check(islandsConnected(layout, w), label .. ": the doors connect every island to the start")
 end
 
 section("fixed seeds")
@@ -251,6 +253,61 @@ do
   local same = true
   for a, b in pairs(layout) do if results[42].layout[a] ~= b then same = false end end
   check(same, "a rebuilt world gives the same layout")
+end
+
+-- ------------------------------------------------------------ johto scope
+section("scope johto")
+do
+  local wd = Cache.worldData()
+  wd.scope = "johto"
+  local wj = Seed.world(maps, tilesets, wd)
+  check(#wj.problems == 0, "johto: catalog resolves (" .. table.concat(wj.problems, "; ") .. ")")
+  check(wj.goal == "ELITE_FOUR", "johto: the goal is the league (Champion Lance)")
+  local outN = 0
+  for id in pairs(wj.outOfScope) do outN = outN + 1 end
+  check(wj.outOfScope.PALLET_TOWN and wj.outOfScope.ROUTE_28 and wj.outOfScope.SILVER_CAVE_ROOM_3
+    and wj.outOfScope.ROUTE_22 and wj.outOfScope.SAFFRON_CITY, "johto: Kanto, Route 28 and Mt. Silver are out")
+  for _, id in ipairs({ "VICTORY_ROAD", "VICTORY_ROAD_GATE", "ROUTE_23", "INDIGO_PLATEAU_POKECENTER_1F", "WILLS_ROOM",
+      "ROUTE_26", "ROUTE_27", "TOHJO_FALLS", "NEW_BARK_TOWN", "BLACKTHORN_CITY" }) do
+    check(not wj.outOfScope[id], "johto: " .. id .. " is in scope")
+  end
+  for _, k in ipairs(wj.keyAreas) do
+    check(not wj.outOfScope[k.map], "johto: key area " .. k.id .. " is on an in-scope map")
+    check(k.id ~= "SS_TICKET" and k.id ~= "RED" and k.id ~= "OAK", "johto: " .. k.id .. " is not a post-league key area")
+  end
+  for _, d in ipairs(wj.doors.list) do
+    if wj.outOfScope[d.map] or wj.outOfScope[d.destMap] then
+      check(not d.pairable, "johto: " .. d.id .. " (out of scope) is not in the pool")
+    end
+  end
+  -- calibration
+  local r = Logic.run(wj, World.vanillaLayout(wj))
+  local strand = Strand.check(wj, r)
+  check(r.beatable and r.goalReached and #r.missing == 0, "johto vanilla reaches Lance and every in-scope key area (" ..
+    tostring(r.reason) .. ")")
+  check(strand.ok and strand.strandings == 0, "johto vanilla strands nowhere (" .. strand.strandings .. ")")
+  local required = 0
+  for _, k in ipairs(wj.keyAreas) do if not k.optional then required = required + 1 end end
+  print(("johto vanilla: %d spheres, %d key areas, Lance in sphere %s, strandings %d, %d out-of-scope maps")
+    :format(#r.spheres, required, tostring(r.firstSphere[wj.goal]), strand.strandings, outN))
+  for _, c in ipairs(Completion.spheres(r, "johto")) do
+    check(c.sphere ~= nil, "johto vanilla: " .. c.id .. " is possible")
+  end
+  check(#Completion.list("johto") == 13, "johto completion: 13 battles")
+  check(Completion.evaluate(function() return true end, "johto").total == 13, "johto evaluate counts 13")
+  check(Completion.evaluate(function() return true end).total == 22, "evaluate defaults to full (22)")
+  -- seeds
+  for _, sd in ipairs({ 1, 2, 3, 42, 12345 }) do
+    local derived, layout, proof = Seed.beatable(wj, sd)
+    check(proof.beatable and proof.strandings == 0, ("johto seed %d is beatable and strands nowhere"):format(sd))
+    checkLayout("johto seed " .. sd, layout, wj)
+    for a, b in pairs(layout) do
+      local da, db = wj.doors.byId[a], wj.doors.byId[b]
+      check(not wj.outOfScope[da.map] and not wj.outOfScope[db.map] and not wj.outOfScope[da.destMap]
+        and not wj.outOfScope[db.destMap], ("johto seed %d: %s <-> %s stays in scope"):format(sd, a, b))
+    end
+    print(("johto seed %-6d -> %-10d attempt %d, %d spheres"):format(sd, derived, proof.attempts, #proof.spheres))
+  end
 end
 
 print(("%d passed, %d failed"):format(passes, failures))

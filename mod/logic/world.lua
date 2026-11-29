@@ -50,7 +50,28 @@ end
 
 -- data: { pokemon = species table, encounters = encounter tables } (cache
 -- shapes; data.pokemon and data.gen2Encounters in the engine)
-function World.build(maps, tilesets, catalog, data)
+-- The maps a scope leaves out (catalog.scopes, by landmark). Returns a set
+-- (empty for "full").
+function World.outOfScope(maps, catalog, scope)
+  local spec = catalog.scopes and catalog.scopes[scope or "full"]
+  assert(spec, "unknown scope " .. tostring(scope))
+  local out = {}
+  for id, def in pairs(maps) do
+    local l = type(def) == "table" and def.landmark
+    if l then
+      local outside = spec.outLandmarks and spec.outLandmarks[l] or false
+      for _, r in ipairs(spec.outLandmarkRanges or {}) do
+        if l >= r[1] and l <= r[2] and not (spec.inLandmarks and spec.inLandmarks[l]) then outside = true end
+      end
+      if outside then out[id] = true end
+    end
+  end
+  return out, spec
+end
+
+function World.build(maps, tilesets, catalog, data, scope)
+  scope = scope or "full"
+  local outMaps, scopeSpec = World.outOfScope(maps, catalog, scope)
   local ids = Doors.sortedIds(maps)
 
   -- catalog obstacles, object obstacles and patches, grouped by map
@@ -157,7 +178,7 @@ function World.build(maps, tilesets, catalog, data)
 
   -- doors, classified against the opened geometry
   local doors = Doors.build(maps, tilesets, { info = info, scripted = scriptedTiles,
-    excludedMaps = catalog.excludedMaps, fixedDoors = catalog.fixedDoors })
+    excludedMaps = catalog.excludedMaps, fixedDoors = catalog.fixedDoors, outOfScope = outMaps })
 
   -- nodes
   local nodes, nodeOf = {}, {}
@@ -311,6 +332,17 @@ function World.build(maps, tilesets, catalog, data)
     end
   end
 
+  -- out of scope: no fixed edge into an out-of-scope map is usable (the
+  -- doors themselves are out of the pool, see logic/doors.lua)
+  if next(outMaps) then
+    for _, e in ipairs(edges) do
+      if outMaps[nodes[e.to].map] and not outMaps[nodes[e.from].map] then
+        e.req = "OUT_OF_SCOPE"
+        e.note = (e.note and (e.note .. " ") or "") .. "(out of scope)"
+      end
+    end
+  end
+
   -- forced moves (checked by logic/strand.lua, not travelled by the sweep)
   local forced = {}
   for _, f in ipairs(catalog.forcedEdges or {}) do
@@ -321,6 +353,7 @@ function World.build(maps, tilesets, catalog, data)
   -- key areas
   local keyAreas, problems = {}, {}
   for _, k in ipairs(catalog.keyAreas or {}) do
+    if outMaps[k.map] or (scopeSpec.outKeyAreas and scopeSpec.outKeyAreas[k.id]) then goto nextKeyArea end
     local list
     if k.anywhere then
       list = {}
@@ -331,11 +364,12 @@ function World.build(maps, tilesets, catalog, data)
     end
     if #list == 0 then problems[#problems + 1] = "key area " .. k.id .. " has no standing region" end
     keyAreas[#keyAreas + 1] = { id = k.id, map = k.map, x = k.x, y = k.y, nodes = list,
-      req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == catalog.goal, optional = k.optional }
+      req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == scopeSpec.goal, optional = k.optional }
+    ::nextKeyArea::
   end
 
   -- encounter sources and the HM_USER rules (logic/catch.lua)
-  local catch = Catch.build(maps, info, nodeOf, data, catalog)
+  local catch = Catch.build(maps, info, nodeOf, data, catalog, outMaps)
   local wildNodes = {}
   for _, src in ipairs(catch.sources) do
     keyAreas[#keyAreas + 1] = src
@@ -373,6 +407,7 @@ function World.build(maps, tilesets, catalog, data)
     wildNodes = wildNodes, outdoorNodes = outdoorNodes,
     doors = doors, keyAreas = keyAreas, start = start,
     derived = derived, derivedOrder = derivedOrder, learners = catch.learners,
+    scope = scope, goal = scopeSpec.goal, outOfScope = outMaps,
     obstacleReq = obstacleReq, problems = problems, catalog = catalog,
     nodesAt = nodesAt,
   }

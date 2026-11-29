@@ -1,9 +1,11 @@
 -- Dev-only: generate a beatable seed and print its spoiler.
 --
---   luajit tools/seed.lua [seed] [--doors] [--vanilla]
+--   luajit tools/seed.lua [seed] [--scope full|johto] [--doors] [--vanilla]
 --
 -- seed      input seed (default: from the clock). The printed derived seed
 --           reproduces the same layout as an input.
+-- --scope   full (default: goal Red) or johto (goal Champion Lance; Kanto and
+--           post-league areas stay vanilla and out of the pool; ADR 0007)
 -- --doors   also list every door pairing (door -> door, both ends)
 -- --vanilla check the unshuffled layout instead (the calibration run)
 
@@ -16,17 +18,24 @@ local Doors = require("logic.doors")
 local Strand = require("logic.strand")
 local Completion = require("logic.completion")
 
-local input, showDoors, vanilla
-for _, a in ipairs(arg) do
+local input, showDoors, vanilla, scope = nil, nil, nil, "full"
+local i = 1
+while i <= #arg do
+  local a = arg[i]
   if a == "--doors" then showDoors = true
   elseif a == "--vanilla" then vanilla = true
+  elseif a == "--scope" then i = i + 1; scope = arg[i]
   elseif tonumber(a) then input = tonumber(a)
   else io.stderr:write("unknown argument " .. a .. "\n"); os.exit(2) end
+  i = i + 1
 end
+if scope ~= "full" and scope ~= "johto" then io.stderr:write("--scope must be full or johto\n"); os.exit(2) end
 input = input or (os.time() % 4294967296)
 
 local t0 = os.clock()
-local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"), Cache.worldData())
+local wd = Cache.worldData()
+wd.scope = scope
+local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"), wd)
 for _, p in ipairs(world.problems) do print("catalog problem: " .. p) end
 local derived, layout, result
 if vanilla then
@@ -48,6 +57,7 @@ if not vanilla then
   print(("  input seed   %d"):format(input))
   print(("  derived seed %d  (attempt %d)"):format(derived, result.attempts))
 end
+print(("  scope        %s (goal %s)"):format(scope, world.goal))
 print(("  beatable     %s%s"):format(tostring(result.beatable), result.reason and ("  -- " .. result.reason) or ""))
 print(("  doors        %d: %d pairable (%d pairs), %d fixed"):format(counts.total, counts.pairable, counts.pairable / 2, counts.fixed))
 local reasons = {}
@@ -77,7 +87,7 @@ for i, s in ipairs(result.spheres) do
 end
 print()
 print("Completion (first sphere each is possible)")
-for _, c in ipairs(Completion.spheres(result)) do
+for _, c in ipairs(Completion.spheres(result, scope)) do
   io.write(("  %-15s %s\n"):format(c.label, c.sphere and ("sphere " .. c.sphere) or "-"))
 end
 print()

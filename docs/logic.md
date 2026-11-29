@@ -2,8 +2,8 @@
 
 How `mod/logic/` turns the player's Crystal data into a beatable, two-way door
 layout, what it models, and what it does not. ADR 0002 is the goal, ADR 0005
-the first build's decisions and ADR 0006 the HM-user rule, the anti-strand
-check and completion.
+the first build's decisions, ADR 0006 the HM-user rule, the anti-strand
+check and completion, and ADR 0007 the `johto` scope.
 
 ## Pipeline
 
@@ -132,6 +132,21 @@ while the Rockets hold the Radio Tower. `{ none = "TAKEOVER" }` expresses
 "before the takeover". The sweep recomputes reach every sphere, so a
 temporarily closed cell is handled.
 
+## Scope
+
+`World.build(..., scope)` / `Seed.world(maps, tilesets, { scope = ... })`.
+`full` is the whole game (goal Red). `johto` ends at the league (goal Champion
+Lance, the `ELITE_FOUR` key area). Kanto and the post-league maps are taken out
+by the cart's own map `landmark` (`catalog.scopes`; ADR 0007 has the ranges and the
+league-path exceptions). Out of scope means:
+
+- no key area or optional source there;
+- every door on or into them is fixed (`out_of_scope`);
+- every fixed edge into them needs `OUT_OF_SCOPE`, which is never granted.
+
+The Johto pool is 468 doors (234 pairs). The Johto vanilla run reaches Lance in
+sphere 14 with 0 strandings.
+
 ## Catching and HM users (`catch.lua`)
 
 `HM_USER_<MOVE>` holds when every starter's family learns the move (the
@@ -199,7 +214,10 @@ Soundness and limits are in ADR 0006. The proof lists every one-way edge in use
 ## Completion (`completion.lua`)
 
 A complete run beats the 16 gym leaders, the Elite Four, Champion Lance and
-Red, in any order. The logic never gates the league or Red on badges. Each item
+Red, in any order (`full`), or the 8 Johto leaders, the Elite Four and Lance
+(`johto`, 13). Pass the scope: `Completion.list(scope)`,
+`evaluate(getFlag, scope)`, `flags(scope)`, `spheres(result, scope)`. Each
+defaults to `full`. The logic never gates the league or Red on badges. Each item
 names the pret flag its winning script sets. Red's is `EVENT_RED_IN_MT_SILVER`
 after `EVENT_BEAT_ELITE_FOUR`, because there is no `EVENT_BEAT_RED`.
 `evaluate(getFlag)` counts them. The spoiler and proof show the first sphere

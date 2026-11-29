@@ -115,11 +115,11 @@ function Logic.run(world, layout, opts)
     end
     for _, k in ipairs(got) do grantAll(world, has, k.grants) end
     sphere = sphere + 1
-    if opts.goalOnly and collected[world.catalog.goal] then break end
+    if opts.goalOnly and collected[world.goal] then break end
   end
 
   local missing = {}
-  local goalReached = collected[world.catalog.goal] == true
+  local goalReached = collected[world.goal] == true
   for _, k in ipairs(world.keyAreas) do
     if not collected[k.id] and not k.optional then
       local regionReached = false
@@ -141,7 +141,7 @@ function Logic.run(world, layout, opts)
   local reason
   if not beatable then
     if not goalReached then
-      reason = "goal " .. world.catalog.goal .. " not reached"
+      reason = "goal " .. world.goal .. " not reached"
     else
       reason = #missing .. " key area(s) not reached"
     end

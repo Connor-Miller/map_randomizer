@@ -18,6 +18,14 @@
 - Completion: `logic/completion.lua` (22 goals), `exports.completion`, and a
   GOALS start-menu row that shows progress in the message window.
 
+- `scope` option: `full` (default) or `johto` (goal Champion Lance; Kanto and
+  post-league areas stay vanilla and out of the pool). The seed and scope are
+  stored per save, so changing the options never reshuffles an existing save;
+  `exports.scope`; the GOALS row follows the scope (ADR 0007).
+
+### Changed
+- A non-zero seed option no longer overrides a save that already stored a seed.
+
 ### Fixed
 - Water-to-water steps were tagged SURF, splitting every water cell into its
   own region; cross-map steps now respect side-wall arms (Cinnabar's cliffs);

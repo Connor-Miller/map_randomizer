@@ -25,31 +25,39 @@ return function(mod)
 
   mod.options:define({
     { key = "seed", label = "SEED (0 = RANDOM)", type = "number", default = 0, min = 0, max = 4294967295, step = 1 },
+    -- ADR 0007: "full" ends at Red; "johto" ends at Champion Lance and keeps
+    -- Kanto and everything after the Elite Four vanilla and out of the pool
+    { key = "scope", label = "SCOPE", type = "choice", default = "full",
+      choices = { { "FULL GAME", "full" }, { "JOHTO", "johto" } } },
   })
 
   -- Published for the AI bridge (mod.find("map_randomizer").exports). The
   -- table is the one the loader holds, so later fills are visible.
   local exports = {
-    status = "pending", seed = nil, inputSeed = nil, layout = {},
+    status = "pending", seed = nil, inputSeed = nil, scope = nil, layout = {},
     summary = { spheres = 0, keyAreas = 0 },
   }
   mod.exports = exports
 
-  -- Completion (logic/completion.lua): the static list for the bridge, and a
+  -- Completion (logic/completion.lua): the scope's list for the bridge, and a
   -- GOALS row on the start menu that shows what is beaten so far.
   local Completion = modRequire("logic.completion")
-  local list = {}
-  for i, item in ipairs(Completion.items) do
-    list[i] = { id = item.id, label = item.label, region = item.region, flag = item.flag, after = item.after }
+  local function publishCompletion(scope)
+    local list = {}
+    for i, item in ipairs(Completion.list(scope)) do
+      list[i] = { id = item.id, label = item.label, region = item.region, flag = item.flag, after = item.after }
+    end
+    exports.completion = list
   end
-  exports.completion = list
+  publishCompletion("full")
 
   local function progressText()
     local function getFlag(name)
       local value = mod.world and mod.world:getFlag(name)
       return value == true
     end
-    local r = Completion.evaluate(getFlag)
+    local scope = exports.scope or "full"
+    local r = Completion.evaluate(getFlag, scope)
     local by = { johto = { 0, 0 }, kanto = { 0, 0 }, league = { 0, 0 } }
     local next1
     for _, item in ipairs(r.items) do
@@ -58,8 +66,14 @@ return function(mod)
       if item.done then b[1] = b[1] + 1 elseif not next1 then next1 = item.label end
     end
     -- the message window holds two 18-character lines per page
-    local text = ("GOALS %d/%d\nJOHTO %d/%d\fKANTO %d/%d\nLEAGUE %d/%d"):format(r.done, r.total,
-      by.johto[1], by.johto[2], by.kanto[1], by.kanto[2], by.league[1], by.league[2])
+    local text
+    if scope == "johto" then
+      text = ("GOALS %d/%d\nJOHTO %d/%d\fLEAGUE %d/%d"):format(r.done, r.total,
+        by.johto[1], by.johto[2], by.league[1], by.league[2])
+    else
+      text = ("GOALS %d/%d\nJOHTO %d/%d\fKANTO %d/%d\nLEAGUE %d/%d"):format(r.done, r.total,
+        by.johto[1], by.johto[2], by.kanto[1], by.kanto[2], by.league[1], by.league[2])
+    end
     if r.complete then return text .. "\fRUN COMPLETE!" end
     return text .. "\fNEXT: " .. next1:upper()
   end
@@ -89,75 +103,101 @@ return function(mod)
     end)
   end
 
-  local state = { world = nil, layout = nil, input = nil, owners = nil, failed = nil }
+  local state = { worlds = {}, data = nil, layout = nil, key = nil, owners = nil, failed = nil }
 
-  local function wantedInput()
-    local opt = math.floor(tonumber(mod.options:get("seed")) or 0)
-    if opt ~= 0 then return opt end
+  -- The seed and scope a save plays with. The first time a save needs a
+  -- layout they are taken from the options (seed 0 = a fresh random seed) and
+  -- stored in the save together; from then on the stored pair wins, so
+  -- changing either option mid-playthrough never reshuffles an existing save.
+  -- A save from before scopes stored only a seed: it is a "full" save.
+  local function wantedConfig()
     local saved = tonumber(mod.save:get("inputSeed"))
-    if saved then return saved end
-    local fresh = math.floor((os.time() * 2654435761 + os.clock() * 1000003) % 4294967296)
-    if fresh == 0 then fresh = 1 end
-    mod.save:set("inputSeed", fresh)
-    return fresh
+    if saved then
+      local scope = mod.save:get("scope")
+      if scope ~= "johto" then scope = "full" end
+      return saved, scope
+    end
+    local opt = math.floor(tonumber(mod.options:get("seed")) or 0)
+    local scope = mod.options:get("scope") == "johto" and "johto" or "full"
+    if opt == 0 then
+      opt = math.floor((os.time() * 2654435761 + os.clock() * 1000003) % 4294967296)
+      if opt == 0 then opt = 1 end
+    end
+    mod.save:set("inputSeed", opt)
+    mod.save:set("scope", scope)
+    return opt, scope
   end
 
-  local function buildWorld(maps, tilesets, data, source)
-    if state.world or state.failed then return state.world end
-    if not (type(maps) == "table" and type(tilesets) == "table") then return nil end
+  -- remember the native tables; the world for a scope is built on demand
+  local function useData(maps, tilesets, data, source)
+    if state.data or state.failed then return state.data ~= nil end
+    if not (type(maps) == "table" and type(tilesets) == "table") then return false end
     -- the requirements catalog is Crystal's; Gold and Silver have no Battle
     -- Tower (and different story scripts), so refuse rather than guess
     if not maps.BATTLE_TOWER_OUTSIDE then
       state.failed = "unsupported game: the requirements catalog is Crystal-only"
       exports.status = state.failed
       mod.log:warn("%s; warps stay vanilla", state.failed)
-      return nil
+      return false
     end
-    local Seed = modRequire("logic.seed")
     data = type(data) == "table" and data or {}
-    local ok, world = pcall(Seed.world, maps, tilesets, { pokemon = data.pokemon, encounters = data.gen2Encounters })
+    state.data = { maps = maps, tilesets = tilesets, pokemon = data.pokemon, encounters = data.gen2Encounters }
+    exports.dataSource = source
+    return true
+  end
+
+  local function worldFor(scope)
+    local world = state.worlds[scope]
+    if world then return world end
+    if not state.data or state.failed then return nil end
+    local Seed = modRequire("logic.seed")
+    local d = state.data
+    local ok, built = pcall(Seed.world, d.maps, d.tilesets, { pokemon = d.pokemon, encounters = d.encounters, scope = scope })
     if not ok then
-      state.failed = tostring(world)
+      state.failed = tostring(built)
       exports.status = "error: " .. state.failed
       mod.log:error("world build failed: %s", state.failed)
       return nil
     end
-    state.world = world
-    exports.dataSource = source
-    return world
+    state.worlds[scope] = built
+    return built
   end
 
   local function buildLayout()
-    local world = state.world
+    local input, scope = wantedConfig()
+    local key = scope .. ":" .. input
+    if state.layout and state.key == key then return state.layout, state.worlds[scope] end
+    local world = worldFor(scope)
     if not world then return nil end
-    local input = wantedInput()
-    if state.layout and state.input == input then return state.layout end
     local Seed = modRequire("logic.seed")
     local ok, derived, layout, proof = pcall(Seed.beatable, world, input)
     if not ok then
       exports.status = "error: " .. tostring(derived)
       mod.log:error("%s", tostring(derived))
-      state.layout, state.input = nil, input
+      state.layout, state.key = nil, key
       return nil
     end
-    state.layout, state.input = layout, input
+    state.layout, state.key = layout, key
     exports.status = "ready"
     exports.seed = derived
     exports.inputSeed = input
+    exports.scope = scope
     local plain = {}
     for a, b in pairs(layout) do plain[a] = b end
     exports.layout = plain
     exports.summary = Seed.summary(world, proof)
     exports.attempts = proof.attempts
-    mod.log:info("seed %d -> %d (%d attempts, %d spheres)", input, derived, proof.attempts, exports.summary.spheres)
-    return layout
+    publishCompletion(scope)
+    mod.log:info("seed %d (%s) -> %d (%d attempts, %d spheres)", input, scope, derived, proof.attempts,
+      exports.summary.spheres)
+    return layout, world
   end
 
-  -- boot: build the world from the native tables; with a fixed seed the
-  -- layout is built now too, so the exports are ready before the first warp
+  -- boot: keep the native tables; with a fixed seed the layout is built now
+  -- too, so the exports are ready before the first warp
   mod.events:on("mods.loaded", function(payload)
     local data = payload and payload.data
-    if type(data) == "table" and buildWorld(data.gen2Maps, data.gen2Tilesets, data, "mods.loaded") then
+    if type(data) == "table" and useData(data.gen2Maps, data.gen2Tilesets, data, "mods.loaded") then
       if math.floor(tonumber(mod.options:get("seed")) or 0) ~= 0 then buildLayout() end
     end
   end)
@@ -184,15 +224,16 @@ return function(mod)
   -- them as fixed edges.
   mod.hooks:wrap("warp.destination", function(next, destMapId, x, y, ctx)
     ctx = ctx or {}
-    if not state.world then
-      buildWorld(ctx.maps, ctx.data and ctx.data.gen2Tilesets, ctx.data, "warp.destination")
+    if not state.data then
+      useData(ctx.maps, ctx.data and ctx.data.gen2Tilesets, ctx.data, "warp.destination")
     end
-    local layout = state.world and buildLayout()
+    local layout, world
+    if state.data then layout, world = buildLayout() end
     local owner = layout and ctx.warp and ctx.maps and ownerOf(ctx.maps, ctx.warp)
     if owner then
-      local door = state.world.doors.byTile[owner.map] and state.world.doors.byTile[owner.map][owner.index]
+      local door = world.doors.byTile[owner.map] and world.doors.byTile[owner.map][owner.index]
       local targetId = door and door.pairable and layout[door.id]
-      local target = targetId and state.world.doors.byId[targetId]
+      local target = targetId and world.doors.byId[targetId]
       if target and ctx.maps[target.map] then
         return next(target.map, target.arrivalX, target.arrivalY, ctx)
       end

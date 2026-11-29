@@ -170,14 +170,14 @@ On top of the brief shape, the reply has `ok`, `reason`, `goal`, `start`, `steps
 
 ### `progress`
 
-The completion tracker (ADR 0006). A run is complete when all 16 gym leaders, the four Elite Four members, Champion Lance and Red are beaten (22 battles), in any order. The definition comes from `mod/logic/completion.lua`, the same file the mod uses. The bridge only reads the flags.
+The completion tracker (ADR 0006). A run is complete when every battle in its scope is won, in any order. `full` is all 16 gym leaders, the four Elite Four members, Champion Lance and Red (22 battles). `johto` is the 8 Johto gym leaders, the Elite Four and Lance (13). The scope is the save's own, taken from the mod's `exports.scope`. `scope_source` is `default` (full) when the mod hasn't published one. The definition comes from `mod/logic/completion.lua`, the same file the mod uses. The bridge only reads the flags.
 
 ```json
 {"cmd":"progress"}
 ```
 
 ```json
-{"done":3,"total":22,"complete":false,
+{"done":3,"total":22,"complete":false,"scope":"full","scope_source":"mod",
  "items":[{"id":"FALKNER","label":"Falkner","done":true}, "..."],
  "unknown_flags":[]}
 ```

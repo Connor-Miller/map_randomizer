@@ -1,9 +1,10 @@
 -- Preset mod state in an identity's options.lua before a bridge launch.
 --
---   luajit tools/bridge/preset.lua <engine_root> <options.lua> <version> <mods> [seed]
+--   luajit tools/bridge/preset.lua <engine_root> <options.lua> <version> <mods> [seed] [scope]
 --
 --   mods  on | off | keep   enable or disable map_randomizer for <version>
---   seed  integer           mod option `seed` (0 = random); omit to keep
+--   seed  integer           mod option `seed` (0 = random); "" or omit to keep
+--   scope full | johto      mod option `scope` (ADR 0007); omit to keep
 --
 -- Why on disk: the engine runs mod entry chunks inside Game:load, before
 -- main.lua loads POKEPORT_DRIVER, so the bridge driver is too late to change
@@ -15,9 +16,9 @@
 
 local MOD_ID = "map_randomizer"
 
-local root, path, version, mods, seed = arg[1], arg[2], arg[3], arg[4], arg[5]
+local root, path, version, mods, seed, scope = arg[1], arg[2], arg[3], arg[4], arg[5], arg[6]
 if not (root and path and version and mods) then
-  io.stderr:write("usage: preset.lua <engine_root> <options.lua> <version> <on|off|keep> [seed]\n")
+  io.stderr:write("usage: preset.lua <engine_root> <options.lua> <version> <on|off|keep> [seed] [scope]\n")
   os.exit(2)
 end
 package.path = root .. "/?.lua;" .. package.path
@@ -65,6 +66,21 @@ if seed and seed ~= "" then
   end
   bucket.seed = n
   changed[#changed + 1] = ("modOptions.%s.seed=%d"):format(MOD_ID, n)
+end
+
+if scope and scope ~= "" then
+  if scope ~= "full" and scope ~= "johto" then
+    io.stderr:write("preset: scope must be full or johto\n")
+    os.exit(2)
+  end
+  options.modOptions = type(options.modOptions) == "table" and options.modOptions or {}
+  local bucket = options.modOptions[MOD_ID]
+  if type(bucket) ~= "table" then
+    bucket = {}
+    options.modOptions[MOD_ID] = bucket
+  end
+  bucket.scope = scope
+  changed[#changed + 1] = ("modOptions.%s.scope=%s"):format(MOD_ID, scope)
 end
 
 if #changed == 0 then

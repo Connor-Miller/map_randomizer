@@ -26,6 +26,33 @@ local C = {}
 -- pokecrystal data/maps/spawn_points.asm SPAWN_HOME
 C.start = { map = "PLAYERS_HOUSE_2F", x = 3, y = 3 }
 C.goal = "RED"
+
+-- Scopes (ADR 0007). "full" is the whole game, goal Red. "johto" ends at the
+-- league: goal Champion Lance (the ELITE_FOUR key area, EVENT_BEAT_CHAMPION_LANCE
+-- in LancesRoom.asm), and Kanto plus everything after the Elite Four is out:
+-- not required, not a source, not in the shuffle pool, and no fixed edge into
+-- it is usable.
+--
+-- Out-of-scope maps come from each map's own `landmark` (the cart's
+-- pokegear landmark ids, constants/landmark_constants.asm), not a hand list:
+--   Kanto     KANTO_LANDMARK ($2f) .. KANTO_LANDMARK_LAST ($5e), except the
+--             league path the cart files under Kanto: VICTORY_ROAD $58,
+--             ROUTE_23 $59 (outside the Indigo Plateau Pokemon Center),
+--             INDIGO_PLATEAU $5a (the Elite Four rooms too), ROUTE_26 $5b (and
+--             the Victory Road Gate), ROUTE_27 $5c, TOHJO_FALLS $5d
+--   post-E4   SILVER_CAVE $2e, FAST_SHIP $5f (ROUTE_28 $5e is in the Kanto range)
+-- Key areas on in-scope maps that only matter after the league are named.
+C.scopes = {
+  full = { goal = "RED" },
+  johto = {
+    goal = "ELITE_FOUR",
+    outLandmarkRanges = { { 0x2f, 0x5e } },
+    inLandmarks = { [0x58] = true, [0x59] = true, [0x5a] = true, [0x5b] = true, [0x5c] = true, [0x5d] = true },
+    outLandmarks = { [0x2e] = true, [0x5f] = true },
+    -- ElmsLab.asm ElmGiveTicketScript: the S.S. Ticket waits for the Hall of Fame
+    outKeyAreas = { SS_TICKET = true },
+  },
+}
 C.badges = { johto = JOHTO, kanto = KANTO }
 
 -- Field moves need the HM (or TM), the badge (gen1recomp FieldMoves.BADGE,

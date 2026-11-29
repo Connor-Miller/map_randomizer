@@ -24,12 +24,15 @@ local Seed = {}
 Seed.MAX_ATTEMPTS = 2000
 
 -- opts.pokemon / opts.encounters: species and encounter tables (cache shapes);
--- opts.catalog overrides the catalog (tests)
+-- opts.scope: "full" (default) or "johto" (ADR 0007); opts.catalog overrides
+-- the catalog (tests). A layout is a function of (derived seed, scope).
 function Seed.world(maps, tilesets, opts)
   opts = opts or {}
   return World.build(maps, tilesets, opts.catalog or Catalog,
-    { pokemon = opts.pokemon, encounters = opts.encounters })
+    { pokemon = opts.pokemon, encounters = opts.encounters }, opts.scope)
 end
+
+Seed.SCOPES = { "full", "johto" }
 
 -- layout for exactly this derived seed (no retry), plus its sweep result
 -- The sweep must pass and then the anti-strand check (logic/strand.lua):
@@ -79,7 +82,7 @@ end
 function Seed.summary(world, result)
   local n = 0
   for _ in pairs(result.firstSphere or {}) do n = n + 1 end
-  return { spheres = #(result.spheres or {}), keyAreas = n, strandings = result.strandings }
+  return { spheres = #(result.spheres or {}), keyAreas = n, strandings = result.strandings, scope = world.scope }
 end
 
 return Seed

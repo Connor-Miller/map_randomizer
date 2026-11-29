@@ -13,20 +13,31 @@
 -- HallOfFame.asm clears it, so "Red beaten" is EVENT_RED_IN_MT_SILVER set
 -- after the Hall of Fame: `flag` plus `after`.
 --
--- Pure data plus one function; no engine access. The mod and the AI bridge
--- read flags their own way and pass a getFlag(name) -> boolean.
+-- Scopes (ADR 0007): "full" (default) is all 22. "johto" is the 13 battles of
+-- a run that ends at the league: the 8 Johto leaders, the Elite Four and
+-- Lance (items with `johto = true`).
+--
+-- Pure data plus functions; no engine access. The mod and the AI bridge read
+-- flags their own way and pass a getFlag(name) -> boolean. API:
+--   Completion.items                    the full list (unchanged)
+--   Completion.list(scope)              the items in a scope
+--   Completion.flags(scope)             every flag name the scope reads
+--   Completion.evaluate(getFlag, scope) { done, total, complete, scope, items }
+--   Completion.spheres(result, scope)   first sphere each item is possible
+-- `scope` defaults to "full" everywhere, so the old two-argument-free calls
+-- keep working.
 
 local Completion = {}
 
 Completion.items = {
-  { id = "FALKNER", label = "Falkner", region = "johto", flag = "EVENT_BEAT_FALKNER", script = "VioletGym.asm", keyArea = "FALKNER" },
-  { id = "BUGSY", label = "Bugsy", region = "johto", flag = "EVENT_BEAT_BUGSY", script = "AzaleaGym.asm", keyArea = "BUGSY" },
-  { id = "WHITNEY", label = "Whitney", region = "johto", flag = "EVENT_BEAT_WHITNEY", script = "GoldenrodGym.asm", keyArea = "WHITNEY" },
-  { id = "MORTY", label = "Morty", region = "johto", flag = "EVENT_BEAT_MORTY", script = "EcruteakGym.asm", keyArea = "MORTY" },
-  { id = "CHUCK", label = "Chuck", region = "johto", flag = "EVENT_BEAT_CHUCK", script = "CianwoodGym.asm", keyArea = "CHUCK" },
-  { id = "JASMINE", label = "Jasmine", region = "johto", flag = "EVENT_BEAT_JASMINE", script = "OlivineGym.asm", keyArea = "JASMINE" },
-  { id = "PRYCE", label = "Pryce", region = "johto", flag = "EVENT_BEAT_PRYCE", script = "MahoganyGym.asm", keyArea = "PRYCE" },
-  { id = "CLAIR", label = "Clair", region = "johto", flag = "EVENT_BEAT_CLAIR", script = "BlackthornGym1F.asm", keyArea = "CLAIR" },
+  { id = "FALKNER", johto = true, label = "Falkner", region = "johto", flag = "EVENT_BEAT_FALKNER", script = "VioletGym.asm", keyArea = "FALKNER" },
+  { id = "BUGSY", johto = true, label = "Bugsy", region = "johto", flag = "EVENT_BEAT_BUGSY", script = "AzaleaGym.asm", keyArea = "BUGSY" },
+  { id = "WHITNEY", johto = true, label = "Whitney", region = "johto", flag = "EVENT_BEAT_WHITNEY", script = "GoldenrodGym.asm", keyArea = "WHITNEY" },
+  { id = "MORTY", johto = true, label = "Morty", region = "johto", flag = "EVENT_BEAT_MORTY", script = "EcruteakGym.asm", keyArea = "MORTY" },
+  { id = "CHUCK", johto = true, label = "Chuck", region = "johto", flag = "EVENT_BEAT_CHUCK", script = "CianwoodGym.asm", keyArea = "CHUCK" },
+  { id = "JASMINE", johto = true, label = "Jasmine", region = "johto", flag = "EVENT_BEAT_JASMINE", script = "OlivineGym.asm", keyArea = "JASMINE" },
+  { id = "PRYCE", johto = true, label = "Pryce", region = "johto", flag = "EVENT_BEAT_PRYCE", script = "MahoganyGym.asm", keyArea = "PRYCE" },
+  { id = "CLAIR", johto = true, label = "Clair", region = "johto", flag = "EVENT_BEAT_CLAIR", script = "BlackthornGym1F.asm", keyArea = "CLAIR" },
   { id = "BROCK", label = "Brock", region = "kanto", flag = "EVENT_BEAT_BROCK", script = "PewterGym.asm", keyArea = "BROCK" },
   { id = "MISTY", label = "Misty", region = "kanto", flag = "EVENT_BEAT_MISTY", script = "CeruleanGym.asm", keyArea = "MISTY" },
   { id = "LT_SURGE", label = "Lt. Surge", region = "kanto", flag = "EVENT_BEAT_LTSURGE", script = "VermilionGym.asm", keyArea = "SURGE" },
@@ -35,19 +46,32 @@ Completion.items = {
   { id = "SABRINA", label = "Sabrina", region = "kanto", flag = "EVENT_BEAT_SABRINA", script = "SaffronGym.asm", keyArea = "SABRINA" },
   { id = "BLAINE", label = "Blaine", region = "kanto", flag = "EVENT_BEAT_BLAINE", script = "SeafoamGym.asm", keyArea = "BLAINE" },
   { id = "BLUE", label = "Blue", region = "kanto", flag = "EVENT_BEAT_BLUE", script = "ViridianGym.asm", keyArea = "BLUE" },
-  { id = "WILL", label = "Will", region = "league", flag = "EVENT_BEAT_ELITE_4_WILL", script = "WillsRoom.asm", keyArea = "ELITE_FOUR" },
-  { id = "KOGA", label = "Koga", region = "league", flag = "EVENT_BEAT_ELITE_4_KOGA", script = "KogasRoom.asm", keyArea = "ELITE_FOUR" },
-  { id = "BRUNO", label = "Bruno", region = "league", flag = "EVENT_BEAT_ELITE_4_BRUNO", script = "BrunosRoom.asm", keyArea = "ELITE_FOUR" },
-  { id = "KAREN", label = "Karen", region = "league", flag = "EVENT_BEAT_ELITE_4_KAREN", script = "KarensRoom.asm", keyArea = "ELITE_FOUR" },
-  { id = "LANCE", label = "Champion Lance", region = "league", flag = "EVENT_BEAT_CHAMPION_LANCE", script = "LancesRoom.asm", keyArea = "ELITE_FOUR" },
+  { id = "WILL", johto = true, label = "Will", region = "league", flag = "EVENT_BEAT_ELITE_4_WILL", script = "WillsRoom.asm", keyArea = "ELITE_FOUR" },
+  { id = "KOGA", johto = true, label = "Koga", region = "league", flag = "EVENT_BEAT_ELITE_4_KOGA", script = "KogasRoom.asm", keyArea = "ELITE_FOUR" },
+  { id = "BRUNO", johto = true, label = "Bruno", region = "league", flag = "EVENT_BEAT_ELITE_4_BRUNO", script = "BrunosRoom.asm", keyArea = "ELITE_FOUR" },
+  { id = "KAREN", johto = true, label = "Karen", region = "league", flag = "EVENT_BEAT_ELITE_4_KAREN", script = "KarensRoom.asm", keyArea = "ELITE_FOUR" },
+  { id = "LANCE", johto = true, label = "Champion Lance", region = "league", flag = "EVENT_BEAT_CHAMPION_LANCE", script = "LancesRoom.asm", keyArea = "ELITE_FOUR" },
   { id = "RED", label = "Red", region = "league", flag = "EVENT_RED_IN_MT_SILVER", after = "EVENT_BEAT_ELITE_FOUR",
     script = "SilverCaveRoom3.asm (disappear SILVERCAVEROOM3_RED)", keyArea = "RED" },
 }
 
--- Every flag name the list reads (for a bridge or a test).
-function Completion.flags()
-  local out, seen = {}, {}
+Completion.SCOPES = { "full", "johto" }
+
+function Completion.list(scope)
+  scope = scope or "full"
+  if scope == "full" then return Completion.items end
+  assert(scope == "johto", "unknown scope " .. tostring(scope))
+  local out = {}
   for _, item in ipairs(Completion.items) do
+    if item.johto then out[#out + 1] = item end
+  end
+  return out
+end
+
+-- Every flag name the scope's list reads (for a bridge or a test).
+function Completion.flags(scope)
+  local out, seen = {}, {}
+  for _, item in ipairs(Completion.list(scope)) do
     for _, f in ipairs({ item.flag, item.after }) do
       if f and not seen[f] then seen[f] = true; out[#out + 1] = f end
     end
@@ -55,23 +79,26 @@ function Completion.flags()
   return out
 end
 
--- getFlag(name) -> boolean. Returns { done, total, complete, items = { { id, label, region, done } } }.
-function Completion.evaluate(getFlag)
+-- getFlag(name) -> boolean. Returns { done, total, complete, scope,
+-- items = { { id, label, region, done } } }.
+function Completion.evaluate(getFlag, scope)
+  scope = scope or "full"
   local out, done = {}, 0
-  for _, item in ipairs(Completion.items) do
+  local list = Completion.list(scope)
+  for _, item in ipairs(list) do
     local ok = getFlag(item.flag) == true
     if ok and item.after then ok = getFlag(item.after) == true end
     if ok then done = done + 1 end
     out[#out + 1] = { id = item.id, label = item.label, region = item.region, done = ok }
   end
-  return { done = done, total = #Completion.items, complete = done == #Completion.items, items = out }
+  return { done = done, total = #list, complete = done == #list, scope = scope, items = out }
 end
 
 -- First sphere at which each item is possible, from a sweep result
 -- (logic/logic.lua): the sphere its key area is first collected in.
-function Completion.spheres(result)
+function Completion.spheres(result, scope)
   local out = {}
-  for _, item in ipairs(Completion.items) do
+  for _, item in ipairs(Completion.list(scope)) do
     out[#out + 1] = { id = item.id, label = item.label, sphere = result.firstSphere[item.keyArea] }
   end
   return out

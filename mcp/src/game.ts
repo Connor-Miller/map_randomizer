@@ -12,6 +12,7 @@ export type LaunchOptions = {
   speed?: number;
   background?: boolean;
   seed?: number;
+  scope?: "full" | "johto";
   mods?: "on" | "off" | "keep";
 };
 
@@ -30,6 +31,7 @@ export function runArgs(opts: LaunchOptions): string[] {
   if (opts.speed !== undefined) args.push("--speed", String(opts.speed));
   args.push("--background", opts.background === false ? "off" : "on");
   if (opts.seed !== undefined) args.push("--seed", String(opts.seed));
+  if (opts.scope) args.push("--scope", opts.scope);
   if (opts.mods) args.push("--mods", opts.mods);
   return args;
 }

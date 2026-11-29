@@ -73,6 +73,7 @@ local first = maps.ROUTE_30.warps[1]
 Runtime.call("warp.destination", warped, first.destMap, 0, 0, { warp = first, maps = maps, data = data })
 check(exports and exports.status == "ready", "exports.status is ready after mods.loaded (" .. tostring(exports and exports.status) .. ")")
 check(exports and exports.inputSeed == SEED, "exports.inputSeed is the option seed")
+check(exports and exports.scope == "full", "exports.scope is full by default")
 check(exports and type(exports.seed) == "number", "exports.seed is the derived seed")
 check(exports and type(exports.completion) == "table" and #exports.completion == 22, "exports.completion lists 22 goals")
 check(exports and exports.summary and exports.summary.strandings == 0, "exports.summary.strandings is 0")
@@ -104,6 +105,12 @@ local m2, x2, y2 = Runtime.call("warp.destination", warped, back.destMap, 0, 0, 
 check(m2 == door.map and x2 == door.arrivalX and y2 == door.arrivalY,
   ("%s leads back to %s (%d,%d), got %s (%s,%s)"):format(target.id, door.map, door.arrivalX, door.arrivalY,
     tostring(m2), tostring(x2), tostring(y2)))
+
+-- the save keeps its seed and scope: a changed option does not reshuffle it
+loader.modOptions.map_randomizer = { seed = SEED + 1, scope = "johto" }
+Runtime.call("warp.destination", warped, first.destMap, 0, 0, { warp = first, maps = maps, data = data })
+check(exports.seed == derived and exports.scope == "full" and exports.inputSeed == SEED,
+  "changing the options mid-save keeps the stored seed and scope")
 
 -- a fixed door passes through untouched
 local pc = maps.VIOLET_POKECENTER_1F.warps[3] -- stairs to Pokecenter 2F (return map)

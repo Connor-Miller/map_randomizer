@@ -353,13 +353,19 @@ end
 function A.progress(g, Completion)
   local events, engine = flagTables(g)
   if not (events or engine) then return { error = "flag tables unavailable" } end
+  -- The save's scope as the mod resolved it (exports.scope), not the option:
+  -- a save keeps the scope it started with (ADR 0007). No mod = full.
+  local loader = g and g.mods
+  local exports = loader and type(loader.exports) == "table" and loader.exports[MOD_ID] or nil
+  local scope = type(exports) == "table" and exports.scope or nil
   local unknown = {}
   local result = Completion.evaluate(function(name)
     local v = flagValue(g, events, engine, name)
     if v == nil then unknown[#unknown + 1] = name end
     return v == true
-  end)
+  end, scope)
   result.unknown_flags = unknown
+  result.scope_source = scope and "mod" or "default"
   return result
 end
 

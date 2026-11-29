@@ -121,6 +121,8 @@ export function createServer(session = new Session()): McpServer {
         .describe("Game updates per rendered frame. 1 is real time; 4 is a good default for play; snaps to 1,2,3,4,10,20,30,50,75,100,200. Default 4."),
       background: z.boolean().optional().describe("true (default): hidden window and muted audio. false: a visible window a human can watch."),
       seed: z.number().int().min(0).optional().describe("Preset the randomizer's seed option before boot (0 = random). Omit to keep the stored value."),
+      scope: z.enum(["full", "johto"]).optional()
+        .describe("Preset the randomizer's scope before boot: full (goal Red, 22 battles incl. Kanto) or johto (goal Champion Lance, 13 battles; Kanto and post-league areas stay vanilla and out of the shuffle). Omit to keep the stored value. A save keeps the scope it started with."),
       mods: z.enum(["on", "off", "keep"]).optional().describe("on (default): map_randomizer enabled; off: vanilla game; keep: leave as stored."),
     },
   }, (args) => guard(async () => ok(await session.launch({ ...args, speed: args.speed ?? 4 }))));
@@ -205,7 +207,7 @@ export function createServer(session = new Session()): McpServer {
   server.registerTool("get_progress", {
     title: "Completion progress",
     description:
-      "How complete this run is: all 16 gym leaders, the four Elite Four members, Champion Lance and Red (22 battles) must be beaten, in any order. " +
+      "How complete this run is, for the run's scope: full = all 16 gym leaders, the four Elite Four members, Champion Lance and Red (22 battles); johto = the 8 Johto gym leaders, the Elite Four and Lance (13). Any order. " +
       "Returns done, total, complete and one item per battle with done true/false. Order does not matter; this is not a logic gate.",
     inputSchema: {},
   }, () => guard(async () => ok(await session.request("progress", {}))));

@@ -15,6 +15,7 @@
 --                 or whose partner never fires
 --   asymmetric    the vanilla partner does not point back at this door
 --   no_partner    the destination warp is out of range
+--   out_of_scope  on, or leading to, a map the chosen scope leaves out (ADR 0007)
 --   excluded      on a map the catalog keeps out of the pool (catalog.excludedMaps)
 --   partner_fixed the vanilla partner is fixed for one of the reasons above
 --   scripted      named in catalog.fixedDoors, or a tile sits in a block a map script changes (a hidden
@@ -58,6 +59,7 @@ function Doors.build(maps, tilesets, opts)
   local excludedMaps = opts.excludedMaps or {}
   local scripted = opts.scripted or {}
   local fixedDoors = opts.fixedDoors or {}
+  local outOfScope = opts.outOfScope or {}
   local list, byId, byTile = {}, {}, {}
   local ids = sortedIds(maps)
   for _, mapId in ipairs(ids) do
@@ -136,7 +138,9 @@ function Doors.build(maps, tilesets, opts)
   for _, door in ipairs(list) do
     local reason
     local p = door.partner
-    if door.usesReturn then
+    if outOfScope[door.map] or outOfScope[door.destMap] then
+      reason = "out_of_scope"
+    elseif door.usesReturn then
       reason = "return"
     elseif returnMaps[door.map] or returnMaps[door.destMap] then
       reason = "return_map"

@@ -62,7 +62,9 @@ end
 --   catalog            : needs catalog.starters and catalog.fieldMoves
 -- Returns { sources = { key-area records }, derived = { name -> req },
 --           learners = { MOVE -> sorted species list } }
-function Catch.build(maps, info, nodeOf, data, catalog)
+-- skipMaps: maps out of scope (no source there)
+function Catch.build(maps, info, nodeOf, data, catalog, skipMaps)
+  skipMaps = skipMaps or {}
   local pokemon = assert(data and data.pokemon, "catch: species data (pokemon) is missing")
   local encounters = assert(data and data.encounters, "catch: encounter data is missing")
   local family = families(pokemon)
@@ -105,7 +107,7 @@ function Catch.build(maps, info, nodeOf, data, catalog)
 
   for _, mapId in ipairs(sortedKeys(maps)) do
     local def, mi = maps[mapId], info[mapId]
-    if mi and nodeOf[mapId] then
+    if mi and nodeOf[mapId] and not skipMaps[mapId] then
       local cave = def.environment == "CAVE" or def.environment == "DUNGEON"
       -- which land regions roll grass encounters, which are water, which border water
       local grassRegion, waterRegion, shoreRegion = {}, {}, {}

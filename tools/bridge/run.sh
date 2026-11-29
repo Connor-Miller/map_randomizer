@@ -11,6 +11,7 @@ PORT="${BRIDGE_PORT:-8765}"
 SPEED=1
 BACKGROUND=off
 SEED=""
+SCOPE=""
 MODS=on
 ENGINE="${GEN1RECOMP:-$(cd "$REPO/.." && pwd)/gen1recomp}"
 
@@ -30,6 +31,9 @@ Under a driver Gen 2 skips the intro and boots straight into the world.
                     on: hidden window, muted audio (POKEPORT_BACKGROUND=1). (off)
   --seed N          preset the mod option `seed` (0 = random) in the identity's
                     options.lua before launch; omitted = leave it as stored
+  --scope full|johto
+                    preset the mod option `scope` (full: to Red; johto: to
+                    Lance, no Kanto or post-league areas). Omitted = as stored
   --mods on|off|keep
                     enable or disable map_randomizer for this version in
                     options.lua before launch (default on; keep = don't touch)
@@ -48,6 +52,7 @@ while [ $# -gt 0 ]; do
     --speed) SPEED="$2"; shift 2 ;;
     --background) BACKGROUND="$2"; shift 2 ;;
     --seed) SEED="$2"; shift 2 ;;
+    --scope) SCOPE="$2"; shift 2 ;;
     --mods) MODS="$2"; shift 2 ;;
     --engine) ENGINE="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -59,6 +64,7 @@ case "$PORT" in ''|*[!0-9]*) echo "run.sh: --port must be a number" >&2; exit 2 
 case "$SPEED" in ''|*[!0-9]*) echo "run.sh: --speed must be a whole number" >&2; exit 2 ;; esac
 case "$BACKGROUND" in on) BG=1 ;; off) BG=0 ;; *) echo "run.sh: --background on|off" >&2; exit 2 ;; esac
 case "$MODS" in on|off|keep) ;; *) echo "run.sh: --mods on|off|keep" >&2; exit 2 ;; esac
+case "$SCOPE" in ''|full|johto) ;; *) echo "run.sh: --scope full|johto" >&2; exit 2 ;; esac
 case "$SEED" in ''|*[!0-9]*) [ -z "$SEED" ] || { echo "run.sh: --seed must be a non-negative integer" >&2; exit 2; } ;; esac
 
 [ -f "$ENGINE/main.lua" ] || { echo "run.sh: no gen1recomp checkout at $ENGINE (set --engine or GEN1RECOMP)" >&2; exit 1; }
@@ -81,9 +87,9 @@ case "$(uname -s)" in
 esac
 SAVE_DIR="$SAVE_ROOT/$IDENTITY"
 
-if [ "$MODS" != keep ] || [ -n "$SEED" ]; then
+if [ "$MODS" != keep ] || [ -n "$SEED" ] || [ -n "$SCOPE" ]; then
   mkdir -p "$SAVE_DIR"
-  luajit "$HERE/preset.lua" "$ENGINE" "$SAVE_DIR/options.lua" "$VERSION" "$MODS" "$SEED"
+  luajit "$HERE/preset.lua" "$ENGINE" "$SAVE_DIR/options.lua" "$VERSION" "$MODS" "$SEED" "$SCOPE"
 fi
 
 echo "run.sh: $VERSION [$IDENTITY] speed $SPEED background $BACKGROUND port $PORT"
