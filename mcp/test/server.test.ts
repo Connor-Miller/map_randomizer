@@ -1,0 +1,170 @@
+// Unit tests: the bridge client and the MCP tools against a fake bridge that
+// speaks the same newline-delimited JSON as tools/bridge/driver.lua. No game.
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import net from "node:net";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { BridgeClient, BridgeError } from "../src/bridge.ts";
+import { runArgs } from "../src/game.ts";
+import { createServer, Session } from "../src/server.ts";
+
+// 1x1 PNG
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+type Req = Record<string, unknown> & { id: number; cmd: string };
+const seen: Req[] = [];
+let fake: net.Server;
+let port = 0;
+let shotPath = "";
+const sockets = new Set<net.Socket>();
+
+function answer(req: Req): Record<string, unknown> {
+  switch (req.cmd) {
+    case "state":
+      return { ok: true, result: { map_id: "PLAYERS_HOUSE_2F", x: 3, y: 3, facing: "down", seed: { seed: null } } };
+    case "press":
+      return { ok: true, result: { map: "PLAYERS_HOUSE_2F", x: 3, y: 3, facing: "left" } };
+    case "screenshot":
+      return { ok: true, result: { path: shotPath, bytes: PNG.length } };
+    case "walk_to":
+      return { ok: false, error: { code: "not_ready", message: "the overworld is not up" } };
+    case "slow":
+      return { ok: true, result: { slow: true } };
+    default:
+      return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
+  }
+}
+
+before(async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "mr-mcp-"));
+  shotPath = path.join(dir, "shot.png");
+  await writeFile(shotPath, PNG);
+  fake = net.createServer((sock) => {
+    sockets.add(sock);
+    sock.on("close", () => sockets.delete(sock));
+    let buf = "";
+    sock.setEncoding("utf8");
+    sock.on("data", (chunk: string) => {
+      buf += chunk;
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const req = JSON.parse(buf.slice(0, nl)) as Req;
+        buf = buf.slice(nl + 1);
+        seen.push(req);
+        const reply = () => sock.write(JSON.stringify({ id: req.id, cmd: req.cmd, ...answer(req) }) + "\n");
+        // "slow" answers late, to prove replies are matched by id and in order
+        if (req.cmd === "slow") setTimeout(reply, 50);
+        else reply();
+      }
+    });
+  });
+  await new Promise<void>((r) => fake.listen(0, "127.0.0.1", r));
+  port = (fake.address() as net.AddressInfo).port;
+});
+
+after(() => {
+  for (const s of sockets) s.destroy();
+  fake.close();
+});
+
+test("BridgeClient sends cmd+args and resolves the result", async () => {
+  const c = await BridgeClient.connect(port);
+  const state = await c.request("state", { flags: ["EVENT_X"] });
+  assert.equal(state.map_id, "PLAYERS_HOUSE_2F");
+  const last = seen.at(-1)!;
+  assert.equal(last.cmd, "state");
+  assert.deepEqual(last.flags, ["EVENT_X"]);
+  c.close();
+});
+
+test("BridgeClient keeps replies in request order", async () => {
+  const c = await BridgeClient.connect(port);
+  const [a, b] = await Promise.all([c.request("slow"), c.request("state")]);
+  assert.deepEqual(a, { slow: true });
+  assert.equal(b.x, 3);
+  c.close();
+});
+
+test("BridgeClient turns error replies into BridgeError with the code", async () => {
+  const c = await BridgeClient.connect(port);
+  await assert.rejects(c.request("walk_to", { x: 1, y: 1 }), (err: unknown) =>
+    err instanceof BridgeError && err.code === "not_ready");
+  c.close();
+});
+
+test("BridgeClient.connect fails cleanly when nothing listens", async () => {
+  const closed = net.createServer();
+  await new Promise<void>((r) => closed.listen(0, "127.0.0.1", r));
+  const deadPort = (closed.address() as net.AddressInfo).port;
+  await new Promise<void>((r) => closed.close(() => r()));
+  await assert.rejects(BridgeClient.connect(deadPort, "127.0.0.1", 1000), BridgeError);
+});
+
+test("runArgs maps launch options to run.sh flags", () => {
+  assert.deepEqual(runArgs({ seed: 7, mods: "off", speed: 4, port: 9000, background: false }),
+    ["--port", "9000", "--speed", "4", "--background", "off", "--seed", "7", "--mods", "off"]);
+  assert.deepEqual(runArgs({ port: 9001 }), ["--port", "9001", "--background", "on"]);
+});
+
+async function mcpClient(): Promise<Client> {
+  const session = new Session();
+  session.port = port;
+  const server = createServer(session);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(clientSide);
+  return client;
+}
+
+test("MCP lists the player tools with descriptions", async () => {
+  const client = await mcpClient();
+  const { tools } = await client.listTools();
+  const names = tools.map((t) => t.name).sort();
+  for (const want of ["launch_game", "stop_game", "get_state", "press", "step", "walk_to", "screenshot",
+    "checkpoint_save", "checkpoint_load", "get_flags", "advance_dialogue"]) {
+    assert.ok(names.includes(want), `missing tool ${want}`);
+  }
+  for (const t of tools) assert.ok((t.description ?? "").length > 40, `${t.name} needs a real description`);
+  await client.close();
+});
+
+test("MCP get_state and press go through to the bridge", async () => {
+  const client = await mcpClient();
+  const state = await client.callTool({ name: "get_state", arguments: {} });
+  assert.ok(!state.isError);
+  const text = (state.content as Array<{ type: string; text: string }>)[0]!.text;
+  assert.equal(JSON.parse(text).map_id, "PLAYERS_HOUSE_2F");
+  await client.callTool({ name: "press", arguments: { buttons: ["left"] } });
+  const last = seen.at(-1)!;
+  assert.equal(last.cmd, "press");
+  assert.deepEqual(last.buttons, ["left"]);
+  assert.equal(last.frames, 2);
+  await client.close();
+});
+
+test("MCP screenshot returns PNG image content", async () => {
+  const client = await mcpClient();
+  const res = await client.callTool({ name: "screenshot", arguments: {} });
+  const content = res.content as Array<{ type: string; data?: string; mimeType?: string }>;
+  assert.equal(content[0]!.type, "image");
+  assert.equal(content[0]!.mimeType, "image/png");
+  assert.deepEqual(Buffer.from(content[0]!.data!, "base64"), PNG);
+  await client.close();
+});
+
+test("MCP reports bridge errors as tool errors, not crashes", async () => {
+  const client = await mcpClient();
+  const res = await client.callTool({ name: "walk_to", arguments: { x: 1, y: 2 } });
+  assert.equal(res.isError, true);
+  assert.match((res.content as Array<{ text: string }>)[0]!.text, /not_ready/);
+  await client.close();
+});

@@ -2,7 +2,22 @@
 
 A [gen1recomp](https://github.com/bryanthaboi/gen1recomp) mod that shuffles where the doors and warps in Pokémon Gold, Silver and Crystal lead.
 
-Status: scaffold. The `warp.destination` hook is wired up but still passes every warp through unchanged.
+Status: seed logic and hook wiring in place (Crystal only). Every pairable door is shuffled two-way, and only seeds the logic proves beatable through Red on Mt. Silver are used. The reroute has been exercised through the engine's mod loader and hook dispatch (`tests/engine_hook_test.lua`), not yet in a played game. See [docs/logic.md](docs/logic.md).
+
+## Seeds
+
+Set the mod option **SEED** (0 = random; the random choice is kept per save). The mod builds the layout at boot through `beatable(seed)` and publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas }, status }` for the AI bridge.
+
+Dev CLIs (LuaJIT, read the imported Crystal cache; set `CRYSTAL_CACHE` to the cache root if it isn't the `crystal-dev` identity):
+
+```sh
+luajit tools/seed.lua 12345            # beatable seed + spoiler: spheres, key areas (--doors lists every pairing)
+luajit tools/seed.lua --vanilla        # the calibration run: the unshuffled layout
+luajit tools/proof.lua 12345           # out/proof-<seed>.{json,dot,html}; .svg too if Graphviz is on PATH
+luajit tools/inspect.lua map ROUTE_36  # warps, objects with flag names, coord events, regions (for catalog work)
+luajit tools/audit.lua                 # objects/coord events that split a map's exits and the catalog does not cover
+tests/run.sh                           # logic tests, plus the engine integration test if ../gen1recomp exists
+```
 
 ## Develop
 
@@ -23,3 +38,49 @@ On a fresh machine, clone `bryanthaboi/gen1recomp` (branch `dev`) next to this r
 On Windows, use `mklink /D` or copy the folder.
 
 To test without running from source, install the release app and drop the packed zip into its mods folder.
+
+## AI testing layer
+
+An AI agent can play the real game through the bridge (`tools/bridge/`) and the MCP server (`mcp/`). See [docs/bridge.md](docs/bridge.md) for the protocol and ADR 0003 for the design.
+
+Run the game with the bridge by hand. It serves JSON lines on `127.0.0.1:8765`:
+
+```sh
+tools/bridge/run.sh                                   # crystal, identity crystal-dev, visible window
+tools/bridge/run.sh --background on --speed 4 --seed 1234 --port 8765
+tools/bridge/run.sh --mods off                        # vanilla game, for comparison
+printf '{"cmd":"state"}\n' | nc 127.0.0.1 8765
+```
+
+`--seed` and `--mods` write the identity's `options.lua` before launch, because the mod reads its options while the engine boots.
+
+Build and test the MCP server:
+
+```sh
+cd mcp
+npm install
+npm run build
+npm test          # unit tests against a fake bridge
+npm run smoke     # launches the real game hidden, plays a few steps through MCP, quits
+```
+
+Add it to Claude Code with this command:
+
+```sh
+claude mcp add map-randomizer -- node ~/source/repos/map_randomizer/mcp/dist/main.js
+```
+
+Or add it to a project's `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "map-randomizer": {
+      "command": "node",
+      "args": ["/Users/connor/source/repos/map_randomizer/mcp/dist/main.js"]
+    }
+  }
+}
+```
+
+The tools are `launch_game`, `stop_game`, `get_state`, `get_flags`, `press`, `step`, `walk_to`, `advance_dialogue`, `screenshot`, `checkpoint_save`, `checkpoint_load`, `list_checkpoints` and `set_speed`. If a bridge is already running on the port (you started `run.sh` yourself), the tools attach to it instead of launching their own game.

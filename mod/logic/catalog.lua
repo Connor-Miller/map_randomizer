@@ -1,0 +1,293 @@
+-- The requirements catalog for Pokemon Crystal: hand-written names, flag
+-- names and coordinates (no ROM bytes). Sources are pret/pokecrystal
+-- maps/*.asm and engine/; each entry names the script it models.
+--
+-- Shapes (see docs/logic.md):
+--   obstacles   cells blocked until `req` holds (an NPC, a coord_event push-back)
+--   patches     a map script's changeblock. mode "open": the block is opened
+--               by an event (the opened cells need `req`); mode "close": the
+--               block is closed until an event (`req` reopens it; no req =
+--               closed for good)
+--   keyAreas    progression: reaching the region next to (x, y) with `req`
+--               grants `grants`. `anywhere = true` means any region of the map.
+--   scriptEdges travel the warp hook never sees (S.S. Aqua, Magnet Train)
+--   derived     capabilities computed from what the player holds
+--
+-- Requirement expressions: logic/req.lua.
+
+local JOHTO = { "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL", "GLACIER", "RISING" }
+local KANTO = { "BOULDER", "CASCADE", "THUNDER", "RAINBOW", "SOUL", "MARSH", "VOLCANO", "EARTH" }
+local ALL = {}
+for _, b in ipairs(JOHTO) do ALL[#ALL + 1] = b end
+for _, b in ipairs(KANTO) do ALL[#ALL + 1] = b end
+
+local C = {}
+
+-- pokecrystal data/maps/spawn_points.asm SPAWN_HOME
+C.start = { map = "PLAYERS_HOUSE_2F", x = 3, y = 3 }
+C.goal = "RED"
+C.badges = { johto = JOHTO, kanto = KANTO }
+
+-- Field moves need the HM and the badge (gen1recomp FieldMoves.BADGE, from
+-- the CheckBadge calls in engine/events/field_moves.asm). Rock Smash has no
+-- badge check. Flash is not modelled as a requirement (see docs/logic.md).
+C.derived = {
+  CUT = { "HM_CUT", "HIVE" },
+  SURF = { "HM_SURF", "FOG" },
+  STRENGTH = { "HM_STRENGTH", "PLAIN" },
+  WHIRLPOOL = { "HM_WHIRLPOOL", "GLACIER" },
+  WATERFALL = { "HM_WATERFALL", "RISING" },
+  FLY = { "HM_FLY", "STORM" },
+  ROCK_SMASH = "TM_ROCK_SMASH",
+  -- MahoganyGymActivateRockets & co: the 7th Johto badge, in any order, runs
+  -- RadioTowerRocketsScript (engine/events/std_scripts.asm)
+  TAKEOVER = { count = JOHTO, n = 7 },
+  -- VictoryRoadGateBadgeCheckScript: VAR_BADGES > NUM_JOHTO_BADGES - 1
+  EIGHT_BADGES = { count = ALL, n = 8 },
+  -- OaksLab.asm Oak: VAR_BADGES == NUM_BADGES
+  ALL_BADGES = { count = ALL, n = 16 },
+  -- VermilionSnorlax: special SnorlaxAwake wants the radio on the Poke Flute
+  -- channel (Pokegear + Radio Card + EXPN Card)
+  POKE_FLUTE = { "POKEGEAR", "RADIO_CARD", "EXPN_CARD" },
+}
+
+-- Objects read from the player's own map data.
+C.objectRules = {
+  SPRITE_ROCK = { id = "rock", req = "ROCK_SMASH" },        -- SmashRockScript
+  SPRITE_BOULDER = { id = "boulder", req = "STRENGTH" },    -- StrengthBoulderScript
+}
+
+-- Maps kept out of the shuffle pool (their doors stay vanilla).
+C.excludedMaps = {
+  -- The start stays vanilla (ADR 0005): the player's house, Elm's lab and
+  -- New Bark's other houses, so the starter comes before any shuffled door.
+  -- Without it a seed could drop a party-less player into trainer sight
+  -- lines, which the logic does not model.
+  PLAYERS_HOUSE_1F = "vanilla start", PLAYERS_HOUSE_2F = "vanilla start", ELMS_LAB = "vanilla start",
+  ELMS_HOUSE = "vanilla start", PLAYERS_NEIGHBORS_HOUSE = "vanilla start",
+  -- The Elite Four rooms lock the door behind you and open the next one by
+  -- changeblock (WillsRoom.asm and the rest); the chain stays vanilla and the
+  -- league is one key area at Will's room.
+  WILLS_ROOM = "Elite Four chain", KOGAS_ROOM = "Elite Four chain",
+  BRUNOS_ROOM = "Elite Four chain", KARENS_ROOM = "Elite Four chain",
+  LANCES_ROOM = "Elite Four chain", HALL_OF_FAME = "Elite Four chain",
+  -- Battle Tower rooms are driven by scripts (BattleTower1F.asm setmapscene)
+  BATTLE_TOWER_1F = "Battle Tower scripts", BATTLE_TOWER_BATTLE_ROOM = "Battle Tower scripts",
+  BATTLE_TOWER_ELEVATOR = "Battle Tower scripts", BATTLE_TOWER_HALLWAY = "Battle Tower scripts",
+}
+
+-- Doors kept vanilla by id. The Magnet Train car doors are real warps, but
+-- the officer's script rides you between them; keep them as the cart has them.
+C.fixedDoors = {
+  ["GOLDENROD_MAGNET_TRAIN_STATION#3"] = "Magnet Train car", ["GOLDENROD_MAGNET_TRAIN_STATION#4"] = "Magnet Train car",
+  ["SAFFRON_MAGNET_TRAIN_STATION#3"] = "Magnet Train car", ["SAFFRON_MAGNET_TRAIN_STATION#4"] = "Magnet Train car",
+}
+
+-- Elevator cars: their 0xff door reaches every floor with a door into them.
+C.elevators = { "GOLDENROD_DEPT_STORE_ELEVATOR", "CELADON_DEPT_STORE_ELEVATOR" }
+
+local function cells(list, map, req, id, note)
+  local out = {}
+  for _, c in ipairs(list) do
+    out[#out + 1] = { id = id, map = map, x = c[1], y = c[2], req = req, note = note }
+  end
+  return out
+end
+
+C.obstacles = {}
+local function obstacle(map, xy, req, id, note)
+  for _, o in ipairs(cells(xy, map, req, id, note)) do C.obstacles[#C.obstacles + 1] = o end
+end
+
+-- NewBarkTown.asm coord_events 1,8 / 1,9: the teacher stops you leaving west
+obstacle("NEW_BARK_TOWN", { { 1, 8 }, { 1, 9 } }, "STARTER", "new_bark_teacher")
+-- ElmsLab.asm LabTryToLeaveScript (scene CANT_LEAVE)
+obstacle("ELMS_LAB", { { 4, 6 }, { 5, 6 } }, "STARTER", "elms_lab_cant_leave")
+-- Route32.asm Route32CooltrainerMStopsYouScene until the Togepi egg
+obstacle("ROUTE_32", { { 18, 8 } }, "ROUTE32_OPEN", "route32_cooltrainer")
+-- AzaleaTown.asm: the Slowpoke Tail Rocket at the well until Kurt goes in
+obstacle("AZALEA_TOWN", { { 31, 9 } }, "KURT_TALKED", "azalea_well_rocket")
+-- Route36.asm SudowoodoScript: checkitem SQUIRTBOTTLE
+obstacle("ROUTE_36", { { 35, 9 } }, "SQUIRTBOTTLE", "sudowoodo")
+-- EcruteakGym.asm gramps (EVENT_ECRUTEAK_GYM_GRAMPS, set in BurnedTowerB1F)
+obstacle("ECRUTEAK_GYM", { { 4, 14 } }, "RELEASED_BEASTS", "ecruteak_gym_gramps")
+-- EcruteakTinTowerEntrance.asm: two sages until the Clear Bell rings
+obstacle("ECRUTEAK_TIN_TOWER_ENTRANCE", { { 4, 6 }, { 5, 6 }, { 4, 7 }, { 5, 7 } }, "CLEAR_BELL", "tin_tower_sages")
+-- WiseTriosRoom.asm WiseTriosRoom_CannotEnterTinTowerScript
+obstacle("WISE_TRIOS_ROOM", { { 7, 4 } }, "CLEAR_BELL", "wise_trio")
+-- MahoganyTown.asm: the Rage Candy Bar merchant blocks Route 44 until the
+-- Radio Tower takeover (EVENT_MAHOGANY_TOWN_POKEFAN_M_BLOCKS_EAST)
+obstacle("MAHOGANY_TOWN", { { 19, 8 }, { 19, 9 } }, "TAKEOVER", "rage_candy_merchant")
+-- RadioTower2F.asm black belt on the stairs (EVENT_RADIO_TOWER_BLACKBELT_BLOCKS_STAIRS)
+obstacle("RADIO_TOWER_2F", { { 0, 1 } }, "TAKEOVER", "radio_tower_blackbelt")
+-- VictoryRoadGate.asm: badge check, and the two black belts
+obstacle("VICTORY_ROAD_GATE", { { 10, 11 } }, "EIGHT_BADGES", "victory_road_badge_check")
+obstacle("VICTORY_ROAD_GATE", { { 7, 5 } }, "MT_SILVER_OPEN", "route28_blackbelt")
+obstacle("VICTORY_ROAD_GATE", { { 12, 5 } }, "SNORLAX_AWAKE", "route22_blackbelt")
+-- VermilionCity.asm VermilionSnorlax in front of Diglett's Cave
+obstacle("VERMILION_CITY", { { 34, 8 } }, "POKE_FLUTE", "snorlax")
+-- GoldenrodCity.asm Rocket3/5/6 (EVENT_RADIO_TOWER_ROCKET_TAKEOVER): stand in
+-- front of the Game Corner / Pokemon Center pocket, the Flower Shop and the
+-- PP speech house while the Rockets hold the tower
+local DURING_TAKEOVER_ONLY = { any = { { none = "TAKEOVER" }, "CLEARED_RADIO_TOWER" } }
+obstacle("GOLDENROD_CITY", { { 16, 23 } }, DURING_TAKEOVER_ONLY, "goldenrod_rocket_3")
+obstacle("GOLDENROD_CITY", { { 29, 7 } }, DURING_TAKEOVER_ONLY, "goldenrod_rocket_5")
+obstacle("GOLDENROD_CITY", { { 31, 10 } }, DURING_TAKEOVER_ONLY, "goldenrod_rocket_6")
+-- Rocket4 (29,20) closes the corridor beside Rocket1 (28,20,
+-- EVENT_GOLDENROD_CITY_ROCKET_TAKEOVER) only while both stand there
+obstacle("GOLDENROD_CITY", { { 29, 20 } }, DURING_TAKEOVER_ONLY, "goldenrod_rocket_4")
+-- SlowpokeWellB1F.asm: the Rockets (EVENT_SLOWPOKE_WELL_ROCKETS) leave after Proton
+obstacle("SLOWPOKE_WELL_B1F", { { 5, 2 } }, "CLEARED_SLOWPOKE_WELL", "slowpoke_well_rocket")
+-- OlivinePort.asm sailor on the gangway until the Hall of Fame
+obstacle("OLIVINE_PORT", { { 7, 15 } }, "BEAT_ELITE_FOUR", "olivine_port_sailor")
+-- VermilionPort.asm VermilionPortWalkUpToShipScript turns you back without a ticket
+obstacle("VERMILION_PORT", { { 7, 11 } }, "SS_TICKET", "vermilion_port_gangway")
+-- GoldenrodMagnetTrainStation.asm / SaffronMagnetTrainStation.asm officer in
+-- the turnstile: checks the Pass and EVENT_RESTORED_POWER_TO_KANTO
+obstacle("GOLDENROD_MAGNET_TRAIN_STATION", { { 9, 9 } }, { "PASS", "POWER_RESTORED" }, "goldenrod_train_officer")
+obstacle("SAFFRON_MAGNET_TRAIN_STATION", { { 9, 9 } }, { "PASS", "POWER_RESTORED" }, "saffron_train_officer")
+-- Route16Gate.asm / Route17Route18Gate.asm bicycle checks
+obstacle("ROUTE_16_GATE", { { 5, 4 }, { 5, 5 } }, "BICYCLE", "route16_bicycle_check")
+obstacle("ROUTE_17_ROUTE_18_GATE", { { 5, 4 }, { 5, 5 } }, "BICYCLE", "route18_bicycle_check")
+
+-- changeblock patches (x, y in cells, as the changeblock macro takes them)
+C.patches = {
+  -- MahoganyMart1F.asm: Lance uncovers the stairs to the Rocket hideout
+  { id = "mahogany_mart_stairs", map = "MAHOGANY_MART_1F", x = 6, y = 2, block = 0x1e, mode = "open", req = "HELP_LANCE" },
+  -- TeamRocketBaseB2F.asm transmitter door (EVENT_LEARNED_HAIL_GIOVANNI)
+  { id = "rocket_b2f_door", map = "TEAM_ROCKET_BASE_B2F", x = 14, y = 12, block = 0x07, mode = "open", req = "HAIL_GIOVANNI" },
+  -- TeamRocketBaseB3F.asm Giovanni's office door (both passwords)
+  { id = "rocket_b3f_door", map = "TEAM_ROCKET_BASE_B3F", x = 10, y = 8, block = 0x07, mode = "open", req = "ROCKET_PASSWORDS" },
+  -- RadioTower3F.asm card key shutter
+  { id = "radio_3f_shutter", map = "RADIO_TOWER_3F", x = 14, y = 2, block = 0x2a, mode = "open", req = "CARD_KEY" },
+  { id = "radio_3f_shutter_floor", map = "RADIO_TOWER_3F", x = 14, y = 4, block = 0x01, mode = "open", req = "CARD_KEY" },
+  -- GoldenrodUnderground.asm basement door (EVENT_USED_BASEMENT_KEY)
+  { id = "basement_door", map = "GOLDENROD_UNDERGROUND", x = 18, y = 6, block = 0x3d, mode = "close", req = "BASEMENT_KEY" },
+  -- GoldenrodDeptStoreB1F.asm boxes cleared once the director has the card key
+  { id = "dept_b1f_boxes", map = "GOLDENROD_DEPT_STORE_B1F", x = 16, y = 4, block = 0x0d, mode = "open", req = "CARD_KEY" },
+  -- BurnedTower1F.asm: the hole opens after the rival battle; the ladder down
+  -- is there until the beasts run (it only matters before then)
+  { id = "burned_1f_hole", map = "BURNED_TOWER_1F", x = 10, y = 8, block = 0x32, mode = "close", req = "BURNED_RIVAL" },
+  { id = "burned_1f_ladder", map = "BURNED_TOWER_1F", x = 6, y = 14, block = 0x09, mode = "open" },
+  -- BurnedTowerB1F.asm: the ladder up appears after the beasts run
+  { id = "burned_b1f_ladder", map = "BURNED_TOWER_B1F", x = 6, y = 14, block = 0x02, mode = "close", req = "RELEASED_BEASTS" },
+  -- TinTower1F.asm: stairs hidden until the Rainbow Wing
+  { id = "tin_tower_stairs", map = "TIN_TOWER_1F", x = 10, y = 2, block = 0x09, mode = "close", req = "RAINBOW_WING" },
+  -- BlackthornGym1F.asm BlackthornGym1FBouldersCallback: boulders pushed
+  -- down the 2F holes become the bridges to Clair (the 2F puzzle is assumed
+  -- solvable with Strength)
+  { id = "blackthorn_boulder_1", map = "BLACKTHORN_GYM_1F", x = 8, y = 2, block = 0x3b, mode = "open", req = "STRENGTH" },
+  { id = "blackthorn_boulder_2", map = "BLACKTHORN_GYM_1F", x = 2, y = 4, block = 0x3a, mode = "open", req = "STRENGTH" },
+  { id = "blackthorn_boulder_3", map = "BLACKTHORN_GYM_1F", x = 8, y = 6, block = 0x3b, mode = "open", req = "STRENGTH" },
+  -- CeladonDeptStore6F.asm: rooftop stairs always walled off
+  { id = "celadon_roof_stairs", map = "CELADON_DEPT_STORE_6F", x = 12, y = 0, block = 0x03, mode = "close" },
+}
+-- Route19.asm Route19ClearRocksCallback (until EVENT_CINNABAR_ROCKS_CLEARED,
+-- which Route20.asm sets on entry)
+for i, xy in ipairs({ { 6, 6 }, { 8, 6 }, { 10, 6 }, { 12, 8 }, { 4, 8 }, { 10, 10 } }) do
+  C.patches[#C.patches + 1] = { id = "route19_rock_" .. i, map = "ROUTE_19", x = xy[1], y = xy[2],
+    block = 0x7a, mode = "close", req = "ROCKS_CLEARED" }
+end
+-- GoldenrodUndergroundSwitchRoomEntrances.asm ugdoor_def 1-11: the shutters.
+-- The switch puzzle is not modelled step by step: reaching the switches opens
+-- them all (docs/logic.md, assumptions).
+for i, d in ipairs({ { 16, 6, 0x2d }, { 10, 6, 0x2d }, { 2, 6, 0x2d }, { 2, 10, 0x2d }, { 10, 10, 0x2d },
+    { 16, 10, 0x2d }, { 12, 6, 0x2a }, { 12, 8, 0x2d }, { 6, 6, 0x2a }, { 6, 8, 0x2d }, { 12, 10, 0x2a },
+    { 12, 12, 0x2d }, { 6, 10, 0x2a }, { 6, 12, 0x2d }, { 18, 10, 0x2a }, { 18, 12, 0x2d } }) do
+  C.patches[#C.patches + 1] = { id = "ug_shutter_" .. i, map = "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES",
+    x = d[1], y = d[2], block = d[3], mode = "open", req = "UG_SWITCHES" }
+end
+
+-- Key areas. Each grants what its script sets.
+C.keyAreas = {
+  -- Johto
+  { id = "MOM", map = "PLAYERS_HOUSE_1F", x = 7, y = 4, grants = { "POKEGEAR" }, note = "MeetMomScript: setflag ENGINE_POKEGEAR" },
+  -- ElmsLabWalkUpToElmScript walks you to Elm on entry and LabTryToLeaveScript
+  -- keeps you until you choose, so the starter is granted at the lab door
+  { id = "STARTER", map = "ELMS_LAB", x = 4, y = 10, grants = { "STARTER" }, note = "ElmDirectionsScript: EVENT_GOT_A_POKEMON_FROM_ELM" },
+  { id = "MR_POKEMON", map = "MR_POKEMONS_HOUSE", x = 6, y = 5, req = "STARTER", grants = { "MYSTERY_EGG", "POKEDEX" } },
+  { id = "ELM_EGG", map = "ELMS_LAB", x = 5, y = 2, req = "MYSTERY_EGG", grants = { "GAVE_EGG" }, note = "EVENT_GAVE_MYSTERY_EGG_TO_ELM" },
+  { id = "FALKNER", map = "VIOLET_GYM", x = 5, y = 1, req = "STARTER", grants = { "ZEPHYR" } },
+  { id = "VIOLET_AIDE", map = "VIOLET_POKECENTER_1F", x = 4, y = 3, req = "ZEPHYR", grants = { "ROUTE32_OPEN" },
+    note = "Elm's aide (SPECIALCALL_ASSISTANT after Falkner) gives the Togepi egg; Route 32 scene changes" },
+  { id = "KURT", map = "KURTS_HOUSE", x = 3, y = 2, grants = { "KURT_TALKED" }, note = "Kurt1: hides the well Rocket" },
+  { id = "SLOWPOKE_WELL", map = "SLOWPOKE_WELL_B1F", x = 5, y = 2, req = "STARTER", grants = { "CLEARED_SLOWPOKE_WELL" } },
+  { id = "BUGSY", map = "AZALEA_GYM", x = 5, y = 7, req = "STARTER", grants = { "HIVE" } },
+  { id = "ILEX_CUT", map = "ILEX_FOREST", x = 7, y = 28, req = "CLEARED_SLOWPOKE_WELL", grants = { "HM_CUT" },
+    note = "apprentice and Farfetch'd appear after the well; herding them earns HM01" },
+  { id = "WHITNEY", map = "GOLDENROD_GYM", x = 8, y = 3, req = "STARTER", grants = { "PLAIN" } },
+  { id = "BICYCLE", map = "GOLDENROD_BIKE_SHOP", x = 7, y = 2, grants = { "BICYCLE" } },
+  { id = "RADIO_CARD", map = "RADIO_TOWER_1F", x = 12, y = 6, grants = { "RADIO_CARD" } },
+  { id = "FLORIA", map = "ROUTE_36", x = 33, y = 12, grants = { "MET_FLORIA" } },
+  { id = "SQUIRTBOTTLE", map = "GOLDENROD_FLOWER_SHOP", x = 2, y = 4, req = { "MET_FLORIA", "PLAIN" }, grants = { "SQUIRTBOTTLE" } },
+  { id = "SUDOWOODO", map = "ROUTE_36", x = 35, y = 9, req = { "SQUIRTBOTTLE", "STARTER" }, grants = { "TM_ROCK_SMASH" },
+    note = "Route36RockSmashGuyScript gives TM08 once Sudowoodo is fought" },
+  { id = "BURNED_RIVAL", map = "BURNED_TOWER_1F", x = 11, y = 9, req = "STARTER", grants = { "BURNED_RIVAL" },
+    note = "EVENT_HOLE_IN_BURNED_TOWER" },
+  { id = "BEASTS", map = "BURNED_TOWER_B1F", x = 10, y = 6, grants = { "RELEASED_BEASTS" } },
+  { id = "MORTY", map = "ECRUTEAK_GYM", x = 5, y = 1, req = "STARTER", grants = { "FOG" } },
+  { id = "HM_SURF", map = "DANCE_THEATER", x = 7, y = 10, req = "STARTER", grants = { "HM_SURF" }, note = "after the five Kimono Girls" },
+  { id = "HM_STRENGTH", map = "OLIVINE_CAFE", x = 4, y = 3, grants = { "HM_STRENGTH" } },
+  { id = "JASMINE_LIGHTHOUSE", map = "OLIVINE_LIGHTHOUSE_6F", x = 8, y = 8, grants = { "JASMINE_EXPLAINED" } },
+  { id = "SECRETPOTION", map = "CIANWOOD_PHARMACY", x = 2, y = 3, req = "JASMINE_EXPLAINED", grants = { "SECRETPOTION" } },
+  { id = "AMPHY", map = "OLIVINE_LIGHTHOUSE_6F", x = 8, y = 8, req = "SECRETPOTION", grants = { "JASMINE_RETURNED" } },
+  { id = "JASMINE", map = "OLIVINE_GYM", x = 5, y = 3, req = { "JASMINE_RETURNED", "STARTER" }, grants = { "MINERAL" } },
+  { id = "CHUCK", map = "CIANWOOD_GYM", x = 4, y = 1, req = "STARTER", grants = { "STORM" } },
+  { id = "HM_FLY", map = "CIANWOOD_CITY", x = 10, y = 46, req = "STORM", grants = { "HM_FLY" }, note = "CianwoodCityChucksWife" },
+  { id = "LAKE_LANCE", map = "LAKE_OF_RAGE", x = 21, y = 28, req = { "SURF", "STARTER" }, grants = { "HELP_LANCE" },
+    note = "Red Gyarados, then Lance (EVENT_DECIDED_TO_HELP_LANCE)" },
+  { id = "ROCKET_PASSWORDS", map = "TEAM_ROCKET_BASE_B3F", x = 21, y = 7, req = "STARTER", grants = { "ROCKET_PASSWORDS" },
+    note = "GruntF5Script / GruntM28Script" },
+  { id = "HAIL_GIOVANNI", map = "TEAM_ROCKET_BASE_B3F", x = 7, y = 2, grants = { "HAIL_GIOVANNI" }, note = "RocketBaseMurkrow" },
+  { id = "HIDEOUT", map = "TEAM_ROCKET_BASE_B2F", x = 7, y = 7, req = "STARTER", grants = { "CLEARED_ROCKET_HIDEOUT", "HM_WHIRLPOOL" },
+    note = "RocketBaseElectrodeScript: Lance gives HM06" },
+  { id = "PRYCE", map = "MAHOGANY_GYM", x = 5, y = 3, req = "STARTER", grants = { "GLACIER" } },
+  { id = "FAKE_DIRECTOR", map = "RADIO_TOWER_5F", x = 0, y = 3, req = "TAKEOVER", grants = { "BASEMENT_KEY" } },
+  { id = "UG_SWITCHES", map = "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES", x = 10, y = 1, grants = { "UG_SWITCHES" } },
+  { id = "DIRECTOR", map = "GOLDENROD_UNDERGROUND_WAREHOUSE", x = 12, y = 8, req = "TAKEOVER", grants = { "CARD_KEY" } },
+  { id = "RADIO_TOWER", map = "RADIO_TOWER_5F", x = 16, y = 5, req = { "TAKEOVER", "STARTER" },
+    grants = { "CLEARED_RADIO_TOWER", "CLEAR_BELL" }, note = "RadioTower5FRocketBossScript" },
+  { id = "TIN_TOWER_SUICUNE", map = "TIN_TOWER_1F", x = 9, y = 12, req = { "CLEAR_BELL", "STARTER" }, grants = { "RAINBOW_WING" } },
+  { id = "HM_WATERFALL", map = "ICE_PATH_1F", x = 31, y = 7, grants = { "HM_WATERFALL" } },
+  { id = "CLAIR", map = "BLACKTHORN_GYM_1F", x = 5, y = 3, req = "STARTER", grants = { "BEAT_CLAIR" } },
+  { id = "RISING", map = "DRAGON_SHRINE", x = 5, y = 1, req = "BEAT_CLAIR", grants = { "RISING" }, note = "DragonShrineTakeTestScript" },
+  { id = "ELITE_FOUR", map = "WILLS_ROOM", x = 5, y = 7, req = "STARTER", grants = { "BEAT_ELITE_FOUR" } },
+  { id = "SS_TICKET", map = "ELMS_LAB", x = 5, y = 2, req = "BEAT_ELITE_FOUR", grants = { "SS_TICKET" } },
+  -- Kanto
+  { id = "POWER_PLANT", map = "POWER_PLANT", x = 14, y = 10, grants = { "MET_MANAGER" } },
+  { id = "CERULEAN_GRUNT", map = "CERULEAN_GYM", x = 7, y = 13, req = "MET_MANAGER", grants = { "GRUNT_RAN" },
+    note = "SCENE_CERULEANGYM_GRUNT_RUNS_OUT sets Misty's date" },
+  { id = "MACHINE_PART", map = "CERULEAN_GYM", x = 3, y = 8, req = "MET_MANAGER", grants = { "MACHINE_PART" } },
+  { id = "POWER_RESTORED", map = "POWER_PLANT", x = 14, y = 10, req = "MACHINE_PART", grants = { "POWER_RESTORED" } },
+  { id = "MISTY_DATE", map = "ROUTE_25", x = 42, y = 6, req = "GRUNT_RAN", grants = { "MISTY_BACK" } },
+  { id = "MISTY", map = "CERULEAN_GYM", x = 5, y = 3, req = { "MISTY_BACK", "STARTER" }, grants = { "CASCADE" } },
+  { id = "BROCK", map = "PEWTER_GYM", x = 5, y = 1, req = "STARTER", grants = { "BOULDER" } },
+  { id = "SURGE", map = "VERMILION_GYM", x = 5, y = 2, req = "STARTER", grants = { "THUNDER" } },
+  { id = "ERIKA", map = "CELADON_GYM", x = 5, y = 3, req = "STARTER", grants = { "RAINBOW" } },
+  { id = "JANINE", map = "FUCHSIA_GYM", x = 1, y = 10, req = "STARTER", grants = { "SOUL" } },
+  { id = "SABRINA", map = "SAFFRON_GYM", x = 9, y = 8, req = "STARTER", grants = { "MARSH" } },
+  { id = "BLAINE", map = "SEAFOAM_GYM", x = 5, y = 2, req = "STARTER", grants = { "VOLCANO" } },
+  { id = "CINNABAR_BLUE", map = "CINNABAR_ISLAND", x = 9, y = 6, grants = { "BLUE_AT_GYM" }, note = "CinnabarIslandBlue clears EVENT_VIRIDIAN_GYM_BLUE" },
+  { id = "BLUE", map = "VIRIDIAN_GYM", x = 5, y = 3, req = { "BLUE_AT_GYM", "STARTER" }, grants = { "EARTH" } },
+  { id = "EXPN_CARD", map = "LAV_RADIO_TOWER_1F", x = 9, y = 1, req = "POWER_RESTORED", grants = { "EXPN_CARD" } },
+  { id = "SNORLAX", map = "VERMILION_CITY", x = 34, y = 8, req = { "POKE_FLUTE", "STARTER" }, grants = { "SNORLAX_AWAKE" } },
+  { id = "COPYCAT_MET", map = "COPYCATS_HOUSE_2F", x = 4, y = 3, grants = { "MET_COPYCAT" } },
+  { id = "LOST_ITEM", map = "POKEMON_FAN_CLUB", x = 2, y = 4, req = { "MET_COPYCAT", "POWER_RESTORED" }, grants = { "LOST_ITEM" } },
+  { id = "PASS", map = "COPYCATS_HOUSE_2F", x = 4, y = 3, req = "LOST_ITEM", grants = { "PASS" } },
+  { id = "ROUTE_20", map = "ROUTE_20", anywhere = true, grants = { "ROCKS_CLEARED" }, note = "Route20ClearRocksCallback" },
+  { id = "OAK", map = "OAKS_LAB", x = 4, y = 2, req = "ALL_BADGES", grants = { "MT_SILVER_OPEN" } },
+  { id = "RED", map = "SILVER_CAVE_ROOM_3", x = 9, y = 10, req = { "BEAT_ELITE_FOUR", "STARTER" }, grants = { "BEAT_RED" },
+    note = "EVENT_RED_IN_MT_SILVER is cleared at the Hall of Fame" },
+}
+
+-- Travel the warp hook never sees.
+C.scriptEdges = {
+  -- OlivinePort.asm / VermilionPort.asm: the S.S. Aqua, with the S.S. Ticket
+  { id = "SS_AQUA", from = { map = "OLIVINE_PORT", x = 7, y = 15 }, to = { map = "VERMILION_PORT", x = 7, y = 11 },
+    req = "SS_TICKET", twoWay = true },
+  -- GoldenrodMagnetTrainStation.asm / SaffronMagnetTrainStation.asm
+  { id = "MAGNET_TRAIN", from = { map = "GOLDENROD_MAGNET_TRAIN_STATION", x = 11, y = 6 },
+    to = { map = "SAFFRON_MAGNET_TRAIN_STATION", x = 11, y = 6 }, req = { "PASS", "POWER_RESTORED" }, twoWay = true },
+}
+
+return C

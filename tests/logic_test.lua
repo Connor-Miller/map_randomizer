@@ -1,0 +1,207 @@
+-- Seed logic tests against the imported Crystal cache.
+--
+--   luajit tests/logic_test.lua        (or tests/run.sh)
+--
+-- 1. calibration: the vanilla layout is beatable, reaches Red and every key area
+-- 2. fixed seeds give beatable, fully two-way, connected layouts
+-- 3. determinism: same seed, same layout; a derived seed reproduces itself
+-- 4. every pairable door is paired exactly once, and nothing else is paired
+
+local REPO = (debug.getinfo(1, "S").source:sub(2):match("^(.*)/tests/[^/]*$")) or "."
+local Cache = dofile(REPO .. "/tools/lib/cache.lua")
+Cache.setup()
+
+local ok, maps = pcall(Cache.load, "maps")
+if not ok then
+  print("[skip] logic_test: " .. tostring(maps))
+  os.exit(0)
+end
+local tilesets = Cache.load("tilesets")
+local Seed = require("logic.seed")
+local World = require("logic.world")
+local Logic = require("logic.logic")
+local Shuffle = require("logic.shuffle")
+local Prng = require("logic.prng")
+local Req = require("logic.req")
+local Doors = require("logic.doors")
+
+local failures, passes = 0, 0
+local function check(cond, msg)
+  if cond then passes = passes + 1 else failures = failures + 1; print("FAIL " .. msg) end
+end
+local function section(name) print("-- " .. name) end
+
+-- ------------------------------------------------------------ data facts
+section("data")
+do
+  local nmaps, tiles = 0, 0
+  for _, def in pairs(maps) do
+    nmaps = nmaps + 1
+    tiles = tiles + #(def.warps or {})
+  end
+  check(nmaps == 388, "388 maps in the cache (got " .. nmaps .. ")")
+  check(tiles == 1312, "1312 warp tiles (got " .. tiles .. ")")
+end
+
+-- ------------------------------------------------------------ req
+section("requirements")
+do
+  local has = { A = true, B = true }
+  check(Req.eval(nil, has), "nil is free")
+  check(Req.eval("A", has) and not Req.eval("C", has), "a name")
+  check(Req.eval({ "A", "B" }, has) and not Req.eval({ "A", "C" }, has), "all of")
+  check(Req.eval({ any = { "C", "B" } }, has) and not Req.eval({ any = { "C", "D" } }, has), "any of")
+  check(Req.eval({ count = { "A", "B", "C" }, n = 2 }, has) and not Req.eval({ count = { "A", "C", "D" }, n = 2 }, has), "count")
+  check(Req.eval({ none = "C" }, has) and not Req.eval({ none = "A" }, has), "none")
+end
+
+-- ------------------------------------------------------------ prng
+section("prng")
+do
+  local a, b = Prng.new(42), Prng.new(42)
+  local same = true
+  for _ = 1, 1000 do if a:next() ~= b:next() then same = false end end
+  check(same, "same seed, same stream")
+  local c = Prng.new(43)
+  check(Prng.new(42):next() ~= c:next(), "nearby seeds diverge")
+  check(Prng.derive(7, 0) == 7, "attempt 0 is the input seed")
+  local inRange = true
+  local r = Prng.new(9)
+  for _ = 1, 1000 do
+    local v = r:int(5)
+    if v < 1 or v > 5 or v % 1 ~= 0 then inRange = false end
+  end
+  check(inRange, "int(n) stays in [1, n]")
+end
+
+-- ------------------------------------------------------------ world
+local t0 = os.clock()
+local world = Seed.world(maps, tilesets)
+print(("world: %d regions, %d fixed edges, built in %.2fs"):format(#world.nodes, #world.edges, os.clock() - t0))
+check(#world.problems == 0, "catalog resolves (" .. table.concat(world.problems, "; ") .. ")")
+
+section("doors")
+local counts = Doors.counts(world.doors)
+do
+  check(counts.pairable % 2 == 0, "an even number of pairable doors")
+  local tiles = 0
+  for _, d in ipairs(world.doors.list) do tiles = tiles + #d.tiles end
+  check(tiles == 1312, "doors cover every warp tile once")
+  for _, d in ipairs(world.doors.list) do
+    if d.pairable then
+      check(d.partner and d.partner.pairable and d.partner.partner == d, d.id .. " has a reciprocal pairable partner")
+      check(#d.arrivalNodes > 0, d.id .. " has an arrival region")
+    end
+  end
+  print(("doors: %d total, %d pairable, %d fixed"):format(counts.total, counts.pairable, counts.fixed))
+end
+
+-- ------------------------------------------------------------ calibration
+section("calibration (vanilla)")
+local vanillaResult
+do
+  local layout = World.vanillaLayout(world)
+  local r = Logic.run(world, layout)
+  vanillaResult = r
+  check(r.beatable, "the vanilla layout is beatable (" .. tostring(r.reason) .. ")")
+  check(r.goalReached, "the vanilla layout reaches " .. world.catalog.goal)
+  check(#r.missing == 0, "the vanilla layout reaches every key area")
+  for _, m in ipairs(r.missing) do print("  missing " .. m.id .. ": " .. m.why) end
+  local keys = 0
+  for _ in pairs(r.firstSphere) do keys = keys + 1 end
+  print(("vanilla: %d spheres, %d/%d key areas, goal %s in sphere %s"):format(#r.spheres, keys, #world.keyAreas,
+    world.catalog.goal, tostring(r.firstSphere[world.catalog.goal])))
+  -- story order sanity: these must come strictly before those
+  local order = {
+    { "STARTER", "FALKNER" }, { "FALKNER", "VIOLET_AIDE" }, { "SLOWPOKE_WELL", "ILEX_CUT" },
+    { "WHITNEY", "SQUIRTBOTTLE" }, { "SQUIRTBOTTLE", "SUDOWOODO" }, { "BURNED_RIVAL", "BEASTS" },
+    { "JASMINE_LIGHTHOUSE", "SECRETPOTION" }, { "SECRETPOTION", "AMPHY" }, { "AMPHY", "JASMINE" },
+    { "LAKE_LANCE", "ROCKET_PASSWORDS" }, { "HAIL_GIOVANNI", "HIDEOUT" }, { "FAKE_DIRECTOR", "DIRECTOR" },
+    { "DIRECTOR", "RADIO_TOWER" }, { "CLAIR", "RISING" }, { "RISING", "ELITE_FOUR" }, { "ELITE_FOUR", "SS_TICKET" },
+    { "SS_TICKET", "POWER_PLANT" }, { "MACHINE_PART", "POWER_RESTORED" }, { "POWER_RESTORED", "EXPN_CARD" },
+    { "EXPN_CARD", "SNORLAX" }, { "LOST_ITEM", "PASS" }, { "BLUE", "OAK" }, { "ELITE_FOUR", "RED" },
+  }
+  for _, o in ipairs(order) do
+    local a, b = r.firstSphere[o[1]], r.firstSphere[o[2]]
+    check(a and b and a < b, ("vanilla order: %s (%s) before %s (%s)"):format(o[1], tostring(a), o[2], tostring(b)))
+  end
+end
+
+-- ------------------------------------------------------------ seeds
+local function islandsConnected(layout)
+  local I = Shuffle.islands(world)
+  local parent = {}
+  local function find(x) while parent[x] ~= x do x = parent[x] end return x end
+  for _, isl in ipairs(I.list) do parent[isl] = isl end
+  for a, b in pairs(layout) do
+    local ia, ib = find(I.doorIsland[a]), find(I.doorIsland[b])
+    if ia ~= ib then parent[ia] = ib end
+  end
+  local root = find(I.startIsland)
+  for _, isl in ipairs(I.list) do
+    if find(isl) ~= root then return false end
+  end
+  return true
+end
+
+local function checkLayout(label, layout)
+  local pairable = {}
+  for _, d in ipairs(world.doors.list) do if d.pairable then pairable[d.id] = true end end
+  local seenAsTarget, n = {}, 0
+  for a, b in pairs(layout) do
+    n = n + 1
+    check(pairable[a] and pairable[b], label .. ": only pairable doors are paired (" .. a .. " -> " .. b .. ")")
+    check(layout[b] == a, label .. ": " .. a .. " -> " .. b .. " is two-way")
+    check(a ~= b, label .. ": " .. a .. " is not paired with itself")
+    check(not seenAsTarget[b], label .. ": " .. b .. " is the target of one door only")
+    seenAsTarget[b] = true
+  end
+  for id in pairs(pairable) do
+    check(layout[id] ~= nil, label .. ": " .. id .. " is paired")
+  end
+  check(n == counts.pairable, label .. ": every pairable door is paired exactly once (" .. n .. ")")
+  check(islandsConnected(layout), label .. ": the doors connect every island to the start")
+end
+
+section("fixed seeds")
+local SEEDS = { 1, 2, 3, 42, 12345, 99999, 4000000000 }
+local results = {}
+for _, s in ipairs(SEEDS) do
+  local t = os.clock()
+  local derived, layout, proof = Seed.beatable(world, s)
+  results[s] = { derived = derived, layout = layout }
+  check(proof.beatable, ("seed %d is beatable"):format(s))
+  -- the sweep's own verdict, rerun from scratch
+  local again = Logic.run(world, layout)
+  check(again.beatable and again.goalReached and #again.missing == 0,
+    ("seed %d (derived %d) reaches the goal and every key area on a fresh sweep"):format(s, derived))
+  checkLayout("seed " .. s, layout)
+  print(("seed %-10d -> %-10d attempt %d, %d spheres (%.2fs)"):format(s, derived, proof.attempts, #proof.spheres, os.clock() - t))
+end
+
+section("determinism")
+for _, s in ipairs({ 1, 12345 }) do
+  local derived, layout = Seed.beatable(world, s)
+  check(derived == results[s].derived, ("seed %d derives the same seed twice"):format(s))
+  local same = true
+  for a, b in pairs(layout) do if results[s].layout[a] ~= b then same = false end end
+  for a, b in pairs(results[s].layout) do if layout[a] ~= b then same = false end end
+  check(same, ("seed %d gives the same layout twice"):format(s))
+  local d2, l2 = Seed.beatable(world, derived)
+  check(d2 == derived, ("derived seed %d reproduces itself"):format(derived))
+  local same2 = true
+  for a, b in pairs(l2) do if layout[a] ~= b then same2 = false end end
+  check(same2, ("derived seed %d reproduces the layout"):format(derived))
+end
+do
+  -- a fresh world build (new tables, same data) gives the same answer
+  local world2 = Seed.world(maps, tilesets)
+  local d, layout = Seed.beatable(world2, 42)
+  check(d == results[42].derived, "a rebuilt world derives the same seed")
+  local same = true
+  for a, b in pairs(layout) do if results[42].layout[a] ~= b then same = false end end
+  check(same, "a rebuilt world gives the same layout")
+end
+
+print(("%d passed, %d failed"):format(passes, failures))
+os.exit(failures == 0 and 0 or 1)

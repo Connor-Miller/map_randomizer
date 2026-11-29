@@ -14,7 +14,13 @@ A gen1recomp mod that randomizes where warps lead in the Gen 2 games (Gold, Silv
 - **Key area**: a region holding progression: a gym leader, an HM or key-item giver, a story event, or the goal. Every key area must be reachable in a beatable seed.
 - **Sphere**: one round of the reachability sweep. Sphere N is what becomes reachable after collecting everything reachable in spheres 0 to N−1.
 - **Beatable seed**: a seed whose sweep reaches every key area and the goal (`EVENT_BEAT_RED`). It's the only kind of seed the mod, the CLI or the AI layer expose.
+- **Pairable door / fixed door**: a pairable door is in the shuffle. A fixed door keeps its vanilla target, and the logic counts it as a fixed edge. The reasons for fixing one are 0xff return warps and the maps that depend on them, one-way pits, script-changed tiles, and excluded maps (docs/logic.md).
+- **Arrival tile**: where a door puts an arriving player: the warp tile its vanilla partner targets. The hook routes each door to its partner's arrival tile.
+- **Island**: what is connected without any pairable door, ignoring requirements. The shuffle grows one world out of islands.
+- **Requirements catalog**: `mod/logic/catalog.lua`, the hand-written gates (obstacles, changeblock patches, key areas, script edges) taken from pret/pokecrystal.
+- **Derived seed**: the seed `beatable(seed)` settles on, the first of seed, seed+k, seed+2k... whose layout passes the sweep. It reproduces its own layout.
 - **Bridge**: the dev-only driver that exposes the running game's state and actions over a local socket. The MCP server wraps it for AI agents.
+- **Checkpoint**: a named Gen 2 save that the bridge writes and restores. It's the ordinary save file under another name (SAVE and CONTINUE), so it holds position, party, flags and the mod's state, but not a running script or battle.
 - **Import**: the engine's one-time ROM decode into a private cache. Only canonical US ROMs pass the SHA-1 check.
 
 See [docs/resources.md](docs/resources.md) and [docs/adr/](docs/adr/).

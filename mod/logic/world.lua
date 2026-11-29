@@ -1,0 +1,347 @@
+-- The world graph: every region of every map as a node, every way between
+-- them as an edge with a requirement, every door as an open slot.
+--
+-- Fixed edges (always present, whatever the layout):
+--   walk        intra-map region edges (logic/regions.lua), tags mapped to
+--               requirements (SURF, CUT, obstacle requirements, ...)
+--   connection  map connections (the seamless edge between two outdoor maps)
+--   warp        fixed doors: kept vanilla (0xff, one-way, scripted, ...)
+--   elevator    an elevator car reaches every floor that has a door into it
+--   script      catalog script edges (S.S. Aqua, Magnet Train)
+--
+-- Door edges come from a layout (logic/shuffle.lua or the vanilla layout):
+-- door A paired with B means A's exit regions reach B's arrival regions and
+-- the other way round.
+--
+-- Everything is built in sorted order so the same inputs give the same ids.
+
+local req = ...
+if type(req) ~= "function" then req = require end
+local Regions = req("logic.regions")
+local Doors = req("logic.doors")
+
+local World = {}
+
+local SIDE = { north = "up", south = "down", west = "left", east = "right" }
+local SIDES = { "north", "south", "west", "east" }
+
+-- copy of a map def with some blocks replaced (catalog patches)
+local function patchedDef(def, patches)
+  local blocks = {}
+  for i, b in ipairs(def.blocks) do blocks[i] = b end
+  for _, p in ipairs(patches) do
+    local bx, by = math.floor(p.x / 2), math.floor(p.y / 2)
+    blocks[by * def.width + bx + 1] = p.block
+  end
+  local out = {}
+  for k, v in pairs(def) do out[k] = v end
+  out.blocks = blocks
+  return out
+end
+
+local function sortedKeys(t)
+  local out = {}
+  for k in pairs(t) do out[#out + 1] = k end
+  table.sort(out)
+  return out
+end
+
+function World.build(maps, tilesets, catalog)
+  local ids = Doors.sortedIds(maps)
+
+  -- catalog obstacles, object obstacles and patches, grouped by map
+  local obstacleReq = {}          -- id -> requirement
+  local obstaclesByMap = {}       -- map -> list of { x, y, id }
+  local patchesByMap = {}
+  local scriptedTiles = {}        -- map -> { [warpIndex] = reason }
+  local function addObstacle(map, x, y, id, r)
+    obstacleReq[id] = r
+    local list = obstaclesByMap[map] or {}
+    obstaclesByMap[map] = list
+    list[#list + 1] = { x = x, y = y, id = id }
+  end
+
+  for _, o in ipairs(catalog.obstacles or {}) do
+    local w, h = o.w or 1, o.h or 1
+    for dy = 0, h - 1 do
+      for dx = 0, w - 1 do addObstacle(o.map, o.x + dx, o.y + dy, o.id, o.req) end
+    end
+  end
+
+  -- rocks and boulders, read off the player's own object lists
+  local spriteRule = catalog.objectRules or {}
+  for _, mapId in ipairs(ids) do
+    for i, obj in ipairs(maps[mapId].objects or {}) do
+      local rule = spriteRule[obj.sprite]
+      if rule then
+        addObstacle(mapId, obj.x, obj.y, ("%s:%s@%d,%d"):format(rule.id, mapId, obj.x, obj.y), rule.req)
+      end
+    end
+  end
+
+  for _, p in ipairs(catalog.patches or {}) do
+    local list = patchesByMap[p.map] or {}
+    patchesByMap[p.map] = list
+    list[#list + 1] = p
+  end
+
+  -- regions per map; a patched map is built opened, with the patched cells
+  -- turned into obstacles so the opening carries its requirement
+  local info = {}
+  for _, mapId in ipairs(ids) do
+    local def = maps[mapId]
+    local tileset = tilesets[def.tileset]
+    local obstacles = obstaclesByMap[mapId] or {}
+    local patches = patchesByMap[mapId]
+    if patches then
+      -- geometry: "open" patches applied, and "close" patches with no req
+      -- (closed for good); each gated patch then compares against its other
+      -- state and turns the cells that differ into obstacles
+      local fixed = {}
+      for _, p in ipairs(patches) do
+        if p.mode == "open" or not p.req then fixed[#fixed + 1] = p end
+      end
+      local original = def
+      def = patchedDef(original, fixed)
+      local opened = Regions.build(def, tileset, nil)
+      local extra = {}
+      for k, o in ipairs(obstacles) do extra[k] = o end
+      for _, p in ipairs(patches) do
+        local bx, by = math.floor(p.x / 2) * 2, math.floor(p.y / 2) * 2
+        if p.req then
+          local id = "patch:" .. p.id
+          obstacleReq[id] = p.req
+          local other
+          if p.mode == "open" then
+            local idx = math.floor(p.y / 2) * original.width + math.floor(p.x / 2) + 1
+            other = patchedDef(def, { { x = p.x, y = p.y, block = original.blocks[idx] } })
+          else
+            other = patchedDef(def, { p })
+          end
+          local closed = Regions.build(other, tileset, nil)
+          for dy = 0, 1 do
+            for dx = 0, 1 do
+              local x, y = bx + dx, by + dy
+              local was, now = closed.classAt(x, y), opened.classAt(x, y)
+              if now and now ~= was then
+                extra[#extra + 1] = { x = x, y = y, id = id }
+              end
+            end
+          end
+        end
+        for wi, w in ipairs(def.warps or {}) do
+          if math.floor(w.x / 2) * 2 == bx and math.floor(w.y / 2) * 2 == by then
+            scriptedTiles[mapId] = scriptedTiles[mapId] or {}
+            scriptedTiles[mapId][wi] = p.id
+          end
+        end
+      end
+      obstacles = extra
+    end
+    local built = Regions.build(def, tileset, obstacles)
+    if built.hasIce then
+      -- on ice every object stops a slide, so objects are walls here
+      local solids = {}
+      for _, obj in ipairs(maps[mapId].objects or {}) do
+        if not spriteRule[obj.sprite] then solids[#solids + 1] = { x = obj.x, y = obj.y } end
+      end
+      built = Regions.build(def, tileset, obstacles, solids)
+    end
+    info[mapId] = built
+    info[mapId].def = def
+  end
+
+  -- doors, classified against the opened geometry
+  local doors = Doors.build(maps, tilesets, { info = info, scripted = scriptedTiles,
+    excludedMaps = catalog.excludedMaps, fixedDoors = catalog.fixedDoors })
+
+  -- nodes
+  local nodes, nodeOf = {}, {}
+  for _, mapId in ipairs(ids) do
+    nodeOf[mapId] = {}
+    for r, reg in ipairs(info[mapId].regions) do
+      nodes[#nodes + 1] = { map = mapId, region = r, kind = reg.kind, size = reg.size,
+        x = reg.x, y = reg.y, obstacle = reg.obstacle }
+      nodeOf[mapId][r] = #nodes
+    end
+  end
+
+  local edges = {}
+  local function tagReq(tag)
+    if tag == nil then return nil end
+    local id = tag:match("^obs:(.*)$")
+    if id then return obstacleReq[id] end
+    return tag
+  end
+  local function addEdge(a, b, r, kind, note)
+    edges[#edges + 1] = { from = a, to = b, req = r, kind = kind, note = note }
+  end
+
+  -- walk edges
+  for _, mapId in ipairs(ids) do
+    for _, e in ipairs(info[mapId].edges) do
+      addEdge(nodeOf[mapId][e.from], nodeOf[mapId][e.to], tagReq(e.tag), "walk")
+    end
+  end
+
+  -- connections
+  for _, mapId in ipairs(ids) do
+    local def = maps[mapId]
+    local here = info[mapId]
+    for _, side in ipairs(SIDES) do
+      local conn = def.connections and def.connections[side]
+      local dest = conn and conn.mapId and info[conn.mapId]
+      if dest then
+        local dir = SIDE[side]
+        local seen = {}
+        local off = (conn.offset or 0) * 2
+        for _, c in ipairs(here.borders[side]) do
+          local x, y
+          if dir == "up" then x, y = c.x - off, dest.height - 1
+          elseif dir == "down" then x, y = c.x - off, 0
+          elseif dir == "left" then x, y = dest.width - 1, c.y - off
+          else x, y = 0, c.y - off end
+          if x >= 0 and y >= 0 and x < dest.width and y < dest.height then
+            local cl = dest.classAt(x, y)
+            local r = dest.regionOf(x, y)
+            if cl and cl ~= "hole" and r then
+              local need
+              local water = cl == "water" or cl == "current" or cl == "fall" or cl == "whirl"
+              if water and not c.water then need = "SURF" end
+              if cl == "obs" or cl == "cut" then need = nil end
+              local a, b = nodeOf[mapId][c.region], nodeOf[conn.mapId][r]
+              local sk = a .. ">" .. b
+              if not seen[sk] then
+                seen[sk] = true
+                addEdge(a, b, need, "connection")
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  -- per-door exit and arrival nodes
+  local function exitNodesOf(mapId, tile)
+    local out = {}
+    local i = info[mapId]
+    for _, r in ipairs(i.exits[tile] or {}) do out[#out + 1] = nodeOf[mapId][r] end
+    return out, i.exitGate[tile] and tagReq("obs:" .. i.exitGate[tile]) or nil
+  end
+  local function arrivalNodesOf(mapId, tile)
+    local out = {}
+    local i = info[mapId]
+    if not i then return out end
+    for _, r in ipairs(i.arrivals[tile] or {}) do out[#out + 1] = nodeOf[mapId][r] end
+    return out
+  end
+  for _, d in ipairs(doors.list) do
+    local ex, gates, seen = {}, {}, {}
+    for _, t in ipairs(d.tiles) do
+      local list, gate = exitNodesOf(d.map, t)
+      for _, n in ipairs(list) do
+        local k = n .. ":" .. tostring(gate)
+        if not seen[k] then
+          seen[k] = true
+          ex[#ex + 1] = n
+          gates[#ex] = gate
+        end
+      end
+    end
+    d.exitNodes, d.exitReqs = ex, gates
+    d.arrivalNodes = arrivalNodesOf(d.map, d.arrivalWarp)
+  end
+
+  -- fixed warps (tile by tile: a fixed door keeps each tile's own target)
+  local elevators = {}
+  for _, e in ipairs(catalog.elevators or {}) do elevators[e] = true end
+  for _, d in ipairs(doors.list) do
+    if not d.pairable and not d.usesReturn then
+      for _, t in ipairs(d.tiles) do
+        local w = maps[d.map].warps[t]
+        local list, gate = exitNodesOf(d.map, t)
+        local arrive = arrivalNodesOf(w.destMap, w.destWarp)
+        for _, a in ipairs(list) do
+          for _, b in ipairs(arrive) do addEdge(a, b, gate, "warp", d.id) end
+        end
+      end
+    end
+  end
+  -- elevators: the car's 0xff door reaches every floor door that leads in
+  for _, d in ipairs(doors.list) do
+    if d.usesReturn and elevators[d.map] then
+      for _, floor in ipairs(doors.list) do
+        if floor.destMap == d.map and floor.map ~= d.map then
+          local list = exitNodesOf(d.map, d.tiles[1])
+          local arrive = arrivalNodesOf(floor.map, floor.arrivalWarp)
+          for _, a in ipairs(list) do
+            for _, b in ipairs(arrive) do addEdge(a, b, nil, "elevator", d.id .. ">" .. floor.map) end
+          end
+        end
+      end
+    end
+  end
+
+  local function nodesAt(map, x, y)
+    local out = {}
+    local i = info[map]
+    if not i then return out end
+    for _, r in ipairs(Regions.standingNear(i, x, y)) do out[#out + 1] = nodeOf[map][r] end
+    return out
+  end
+  World.nodesAt = nodesAt
+
+  -- script edges
+  for _, s in ipairs(catalog.scriptEdges or {}) do
+    local from = nodesAt(s.from.map, s.from.x, s.from.y)
+    local to = nodesAt(s.to.map, s.to.x, s.to.y)
+    for _, a in ipairs(from) do
+      for _, b in ipairs(to) do
+        addEdge(a, b, s.req, "script", s.id)
+        if s.twoWay then addEdge(b, a, s.req, "script", s.id) end
+      end
+    end
+  end
+
+  -- key areas
+  local keyAreas, problems = {}, {}
+  for _, k in ipairs(catalog.keyAreas or {}) do
+    local list
+    if k.anywhere then
+      list = {}
+      for _, n in pairs(nodeOf[k.map] or {}) do list[#list + 1] = n end
+      table.sort(list)
+    else
+      list = nodesAt(k.map, k.x, k.y)
+    end
+    if #list == 0 then problems[#problems + 1] = "key area " .. k.id .. " has no standing region" end
+    keyAreas[#keyAreas + 1] = { id = k.id, map = k.map, x = k.x, y = k.y, nodes = list,
+      req = k.req, grants = k.grants or {}, note = k.note, goal = k.id == catalog.goal }
+  end
+
+  local start = nodesAt(catalog.start.map, catalog.start.x, catalog.start.y)
+  if #start == 0 then problems[#problems + 1] = "start has no region" end
+
+  local derivedOrder = sortedKeys(catalog.derived or {})
+
+  return {
+    maps = maps, info = info, ids = ids,
+    nodes = nodes, nodeOf = nodeOf, edges = edges,
+    doors = doors, keyAreas = keyAreas, start = start,
+    derived = catalog.derived or {}, derivedOrder = derivedOrder,
+    obstacleReq = obstacleReq, problems = problems, catalog = catalog,
+    nodesAt = nodesAt,
+  }
+end
+
+-- The vanilla layout: each pairable door with its own vanilla partner.
+function World.vanillaLayout(world)
+  local layout = {}
+  for _, d in ipairs(world.doors.list) do
+    if d.pairable then layout[d.id] = d.partner.id end
+  end
+  return layout
+end
+
+return World

@@ -1,0 +1,80 @@
+-- Dev-only: generate a beatable seed and print its spoiler.
+--
+--   luajit tools/seed.lua [seed] [--doors] [--vanilla]
+--
+-- seed      input seed (default: from the clock). The printed derived seed
+--           reproduces the same layout as an input.
+-- --doors   also list every door pairing (door -> door, both ends)
+-- --vanilla check the unshuffled layout instead (the calibration run)
+
+local Cache = dofile((debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or ".") .. "/lib/cache.lua")
+Cache.setup()
+local Seed = require("logic.seed")
+local World = require("logic.world")
+local Logic = require("logic.logic")
+local Doors = require("logic.doors")
+
+local input, showDoors, vanilla
+for _, a in ipairs(arg) do
+  if a == "--doors" then showDoors = true
+  elseif a == "--vanilla" then vanilla = true
+  elseif tonumber(a) then input = tonumber(a)
+  else io.stderr:write("unknown argument " .. a .. "\n"); os.exit(2) end
+end
+input = input or (os.time() % 4294967296)
+
+local t0 = os.clock()
+local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"))
+for _, p in ipairs(world.problems) do print("catalog problem: " .. p) end
+local derived, layout, result
+if vanilla then
+  layout = World.vanillaLayout(world)
+  result = Logic.run(world, layout)
+else
+  local ok, a, b, c = pcall(Seed.beatable, world, input)
+  if not ok then io.stderr:write(tostring(a) .. "\n"); os.exit(1) end
+  derived, layout, result = a, b, c
+end
+local elapsed = os.clock() - t0
+
+local counts = Doors.counts(world.doors)
+print(("map_randomizer %s"):format(vanilla and "vanilla layout (calibration)" or "seed"))
+if not vanilla then
+  print(("  input seed   %d"):format(input))
+  print(("  derived seed %d  (attempt %d)"):format(derived, result.attempts))
+end
+print(("  beatable     %s%s"):format(tostring(result.beatable), result.reason and ("  -- " .. result.reason) or ""))
+print(("  doors        %d: %d pairable (%d pairs), %d fixed"):format(counts.total, counts.pairable, counts.pairable / 2, counts.fixed))
+local reasons = {}
+for k, v in pairs(counts.reasons) do reasons[#reasons + 1] = k .. " " .. v end
+table.sort(reasons)
+print("  fixed by     " .. table.concat(reasons, ", "))
+local nKey = 0
+for _ in pairs(result.firstSphere) do nKey = nKey + 1 end
+print(("  spheres      %d   key areas %d/%d   stranded regions %d   (%.2fs)"):format(#result.spheres, nKey,
+  #world.keyAreas, #Logic.stranded(world, result), elapsed))
+print()
+print("Spheres")
+for i, s in ipairs(result.spheres) do
+  print(("  %2d  %s"):format(i - 1, table.concat(s.keyAreas, ", ")))
+end
+print()
+print("Key areas")
+for _, k in ipairs(world.keyAreas) do
+  local s = result.firstSphere[k.id]
+  print(("  %-20s sphere %-3s %-34s grants %s"):format(k.id, s and tostring(s) or "-",
+    k.map .. (k.x and ("(" .. k.x .. "," .. k.y .. ")") or ""), table.concat(k.grants, " ")))
+end
+for _, m in ipairs(result.missing) do print("  MISSING " .. m.id .. ": " .. m.why) end
+if showDoors then
+  print()
+  print("Doors (door -> door; each pair is two-way)")
+  local seen = {}
+  for _, d in ipairs(world.doors.list) do
+    local b = layout[d.id]
+    if b and not seen[d.id] then
+      seen[d.id], seen[b] = true, true
+      print(("  %-44s <-> %s"):format(d.id, b))
+    end
+  end
+end

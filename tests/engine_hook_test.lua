@@ -1,0 +1,112 @@
+-- Optional integration test: load mod/ through gen1recomp's own headless
+-- Loader (sandbox, mod:read + load, options, the mods.loaded payload) with
+-- the real Crystal tables, then call the real warp.destination dispatch.
+--
+--   cd ~/source/repos/gen1recomp && luajit ~/source/repos/map_randomizer/tests/engine_hook_test.lua
+--
+-- It must run from the engine checkout (it requires engine modules; the mod
+-- itself never does). It is not an in-game run: World:takeWarp, setMap and
+-- the return-warp bookkeeping are not exercised. Skips if the engine or the
+-- cache is missing.
+
+local function here()
+  return (debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or ".")
+end
+local REPO = here() .. "/.."
+local Cache = dofile(REPO .. "/tools/lib/cache.lua")
+
+local engineOk = io.open("src/mods/Loader.lua", "r")
+if not engineOk then
+  print("[skip] engine_hook_test: run from the gen1recomp checkout")
+  os.exit(0)
+end
+engineOk:close()
+
+package.path = "./?.lua;./?/init.lua;" .. package.path
+love = love or require("tests.love_stub")
+local GameVersion = require("src.core.GameVersion")
+GameVersion.set("crystal")
+local FsIo = require("tests.fs_io")
+local Loader = require("src.mods.Loader")
+local Runtime = require("src.mods.Runtime")
+
+local ok, maps = pcall(Cache.load, "maps")
+if not ok then print("[skip] engine_hook_test: " .. tostring(maps)); os.exit(0) end
+local data = { gen2Maps = maps, gen2Tilesets = Cache.load("tilesets") }
+
+local failures = 0
+local function check(cond, msg)
+  if cond then print("ok   " .. msg) else failures = failures + 1; print("FAIL " .. msg) end
+end
+
+-- the engine's own filesystem view, listing only this mod (the engine
+-- checkout links mods/map_randomizer -> this repo's mod/)
+local inner = FsIo.new(".")
+if not inner.getInfo("mods/map_randomizer/manifest.json") then
+  print("[skip] engine_hook_test: mods/map_randomizer is not linked into the engine checkout")
+  os.exit(0)
+end
+local fs = setmetatable({}, { __index = inner })
+function fs.getDirectoryItems(path)
+  if path == "mods" then return { "map_randomizer" } end
+  return inner.getDirectoryItems(path)
+end
+function fs.write() return true end
+
+local SEED = 12345
+local loader = Loader.new({ generation = 2, fs = fs })
+local okLoad, err = pcall(loader.load, loader, data)
+check(okLoad, "loader:load ran (" .. tostring(err) .. ")")
+for _, e in ipairs(loader.errors or {}) do check(false, "loader error: " .. tostring(e)) end
+local mod = loader.mods.map_randomizer
+check(mod and mod.state == "loaded", "map_randomizer reached the loaded state (" .. tostring(mod and mod.state) .. ")")
+
+local exports = loader.exports.map_randomizer
+check(type(exports) == "table", "mod.exports published")
+check(exports and exports.dataSource == "mods.loaded", "the world was built from the mods.loaded payload (" .. tostring(exports and exports.dataSource) .. ")")
+-- load() reads options.lua itself, so the seed option is set afterwards; the
+-- hook notices the change and rebuilds the layout on the next warp
+loader.modOptions.map_randomizer = { seed = SEED }
+local function warped(m, x, y) return m, x, y end
+local first = maps.ROUTE_30.warps[1]
+Runtime.call("warp.destination", warped, first.destMap, 0, 0, { warp = first, maps = maps, data = data })
+check(exports and exports.status == "ready", "exports.status is ready after mods.loaded (" .. tostring(exports and exports.status) .. ")")
+check(exports and exports.inputSeed == SEED, "exports.inputSeed is the option seed")
+check(exports and type(exports.seed) == "number", "exports.seed is the derived seed")
+
+-- the same layout offline
+package.path = REPO .. "/mod/?.lua;" .. package.path
+local Seed = require("logic.seed")
+local world = Seed.world(maps, data.gen2Tilesets)
+local derived, layout = Seed.beatable(world, SEED)
+check(exports and exports.seed == derived, ("offline and in-mod derived seeds agree (%s vs %s)"):format(tostring(derived), tostring(exports and exports.seed)))
+local same = true
+for a, b in pairs(layout) do if exports.layout[a] ~= b then same = false end end
+check(same, "offline and in-mod layouts agree door for door")
+
+-- fire the real hook dispatch for the first pairable door
+local door
+for _, d in ipairs(world.doors.list) do if d.pairable then door = d; break end end
+local from = maps[door.map].warps[door.tiles[1]]
+local target = world.doors.byId[layout[door.id]]
+local m, x, y = Runtime.call("warp.destination", warped, from.destMap, maps[from.destMap].warps[from.destWarp].x,
+  maps[from.destMap].warps[from.destWarp].y, { warp = from, maps = maps, data = data, destWarp = from.destWarp })
+check(m == target.map and x == target.arrivalX and y == target.arrivalY,
+  ("%s reroutes to %s (%d,%d), got %s (%s,%s)"):format(door.id, target.map, target.arrivalX, target.arrivalY,
+    tostring(m), tostring(x), tostring(y)))
+
+-- and back: the partner door leads to this door's arrival tile
+local back = maps[target.map].warps[target.tiles[1]]
+local m2, x2, y2 = Runtime.call("warp.destination", warped, back.destMap, 0, 0, { warp = back, maps = maps, data = data })
+check(m2 == door.map and x2 == door.arrivalX and y2 == door.arrivalY,
+  ("%s leads back to %s (%d,%d), got %s (%s,%s)"):format(target.id, door.map, door.arrivalX, door.arrivalY,
+    tostring(m2), tostring(x2), tostring(y2)))
+
+-- a fixed door passes through untouched
+local pc = maps.VIOLET_POKECENTER_1F.warps[3] -- stairs to Pokecenter 2F (return map)
+local m3, x3, y3 = Runtime.call("warp.destination", warped, pc.destMap, 1, 2, { warp = pc, maps = maps, data = data })
+check(m3 == pc.destMap and x3 == 1 and y3 == 2, "a fixed door (Pokemon Center 2F stairs) is left vanilla")
+
+if Loader.endSession then pcall(Loader.endSession) end
+print(failures == 0 and "engine_hook_test: all passed" or ("engine_hook_test: " .. failures .. " failed"))
+os.exit(failures == 0 and 0 or 1)

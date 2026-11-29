@@ -4,3 +4,6 @@ baseroms/
 
 # Player-supplied ROMs (never committed; dot-dir so modkit pack skips it)
 .roms/
+
+# CLI output (tools/proof.lua)
+out/

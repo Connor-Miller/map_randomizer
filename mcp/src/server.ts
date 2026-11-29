@@ -1,0 +1,275 @@
+// The MCP tools an AI player uses to see and drive the real game.
+
+import { readFile } from "node:fs/promises";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { BridgeClient, BridgeError } from "./bridge.ts";
+import { DEFAULT_PORT, GameProcess, type LaunchOptions } from "./game.ts";
+
+const BUTTON = z.enum(["a", "b", "start", "select", "up", "down", "left", "right"]);
+const CHECKPOINT = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).describe("1-64 characters of A-Z a-z 0-9 _ -");
+
+/** One game at a time: the one we launched, or a bridge someone started by hand. */
+export class Session {
+  game: GameProcess | undefined;
+  private bridge: BridgeClient | undefined;
+  port = DEFAULT_PORT;
+
+  async client(): Promise<BridgeClient> {
+    if (this.bridge && !this.bridge.isClosed) return this.bridge;
+    try {
+      this.bridge = await BridgeClient.connect(this.port, "127.0.0.1", 1500);
+      return this.bridge;
+    } catch {
+      throw new BridgeError("no_game",
+        `no game is running on port ${this.port}. Call launch_game first.`);
+    }
+  }
+
+  async request<T = Record<string, unknown>>(cmd: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+    const c = await this.client();
+    return c.request<T>(cmd, args, timeoutMs);
+  }
+
+  async launch(opts: LaunchOptions): Promise<Record<string, unknown>> {
+    if (this.game?.running) {
+      throw new BridgeError("already_running", `a game is already running (pid ${this.game.child.pid}); call stop_game first`);
+    }
+    this.port = opts.port ?? DEFAULT_PORT;
+    const { game, client } = await GameProcess.launch(opts);
+    this.game = game;
+    this.bridge = client;
+    const state = await client.request("state", {}, 30_000);
+    return { pid: game.child.pid, port: this.port, state };
+  }
+
+  async stop(): Promise<Record<string, unknown>> {
+    let quitAck = false;
+    try {
+      const c = await this.client();
+      await c.request("quit", {}, 5000);
+      quitAck = true;
+    } catch {
+      // nothing listening, or it hung; the kill below covers ours
+    }
+    this.bridge?.close();
+    this.bridge = undefined;
+    const game = this.game;
+    this.game = undefined;
+    if (!game) return { stopped: quitAck, note: quitAck ? "asked a bridge we did not launch to quit" : "no game was running" };
+    await Promise.race([game.exited, new Promise((r) => setTimeout(r, 10_000))]);
+    const graceful = !game.running;
+    if (!graceful) await game.kill();
+    return { stopped: !game.running, graceful, exit_code: game.exitCode, signal: game.exitSignal };
+  }
+
+  /** Called when the MCP server itself is going away. */
+  async shutdown(): Promise<void> {
+    if (this.game?.running) await this.stop();
+  }
+}
+
+function ok(value: unknown): CallToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(value) }] };
+}
+
+function fail(err: unknown): CallToolResult {
+  const message = err instanceof BridgeError ? `${err.code}: ${err.message}`
+    : err instanceof Error ? err.message : String(err);
+  return { isError: true, content: [{ type: "text", text: message }] };
+}
+
+async function guard(fn: () => Promise<CallToolResult>): Promise<CallToolResult> {
+  try {
+    return await fn();
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+// Rough wall-clock allowance for a command that runs `frames` game frames.
+const framesTimeout = (frames: number) => 30_000 + Math.ceil(frames / 60) * 1000 * 2;
+
+export function createServer(session = new Session()): McpServer {
+  const server = new McpServer(
+    { name: "map-randomizer", version: "0.1.0" },
+    {
+      instructions: [
+        "Play Pokémon Crystal (gen1recomp, with the map_randomizer mod) through these tools.",
+        "Start with launch_game, then get_state. Coordinates are map cells: x grows right, y grows down, (0,0) is the map's top-left.",
+        "Movement: walk_to plans a path inside the current map and walks it; it stops if a script, text box or battle takes over.",
+        "Doors, stairs and cave mouths are listed in get_state.warps; walk_to a warp's (x, y) to go through it. Exit mats inside buildings fire only when you stand on the mat and press toward the edge (hold the direction): walk_to onto the mat, then press down.",
+        "Text: when get_state.dialogue is set, call advance_dialogue; answer YES/NO and menus with press.",
+        "The game runs at 60 frames per second of game time and keeps running between calls.",
+        "Save a checkpoint before anything risky and checkpoint_load to retry.",
+      ].join(" "),
+    },
+  );
+
+  server.registerTool("launch_game", {
+    title: "Launch the game",
+    description:
+      "Start the real game with the bridge and wait until it answers. Under the bridge Crystal skips the title " +
+      "screen and drops you into a NEW game in the player's bedroom (PLAYERS_HOUSE_2F). Returns the first state. " +
+      "Only one game runs at a time; call stop_game before launching another.",
+    inputSchema: {
+      version: z.enum(["crystal", "gold", "silver"]).optional().describe("Which game. Default crystal."),
+      identity: z.string().optional().describe("LOVE save identity that holds the imported ROM cache. Default crystal-dev."),
+      port: z.number().int().min(1024).max(65535).optional().describe(`Bridge TCP port. Default ${DEFAULT_PORT}.`),
+      speed: z.number().int().min(1).max(200).optional()
+        .describe("Game updates per rendered frame. 1 is real time; 4 is a good default for play; snaps to 1,2,3,4,10,20,30,50,75,100,200. Default 4."),
+      background: z.boolean().optional().describe("true (default): hidden window and muted audio. false: a visible window a human can watch."),
+      seed: z.number().int().min(0).optional().describe("Preset the randomizer's seed option before boot (0 = random). Omit to keep the stored value."),
+      mods: z.enum(["on", "off", "keep"]).optional().describe("on (default): map_randomizer enabled; off: vanilla game; keep: leave as stored."),
+    },
+  }, (args) => guard(async () => ok(await session.launch({ ...args, speed: args.speed ?? 4 }))));
+
+  server.registerTool("stop_game", {
+    title: "Stop the game",
+    description: "Ask the game to quit and wait for it to exit (killing it if it hangs). Unsaved progress is lost; use checkpoint_save first if you want to come back.",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.stop())));
+
+  server.registerTool("get_state", {
+    title: "Read the game state",
+    description:
+      "Everything visible about the game right now: map_id, x, y, facing, party (species, level, HP, status, moves with PP), " +
+      "bag, badges, money, the current map's warps (door/stair cells and where they lead in the unrandomized game), " +
+      "dialogue (the text box lines on screen, and choice labels/cursor when a YES/NO box is up), battle (phase, message, " +
+      "your active mon and the enemy), screen (the name and cursor of any open menu), busy (true when a script, text, " +
+      "menu or battle owns the controls), and seed (the randomizer seed, or null if the mod has not published one).",
+    inputSchema: {
+      flags: z.array(z.string()).optional()
+        .describe("Event/engine flag names to read, e.g. EVENT_GOT_A_POKEMON_FROM_ELM. A trailing * matches a prefix (EVENT_GOT_*)."),
+      seed_detail: z.boolean().optional().describe("Include the randomizer's full summary and warp layout (large)."),
+    },
+  }, (args) => guard(async () => ok(await session.request("state", args, 30_000))));
+
+  server.registerTool("get_flags", {
+    title: "Read event flags",
+    description:
+      "Read story/event flags by name (EVENT_* or ENGINE_*). A trailing * matches every flag with that prefix. " +
+      "Returns values (name -> true/false) and unknown (names the game does not have).",
+    inputSchema: {
+      names: z.array(z.string()).min(1).describe("Flag names, e.g. [\"EVENT_BEAT_FALKNER\", \"ENGINE_ZEPHYRBADGE\", \"EVENT_GOT_*\"]."),
+    },
+  }, (args) => guard(async () => ok(await session.request("flags", { names: args.names }, 30_000))));
+
+  server.registerTool("press", {
+    title: "Press buttons",
+    description:
+      "Press one or more Game Boy buttons in order: a, b, start, select, up, down, left, right. Each press holds the " +
+      "button for hold_frames then releases it and waits wait_frames. A direction you are not facing only turns you; " +
+      "pressing it again steps one cell. Use this for menus, YES/NO boxes and talking (face someone and press a). " +
+      "Returns a brief state (map, x, y, facing, busy, dialogue lines, choice, in_battle).",
+    inputSchema: {
+      buttons: z.array(BUTTON).min(1).max(64).describe("Buttons to press, in order."),
+      hold_frames: z.number().int().min(1).max(600).optional().describe("Frames to hold each button. Default 2."),
+      wait_frames: z.number().int().min(0).max(600).optional().describe("Frames to wait after each release. Default 8."),
+    },
+  }, (args) => guard(async () => {
+    const frames = (args.hold_frames ?? 2) + (args.wait_frames ?? 8);
+    return ok(await session.request("press",
+      { buttons: args.buttons, frames: args.hold_frames ?? 2, wait: args.wait_frames ?? 8 },
+      framesTimeout(frames * args.buttons.length)));
+  }));
+
+  server.registerTool("step", {
+    title: "Let frames pass",
+    description: "Run the game for N frames (60 per second) without pressing anything, then return a brief state. Use it to wait for an animation or a script to finish.",
+    inputSchema: {
+      frames: z.number().int().min(0).max(36000).describe("Frames to run."),
+    },
+  }, (args) => guard(async () => ok(await session.request("step", { frames: args.frames }, framesTimeout(args.frames)))));
+
+  server.registerTool("walk_to", {
+    title: "Walk to a cell",
+    description:
+      "Walk to (x, y) on the CURRENT map by pathfinding around walls, NPCs and ledges (on foot; no Surf). " +
+      "Results: ok=true with reason arrived; warped (the target was a door/stair and you went through: read the new map); " +
+      "facing_goal (the target cell is occupied, e.g. an NPC or sign: you stand next to it facing it, so press a to talk). " +
+      "ok=false with reason interrupted (a script, text box or battle took over: see busy_reason, then advance_dialogue), " +
+      "no_path (unreachable on foot; 'around' describes your neighbouring cells), blocked (the same step kept failing; see blocker), " +
+      "map_changed (you left the map some other way) or timeout.",
+    inputSchema: {
+      x: z.number().int().describe("Target cell x on the current map."),
+      y: z.number().int().describe("Target cell y on the current map."),
+      max_frames: z.number().int().min(1).max(36000).optional().describe("Give up after this many frames. Default 3000."),
+    },
+  }, (args) => guard(async () => {
+    const budget = args.max_frames ?? 3000;
+    return ok(await session.request("walk_to", { x: args.x, y: args.y, max_frames: budget }, framesTimeout(budget + 600)));
+  }));
+
+  server.registerTool("debug_teleport", {
+    title: "Debug: teleport",
+    description:
+      "DEV/TEST ONLY: jump to (x, y) on map id `map` without going through a door. It bypasses the randomizer's warp hook, " +
+      "so it never counts as progress or proof; use it only to set up a test next to a door. Returns a brief state.",
+    inputSchema: {
+      map: z.string().describe("Map id, e.g. AZALEA_TOWN."),
+      x: z.number().int().min(0).describe("Cell x."),
+      y: z.number().int().min(0).describe("Cell y."),
+      facing: z.enum(["up", "down", "left", "right"]).optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("debug_teleport", { map: args.map, x: args.x, y: args.y, facing: args.facing }, framesTimeout(1200)))));
+
+  server.registerTool("advance_dialogue", {
+    title: "Advance dialogue",
+    description:
+      "Read through the open text box: presses A whenever a page is waiting and holds A while text types. Stops at a " +
+      "YES/NO or other choice (reason choice; answer with press), a battle (battle), a menu or other screen (screen), " +
+      "or when the conversation is over (done). Returns every page of text it saw, in order.",
+    inputSchema: {
+      max_presses: z.number().int().min(1).max(500).optional().describe("Stop after this many A presses. Default 40."),
+    },
+  }, (args) => guard(async () => ok(await session.request("advance_dialogue",
+    { max_presses: args.max_presses ?? 40 }, framesTimeout(3000)))));
+
+  server.registerTool("screenshot", {
+    title: "Take a screenshot",
+    description: "Capture the game window as a PNG. Returns the image and the file path.",
+    inputSchema: {},
+  }, () => guard(async () => {
+    const r = await session.request<{ path: string } & Record<string, unknown>>("screenshot", {}, 30_000);
+    const data = await readFile(r.path);
+    return {
+      content: [
+        { type: "image", data: data.toString("base64"), mimeType: "image/png" },
+        { type: "text", text: JSON.stringify(r) },
+      ],
+    };
+  }));
+
+  server.registerTool("checkpoint_save", {
+    title: "Save a checkpoint",
+    description:
+      "Save the whole game (position, party, bag, flags, randomizer state) under a name. Refused while a script, text box " +
+      "or battle is running, because those are not part of a save; pass force=true to save anyway (they are lost on load).",
+    inputSchema: {
+      name: CHECKPOINT,
+      force: z.boolean().optional().describe("Save even while busy."),
+    },
+  }, (args) => guard(async () => ok(await session.request("checkpoint_save", args, 30_000))));
+
+  server.registerTool("checkpoint_load", {
+    title: "Load a checkpoint",
+    description: "Restore a checkpoint saved earlier (in this or a previous session) and return the brief state once the map is up. This is CONTINUE on that save.",
+    inputSchema: { name: CHECKPOINT },
+  }, (args) => guard(async () => ok(await session.request("checkpoint_load", args, 60_000))));
+
+  server.registerTool("list_checkpoints", {
+    title: "List checkpoints",
+    description: "Names of the saved checkpoints for this save identity.",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.request("checkpoints", {}, 10_000))));
+
+  server.registerTool("set_speed", {
+    title: "Set game speed",
+    description: "Game updates per rendered frame (1 = real time). Snaps to 1,2,3,4,10,20,30,50,75,100,200. Faster makes waits and walks take less wall time; game logic is the same.",
+    inputSchema: { speed: z.number().int().min(1).max(200) },
+  }, (args) => guard(async () => ok(await session.request("set_speed", args, 10_000))));
+
+  return server;
+}
