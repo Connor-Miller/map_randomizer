@@ -281,6 +281,43 @@ function Scaling.staticLevel(species, k)
   return clamp(lv, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
 end
 
+-- The level cap (ADR 0012): the scaled ace of the next required opponent.
+-- `badges` is the badge count k; `league` is how far the league stands:
+--   0..4  Elite Four members beaten in the current run (their
+--         EVENT_BEAT_ELITE_4_* flags, which Indigo Plateau's Center clears)
+--   5     the league is done (Champion Lance beaten at least once)
+--   6     Red is beaten (full scope)
+-- `scope` is "full" (default) or "johto". The next required opponent, in
+-- this order:
+--   1. a gym, while k < 8: the nth-gym ace for k + 1 (GYM_ACES[k + 1]);
+--   2. the league, until it is done: the next member (Will, Koga, Bruno,
+--      Karen, then Lance), at trainerAce(member, k);
+--   3. full scope only: a gym, while k < 16 (GYM_ACES[k + 1]);
+--   4. full scope only: Red, until beaten (trainerAce("RED", k)).
+-- Once the league is done the cap never drops below Lance's ace at k, so
+-- beating him never lowers it. Returns cap, label; nil when nothing is next
+-- (johto after Lance, full after Red).
+Scaling.LEAGUE_ORDER = { "WILL", "KOGA", "BRUNO", "KAREN", "CHAMPION" }
+local LEAGUE_LABEL = { WILL = "Will", KOGA = "Koga", BRUNO = "Bruno", KAREN = "Karen", CHAMPION = "Lance" }
+
+function Scaling.levelCap(k, league, scope)
+  k = badgeIndex(k)
+  league = math.max(0, math.min(6, math.floor(tonumber(league) or 0)))
+  scope = scope or "full"
+  local floor = league >= 5 and Scaling.trainerAce("CHAMPION", k) or 0
+  local function capped(level, label) return math.max(level, floor), label end
+  if k < 8 then return capped(Scaling.GYM_ACES[k + 1], "gym " .. (k + 1)) end
+  if league < 5 then
+    local member = Scaling.LEAGUE_ORDER[league + 1]
+    return capped((Scaling.trainerAce(member, k)), LEAGUE_LABEL[member])
+  end
+  if scope ~= "johto" then
+    if k < 16 then return capped(Scaling.GYM_ACES[k + 1], "gym " .. (k + 1)) end
+    if league < 6 then return capped((Scaling.trainerAce("RED", k)), "Red") end
+  end
+  return nil
+end
+
 -- Deterministic previews (see the header):
 --   Scaling.preview("trainer", classId, party, badges, pokemon)
 --   Scaling.preview("wild", nil, rows, badges, pokemon)

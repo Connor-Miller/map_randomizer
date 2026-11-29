@@ -11,6 +11,9 @@ status=0
 echo "== logic_test"
 luajit "$here/logic_test.lua" || status=1
 
+echo "== markers_test"
+luajit "$here/markers_test.lua" || status=1
+
 echo "== engine_hook_test"
 if [ -f "$engine/src/mods/Loader.lua" ]; then
   (cd "$engine" && luajit "$here/engine_hook_test.lua") || status=1

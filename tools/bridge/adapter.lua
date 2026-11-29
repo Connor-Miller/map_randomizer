@@ -1713,13 +1713,17 @@ function A.levelCap(g)
     cap = ok and v or nil
   end
   cap = tonumber(cap)
-  if not cap then return nil end
   local on = e.levelCapOn
   if type(on) == "function" then
     local ok, v = pcall(on, g)
     on = ok and v or nil
   end
-  if on == nil then on = true end
+  -- levelCapOn is reported on its own: the mod publishes levelCap = nil
+  -- while the cap is off, and `false` must not read as "no mod".
+  if on == nil then
+    if not cap then return nil, nil end
+    on = true
+  end
   return cap, on == true
 end
 

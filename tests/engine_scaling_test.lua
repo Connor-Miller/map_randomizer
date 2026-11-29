@@ -152,8 +152,98 @@ end
 check(gateStep(7) == false, "Route 43 Gate: no step-in from the bottom warps (it would leave the map)")
 check(gateStep(0) == true, "Route 43 Gate: the step-in still runs from the top warps")
 
+-- level cap and candies (ADR 0012), at 0 badges: next required opponent is
+-- the first gym, ace Lv 9
+local ItemEffects = require("src.core.gen2.ItemEffects")
+check(exports.superCandy == "key item", "SUPER CANDY registered as a key item (" .. tostring(exports.superCandy) .. ")")
+local candyDef = data.items and data.items.SUPER_RARE_CANDY
+check(candyDef and candyDef.pocket == "KEY_ITEM" and candyDef.canToss == false,
+  "SUPER CANDY sits in the Key Items pocket and cannot be tossed")
+loader.modOptions.map_randomizer = { level_cap = "on" }
+local function expGain(mon, amount)
+  return Runtime.call("exp.gain", function() return amount end, { defeatedDef = data.pokemon.PIDGEY, level = 5,
+    isTrainer = false, participants = 1, traded = false, mon = mon, halved = false, luckyEgg = false })
+end
+local capped = Mon.new(data, "CYNDAQUIL", 9, {})
+check(expGain(capped, 500) == 0, "at the cap (Lv 9): 0 EXP")
+check(exports.levelCap == 9 and exports.levelCapOn == true, "exports.levelCap is 9 at 0 badges, levelCapOn true")
+local below = Mon.new(data, "CYNDAQUIL", 7, {})
+local room = Mon.experienceForLevel(Mon.growthFor(data, data.pokemon.CYNDAQUIL.growthRate), 9) - below.experience
+local got = expGain(below, 100000)
+check(got == room, ("below the cap: EXP stops at Lv 9 (%s of %d)"):format(tostring(got), room))
+local over = Mon.new(data, "CYNDAQUIL", 15, {})
+check(expGain(over, 500) == 0 and over.level == 15, "above the cap: keeps Lv 15, gains nothing")
+-- RARE CANDY: refused at the cap, a normal level below it
+local fakeGame = { save = { party = {} }, tails = {} }
+function fakeGame:afterRareCandy(mon, result, onDone)
+  self.tails[#self.tails + 1] = { mon = mon, learned = result.learned, level = mon.level }
+  if onDone then onDone() end
+end
+local r1 = ItemEffects.useOnMon("RARE_CANDY", capped, data, { game = fakeGame })
+check(r1.used == false and capped.level == 9, "RARE CANDY at the cap: refused, candy kept (" .. tostring(r1.text) .. ")")
+local r2 = ItemEffects.useOnMon("RARE_CANDY", below, data, { game = fakeGame })
+Runtime.emit("screen.popped", { state = { screenId = "Gen2PartyMenu" } })
+check(r2.used == true and below.level == 8 and #fakeGame.tails == 1, "RARE CANDY below the cap: Lv 7 -> 8, then the engine's learn/evolve tail")
+-- SUPER CANDY: the party goes to the cap, one level at a time
+local a, b = Mon.new(data, "CYNDAQUIL", 5, {}), Mon.new(data, "PIDGEY", 3, {})
+fakeGame.save.party, fakeGame.tails = { a, b, over }, {}
+local r3 = ItemEffects.useWithoutTarget("SUPER_RARE_CANDY", data, { game = fakeGame })
+Runtime.emit("screen.popped", { state = { screenId = "TextBox" } })
+check(r3.used and r3.keep and a.level == 9 and b.level == 9 and over.level == 15,
+  ("SUPER CANDY: Lv 5 and Lv 3 rise to the cap 9, Lv 15 untouched, item kept (%s %s %s)"):format(a.level, b.level, over.level))
+check(#fakeGame.tails == (9 - 5) + (9 - 3), "one engine level-up tail per level (" .. #fakeGame.tails .. ")")
+local learnedTackle = false
+for _, t in ipairs(fakeGame.tails) do for _, m in ipairs(t.learned or {}) do if m == "SMOKESCREEN" then learnedTackle = t.level end end end
+check(learnedTackle == 6, "Cyndaquil is offered Smokescreen at Lv 6 on the way (" .. tostring(learnedTackle) .. ")")
+check(a.experience == Mon.experienceForLevel(Mon.growthFor(data, data.pokemon.CYNDAQUIL.growthRate), 9)
+  and a.maxHp == Mon.stats(data.pokemon.CYNDAQUIL.baseStats, a.dvs, 9, a.statExp).hp,
+  "the levels match the engine's own experience curve and stat formula")
+-- an evolution on the way puts a new record in the slot (EvolutionAnim
+-- writes party[index]); the next levels must follow it, and no other slot
+-- may change (a fake evolution at Lv 6 here)
+local first, pidgey = Mon.new(data, "CYNDAQUIL", 15, {}), Mon.new(data, "PIDGEY", 4, {})
+local evoGame = { save = { party = { first, pidgey } } }
+function evoGame:afterRareCandy(mon, _, onDone)
+  if mon.species == "PIDGEY" and mon.level >= 6 then
+    for i, m in ipairs(self.save.party) do
+      if m == mon then
+        local evolved = {}
+        for k, v in pairs(mon) do evolved[k] = v end
+        evolved.species = "PIDGEOTTO"
+        self.save.party[i] = evolved
+      end
+    end
+  end
+  if onDone then onDone() end
+end
+ItemEffects.useWithoutTarget("SUPER_RARE_CANDY", data, { game = evoGame })
+Runtime.emit("screen.popped", { state = { screenId = "TextBox" } })
+local p1, p2 = evoGame.save.party[1], evoGame.save.party[2]
+check(p1 == first and p1.species == "CYNDAQUIL" and p1.level == 15 and p2.species == "PIDGEOTTO" and p2.level == 9,
+  ("an evolution mid-way: the evolved record keeps rising, slot 1 untouched (%s %s, %s %s)"):format(p1.species, p1.level,
+    p2.species, p2.level))
+local r4 = ItemEffects.useWithoutTarget("SUPER_RARE_CANDY", data, { game = fakeGame })
+check(r4.used and r4.keep and tostring(r4.text):find("already"), "SUPER CANDY again: the team is already there (" .. tostring(r4.text) .. ")")
+-- delivery: once into a scaling save
+local candySave = { inventory = {} }
+Runtime.emit("save.created", { save = candySave })
+Runtime.emit("save.loaded", { save = candySave })
+check(candySave.inventory.SUPER_RARE_CANDY == 1, "a new save gets one SUPER CANDY, and a load does not add a second")
+
 -- off: vanilla levels
 loader.modOptions.map_randomizer = { scaling = "off" }
+local offSave = { inventory = {} }
+Runtime.emit("save.created", { save = offSave })
+check(offSave.inventory.SUPER_RARE_CANDY == nil, "scaling off: no SUPER CANDY is handed out")
+local r5 = ItemEffects.useWithoutTarget("SUPER_RARE_CANDY", data, { game = fakeGame })
+check(tostring(r5.text):find("SCALING"), "scaling off: SUPER CANDY says it does nothing (" .. tostring(r5.text) .. ")")
+local offMon = Mon.new(data, "CYNDAQUIL", 30, {})
+check(expGain(offMon, 500) == 500, "scaling off: no level cap on EXP")
+local r6 = ItemEffects.useOnMon("RARE_CANDY", offMon, data, { game = fakeGame })
+check(r6.used and offMon.level == 31, "scaling off: RARE CANDY works as vanilla")
+-- the save.created events above wrote into this loader's one mod save; the
+-- whiteout checks below start from a clean one
+loader.modSave.map_randomizer = {}
 local offFought = runStatic("SUICUNE", 40)
 check(offFought and offFought.level == 40, "scaling off leaves the static Suicune at 40")
 local vanilla = Runtime.call("trainer.party", function(_, _, p) return p end, "PSYCHIC_T", "NATHAN", nathan())

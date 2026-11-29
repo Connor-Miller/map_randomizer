@@ -97,6 +97,20 @@ C.objectRules = {
   SPRITE_BOULDER = { id = "boulder", req = "STRENGTH", movement = 0x19 },
 }
 
+-- Object movements that never leave their cell (constants/
+-- map_object_constants.asm SPRITEMOVEDATA_*): STILL, SPINRANDOM_SLOW/FAST,
+-- STANDING_DOWN/UP/LEFT/RIGHT, BIGDOLLSYM, POKEMON, SUDOWOODO, the two
+-- spins and BIGDOLLASYM/BIGDOLL. A person with one of these is a wall in the
+-- logic (logic/world.lua), unless an obstacle gates the cell or npcLeaves
+-- lists it. Item balls (OBJECTTYPE_ITEMBALL) are not walls: picking one up
+-- clears its cell.
+C.standingMovements = {}
+for _, m in ipairs({ 0x01, 0x03, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x15, 0x16, 0x17, 0x1e, 0x1f, 0x20, 0x21 }) do
+  C.standingMovements[m] = true
+end
+-- People with a standing movement who leave by script (map -> { ["x,y"] = why })
+C.npcLeaves = {}
+
 -- Maps kept out of the shuffle pool (their doors stay vanilla).
 C.excludedMaps = {
   -- The start stays vanilla (ADR 0005): the player's house, Elm's lab and

@@ -48,6 +48,17 @@ or an obstacle id. Ledge drops and currents are free one-way edges. Entering
 *and* leaving an obstacle cell need its requirement, so a player who arrives
 behind a guard (a staircase whose forced step lands on him) cannot walk past.
 
+A person who never moves away is a wall on every map: a standing movement
+(`catalog.standingMovements`: STILL, STANDING_*, SPINRANDOM_*, POKEMON,
+BIGDOLL...), no event flag (always shown), and not an item ball. Exceptions
+are a catalog obstacle on the cell, or `catalog.npcLeaves`. People with a flag
+come and go with the story and stay passable. The Route 32 Cooltrainer at
+(19,8) is one such wall, so going south past him is the coord event at (18,8),
+which waits for the Togepi egg. The single-NPC chokepoints this closes are
+real: Battle Tower and link-room receptionists, Ecruteak Gym's sage and granny in front of
+its pits, Lavender Radio Tower and Silph Co. guards on their stairs, and the
+Fast Ship's sailor.
+
 On maps with ice, every object is a wall: trainers and Pryce stop a slide.
 `catalog.iceStoppers` are the exception (Ice Path B2F's boulders, there only
 once pushed down from B1F). A slide that meets one branches into "stops in
@@ -155,6 +166,9 @@ The Johto pool is 468 doors (234 pairs). The Johto vanilla run reaches Lance in
 sphere 14 with 0 strandings.
 
 ## Levels
+
+The level cap (`Scaling.levelCap`, ADR 0012) is the scaled ace of the next
+required opponent. It is in-game only and never touches the logic.
 
 The logic is access-only: it never asks whether a battle is winnable. Level
 scaling (`scaling.lua`, ADR 0008) makes any order the doors allow playable by

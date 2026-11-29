@@ -10,9 +10,12 @@ Mod options:
 
 - **SEED**: 0 = random.
 - **SCOPE**: `FULL GAME` (goal Red) or `JOHTO` (goal Champion Lance; Kanto and everything after the league stay vanilla).
-- **LEVEL SCALING**: `ON` (default) or `OFF`. Wild and trainer levels follow the badges you hold, so any order is playable. It's read at every battle, so it can be switched mid-run.
+- **LEVEL SCALING**: `ON` (default) or `OFF`. Wild, trainer, static and league levels follow the badges you hold, so any order is playable. It's read at every battle, so it can be switched mid-run. `OFF` gives vanilla levels everywhere.
+- **LEVEL CAP**: `OFF` (default) or `ON`, only with scaling on. No Pokémon gains EXP past the next required opponent's ace (the next gym, then each Elite Four member and Lance, then in the full game the Kanto gyms and Red), and a Rare Candy refuses at the cap (ADR 0012).
+- **SUPER CANDY**: a reusable key item placed in the Key Items pocket of any save with scaling on. It raises every party Pokémon below the cap, or below the next opponent's ace with the cap off, one level at a time through the game's own move-learning and evolution.
+- **NPC MARKERS**: `ON` (default) or `OFF`. A small bubble over everyone on the map who still has something for you: red `!` unbeaten trainer or static battle, amber `!` story NPC, blue trade, green `+` gift, yellow diamond item ball. It goes away once that's done (ADR 0013).
 
-A save keeps the seed and scope it started with, so changing them takes a new game. The mod builds the layout at boot through `beatable(seed)`, which only accepts layouts that reach Red and cannot strand the player. It publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas, strandings }, completion, status }` for the AI bridge. The start menu's **GOALS** row shows run progress: 16 leaders, the Elite Four, Lance and Red, in any order.
+A save keeps the seed and scope it started with, so changing them takes a new game. The mod builds the layout at boot through `beatable(seed)`, which only accepts layouts that reach Red and cannot strand the player. It publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas, strandings }, completion, status, markers }` for the AI bridge (`markers`: the current map's marked objects, `{ x, y, kind, label, object }`; `levelCap`, `levelCapOn`, `levelCapItem`; `completed`; `safeCenters`). The start menu's **GOALS** row shows run progress: 16 leaders, the Elite Four, Lance and Red, in any order.
 
 Dev CLIs (LuaJIT, read the imported Crystal cache; set `CRYSTAL_CACHE` to the cache root if it isn't the `crystal-dev` identity):
 

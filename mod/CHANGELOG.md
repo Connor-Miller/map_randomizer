@@ -41,6 +41,12 @@
   `catalog.staticBattles`, `logic/forced.lua` (`forMap`) and
   `Scaling.preview("static", ...)` / `Scaling.staticLevel` are there for
   drivers (ADR 0010).
+- `level_cap` option (default off; ADR 0012). EXP stops at the next required
+  opponent's scaled ace (`Scaling.levelCap`), and a Rare Candy refuses there.
+  `exports.levelCap`, `levelCapOn` and `levelCapItem` are published.
+- SUPER CANDY: a reusable key item in every scaling save. It raises the party
+  to the cap (or the next opponent's ace) one level at a time, through the
+  game's own move-learning and evolution.
 - `Manual.boulders`: the Strength boulder puzzles as data (hole puzzles with
   each boulder's hole and done flag; path boulders), with push-order notes.
 - `Manual.solved` (the switch puzzle's shutter flags, the Unown puzzles'
@@ -51,6 +57,14 @@
 - A save stores its layout (seed, scope, logic version, door pairs) the first
   time it needs one and keeps it across mod updates and option changes;
   `exports.layoutSource` (`save` / `built`), `exports.logicVersion` (ADR 0007).
+
+- NPC markers (`npc_markers` option, on by default): a small bubble over every
+  object on the map that still has something for the player: red `!` for
+  unbeaten trainers and static battles, amber `!` for a story NPC at a key
+  area, blue for a pending trade, green `+` for a gift, a yellow diamond for
+  an item ball. Classified at runtime from the object's own script
+  (`logic/interest.lua`), cleared once done; `exports.markers` lists the
+  current map's (ADR 0013).
 
 ### Changed
 - Object gates from `tools/audit.lua --groups`: Route 30's battle demo
@@ -64,6 +78,12 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Sticky completion is seeded from a save's flags at once. It is recorded on
+  every map entry and when GOALS opens, and flag reads no longer fail before
+  the world stands.
+- People who always stand on a cell (a standing movement and no event flag)
+  are walls in the logic. The Route 32 Cooltrainer (19,8) no longer gives a
+  way round the Togepi-egg coord event. `LOGIC_VERSION` 2026-11-29.7.
 - Completion is sticky. Each item beaten goes into a per-save record
   (`exports.completed`), so the Elite Four and Lance stay counted after Indigo
   Plateau's Center clears their flags for a rematch.

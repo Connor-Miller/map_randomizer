@@ -187,7 +187,24 @@ function World.build(maps, tilesets, catalog, data, scope)
       obstacles = extra
     end
     cellGates[mapId] = obstacles
-    local built = Regions.build(def, tileset, obstacles)
+    -- people who never move away are walls (catalog.standingMovements): an
+    -- object with no event flag ($ffff: always shown) and a standing
+    -- movement stays on his cell whatever happens, unless the catalog gates
+    -- that cell (an obstacle) or lists him as one who leaves. Objects with a
+    -- flag come and go with the story and stay passable here.
+    local walls = {}
+    local standing = catalog.standingMovements or {}
+    local gated = {}
+    for _, o in ipairs(obstacles) do gated[o.x .. "," .. o.y] = true end
+    local passable = catalog.npcLeaves and catalog.npcLeaves[mapId] or {}
+    for _, obj in ipairs(maps[mapId].objects or {}) do
+      local cell = obj.x .. "," .. obj.y
+      if standing[obj.movement] and obj.type ~= 1 and (obj.eventFlag == nil or obj.eventFlag == 65535 or obj.eventFlag == -1)
+          and not ruleFor(obj) and not gated[cell] and not passable[cell] then
+        walls[#walls + 1] = { x = obj.x, y = obj.y }
+      end
+    end
+    local built = Regions.build(def, tileset, obstacles, walls)
     if built.hasIce then
       -- on ice every object stops a slide, so objects are walls here, except
       -- the ones that come and go (catalog.iceStoppers)

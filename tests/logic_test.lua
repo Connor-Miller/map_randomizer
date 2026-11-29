@@ -376,6 +376,39 @@ do
   check(band.center == 31 and band.min == 29 and band.max == 33, "wildBand(8) is 29-33")
 end
 
+-- ------------------------------------------------------------ level cap
+section("level cap")
+do
+  local Scaling = require("logic.scaling")
+  local function cap(k, l, sc) return (Scaling.levelCap(k, l, sc)) end
+  check(cap(0, 0) == 9 and cap(4, 0) == 30 and cap(7, 0) == 40, "gyms: the nth-gym ace for badges + 1 (9, 30, 40)")
+  check(cap(8, 0, "johto") == 42 and cap(8, 1, "johto") == 44 and cap(8, 2, "johto") == 46 and cap(8, 3, "johto") == 47
+    and cap(8, 4, "johto") == 50, "league at 8 badges: Will 42, Koga 44, Bruno 46, Karen 47, Lance 50")
+  check(cap(8, 5, "johto") == nil, "johto: nothing after Lance")
+  check(cap(8, 5, "full") == 50 and cap(12, 5, "full") == 57 and cap(16, 5, "full") == 81 and cap(16, 6, "full") == nil,
+    "full: Kanto gyms never below Lance's ace, then Red 81, then nothing")
+  check(cap(3, 0, "johto") == cap(3, 0, "full"), "the scope only matters after the eighth badge")
+  -- Route 32: the Cooltrainer at (19,8) always stands there, so going south
+  -- past him is the coord event at (18,8), which waits for the Togepi egg
+  local w = Seed.world(maps, tilesets, Cache.worldData())
+  check(w.info.ROUTE_32.classAt(19, 8) == nil, "Route 32 (19,8) is a wall (the Cooltrainer)")
+  local adjR = {}
+  for _, e in ipairs(w.edges) do adjR[e.from] = adjR[e.from] or {}; table.insert(adjR[e.from], e) end
+  local function southOf(has)
+    local seen, q, h = {}, {}, 1
+    for _, n in ipairs(w.nodesAt("ROUTE_32", 18, 5)) do seen[n] = true; q[#q + 1] = n end
+    while h <= #q do
+      local n = q[h]; h = h + 1
+      for _, e in ipairs(adjR[n] or {}) do
+        if w.nodes[e.to].map == "ROUTE_32" and not seen[e.to] and Req.eval(e.req, has) then seen[e.to] = true; q[#q + 1] = e.to end
+      end
+    end
+    for _, n in ipairs(w.nodesAt("ROUTE_32", 18, 10)) do if seen[n] then return true end end
+    return false
+  end
+  check(not southOf({}) and southOf({ ROUTE32_OPEN = true }), "Route 32 south of Violet needs ROUTE32_OPEN (no way round him)")
+end
+
 -- ------------------------------------------------------------ static battles
 section("static battles and scene guards")
 do

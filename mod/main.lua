@@ -32,6 +32,12 @@ return function(mod)
     -- ADR 0008: wild and trainer levels follow the badges held (read live)
     { key = "scaling", label = "LEVEL SCALING", type = "choice", default = "on",
       choices = { { "ON", "on" }, { "OFF", "off" } } },
+    -- ADR 0012: no EXP past the next required opponent's ace (scaling only)
+    { key = "level_cap", label = "LEVEL CAP", type = "choice", default = "off",
+      choices = { { "OFF", "off" }, { "ON", "on" } } },
+    -- ADR 0013: NPC markers (markers.lua), read live
+    { key = "npc_markers", label = "NPC MARKERS", type = "choice", default = "on",
+      choices = { { "ON", "on" }, { "OFF", "off" } } },
   })
 
   -- Published for the AI bridge (mod.find("map_randomizer").exports). The
@@ -41,6 +47,10 @@ return function(mod)
     summary = { spheres = 0, keyAreas = 0 },
   }
   mod.exports = exports
+
+  -- ---- NPC markers (ADR 0013): everything lives in markers.lua ----
+  modRequire("markers")(mod, exports)
+  -- ---- end NPC markers ----
 
   -- Completion (logic/completion.lua): the scope's list for the bridge, and a
   -- GOALS row on the start menu that shows what is beaten so far.
@@ -55,8 +65,9 @@ return function(mod)
   publishCompletion("full")
 
   local function liveFlag(name)
-    local value = mod.world and mod.world:getFlag(name)
-    return value == true
+    if not mod.world then return false end
+    local ok, value = pcall(mod.world.getFlag, mod.world, name)
+    return ok and value == true
   end
   -- Completion is sticky (completion.lua): the first time an item's flags
   -- hold, it goes into this save's record, so the league stays beaten after
@@ -71,6 +82,7 @@ return function(mod)
     return record
   end
   exports.completed = {}
+  local levelCapRefresh -- set by the level cap block below (ADR 0012)
 
   local function progressText()
     local getFlag = liveFlag
@@ -309,7 +321,10 @@ return function(mod)
   -- write (setevent at the end of a league battle) is the only way these
   -- flags change, and every one comes through here (gen2 Events:set).
   mod.events:on("flag.changed", function(payload)
-    if payload and payload.value == true and mod.world then syncCompleted() end
+    if payload and payload.value == true and mod.world then
+      syncCompleted()
+      if levelCapRefresh then levelCapRefresh() end
+    end
   end)
 
   -- Level scaling (logic/scaling.lua, ADR 0008). The option is read at every
@@ -397,6 +412,170 @@ return function(mod)
       return party
     end, party)
   end)
+
+  -- Level cap and the Super Rare Candy (ADR 0012). The cap is the scaled ace
+  -- of the next required opponent (Scaling.levelCap); it applies only with
+  -- both `scaling` and `level_cap` on. The candy raises the party to that
+  -- level (with the cap off too, while scaling is on).
+  local LevelUp = modRequire("logic.levelup")
+  local LEAGUE_FLAGS = { "EVENT_BEAT_ELITE_4_WILL", "EVENT_BEAT_ELITE_4_KOGA", "EVENT_BEAT_ELITE_4_BRUNO",
+    "EVENT_BEAT_ELITE_4_KAREN" }
+  local function leagueProgress()
+    local record = syncCompleted()
+    if record.RED then return 6 end
+    if record.LANCE or liveFlag("EVENT_BEAT_ELITE_FOUR") then return 5 end
+    local n = 0
+    for _, f in ipairs(LEAGUE_FLAGS) do
+      if liveFlag(f) then n = n + 1 else break end
+    end
+    return n
+  end
+  -- the next opponent's ace while scaling is on (nil otherwise)
+  local function nextAce()
+    if not scalingOn() then return nil end
+    return Scaling.levelCap(badges(), leagueProgress(), exports.scope or "full")
+  end
+  local function capOn() return scalingOn() and mod.options:get("level_cap") == "on" end
+  local function levelCap()
+    local cap = capOn() and nextAce() or nil
+    exports.levelCapOn = capOn()
+    exports.levelCap = cap
+    return cap
+  end
+  levelCapRefresh = levelCap
+  exports.levelCapOn, exports.levelCap, exports.levelCapItem = false, nil, "SUPER_RARE_CANDY"
+
+  -- exp.gain: every battle EXP award to one party mon (gen2 Battle
+  -- giveExperiencePass); a mon at the cap gets 0, one below it at most what
+  -- reaches the cap. A mon above the cap keeps its level.
+  mod.hooks:wrap("exp.gain", function(next, ctx)
+    local amount = next(ctx)
+    if type(amount) ~= "number" or amount <= 0 or not capOn() then return amount end
+    return guarded("level cap", function()
+      local cap = levelCap()
+      local mon = ctx and ctx.mon
+      if not (cap and mon and mon.level) then return amount end
+      if mon.level >= cap then return 0 end
+      local exp = mon.native and mon.native.experience or LevelUp.expAt(speciesTable(), mon.species, mon.level)
+      local room = LevelUp.expAt(speciesTable(), mon.species, cap) - exp
+      return math.max(0, math.min(amount, room))
+    end, amount)
+  end)
+
+  -- The engine's level-up tail after a candy level (Game2:afterRareCandy:
+  -- learn the level's moves with the forget prompt, then the evolution
+  -- check), run once the menu that used the item has closed.
+  local pendingLevels
+  local function runLevels(game)
+    local queue = pendingLevels
+    pendingLevels = nil
+    if not (queue and game and type(game.afterRareCandy) == "function") then return end
+    local i = 0
+    local function step()
+      i = i + 1
+      local job = queue[i]
+      if not job then return end
+      if job.raise then
+        -- by party slot: an evolution puts a new record in the slot, and
+        -- the next level must go to that one
+        local mon = job.party and job.party[job.slot]
+        if not (mon and (mon.level or 0) < job.upTo) then return step() end
+        local r = LevelUp.raise(mon, speciesTable())
+        if not r then return step() end
+        game:afterRareCandy(mon, { learned = r.learned }, step)
+      else
+        game:afterRareCandy(job.mon, { learned = job.learned }, step)
+      end
+    end
+    step()
+  end
+  local pendingGame, pendingScreen
+  mod.events:on("screen.popped", function(payload)
+    if not pendingLevels then return end
+    local st = payload and payload.state
+    if pendingScreen and not (type(st) == "table" and st.screenId == pendingScreen) then return end
+    pendingScreen = nil
+    runLevels(pendingGame)
+  end)
+  local function monName(mon)
+    local d = speciesTable() and speciesTable()[mon.species]
+    return (mon.nickname and mon.nickname ~= "" and mon.nickname) or (d and d.name) or tostring(mon.species)
+  end
+
+  -- RARE CANDY, the same effect with the cap in front of it: a mon at or
+  -- above the cap refuses (the candy is kept). Otherwise it is the cart's
+  -- RareCandyEffect (logic/levelup.lua) and the engine's own tail.
+  local itemEffects = mod.content and mod.content.item_effects
+  local items = mod.content and mod.content.items
+  if itemEffects and type(itemEffects.override) == "function" then
+    local ok, err = pcall(itemEffects.override, itemEffects, "RARE_CANDY", { field = true, battle = false,
+      needsTarget = true, use = function(ctx)
+        local mon = ctx and ctx.target
+        if type(mon) ~= "table" or mon.isEgg then return nil end
+        if (mon.level or 0) >= LevelUp.MAX_LEVEL then return nil end
+        local cap = levelCap()
+        if cap and (mon.level or 0) >= cap then
+          return nil, { ("%s is held\nback by the cap\fLEVEL CAP: %d"):format(monName(mon):upper(), cap) }
+        end
+        local r = LevelUp.raise(mon, speciesTable())
+        if not r then return nil end
+        pendingLevels, pendingGame, pendingScreen = { { mon = mon, learned = r.learned } }, ctx.game, "Gen2PartyMenu"
+        return "consumed", { ("%s grew to\nlevel %d!"):format(monName(mon):upper(), r.level) }
+      end })
+    if not ok then mod.log:warn("RARE CANDY override not available: %s", tostring(err)) end
+  end
+
+  -- SUPER CANDY: a reusable key item. Every party mon below the target goes
+  -- up one level at a time (the Rare Candy above, so each level learns its
+  -- moves and checks evolution) until it reaches the target: the cap, or
+  -- with the cap off the next opponent's ace.
+  exports.superCandy = "unavailable"
+  if items and itemEffects and type(items.register) == "function" then
+    local okE, errE = pcall(itemEffects.register, itemEffects, "SUPER_RARE_CANDY", { field = true, battle = false,
+      needsTarget = false, use = function(ctx)
+        local target = nextAce()
+        if not target then
+          return "kept", { scalingOn() and "There's no one\nleft to train for." or "It won't work\nwith LEVEL SCALING\fturned off." }
+        end
+        local party = ctx and ctx.save and ctx.save.party or {}
+        local queue, raised = {}, 0
+        for slot, mon in ipairs(party) do
+          if type(mon) == "table" and not mon.isEgg and (mon.level or 0) < target then
+            raised = raised + 1
+            for _ = (mon.level or 1) + 1, math.min(target, LevelUp.MAX_LEVEL) do
+              queue[#queue + 1] = { party = party, slot = slot, upTo = target, raise = true }
+            end
+          end
+        end
+        if raised == 0 then
+          return "kept", { ("Your team is\nalready at Lv %d.\f(%s)"):format(target, capOn() and "LEVEL CAP" or "NEXT ACE") }
+        end
+        pendingLevels, pendingGame, pendingScreen = queue, ctx.game, nil
+        return "kept", { ("%d #MON will\ngrow to Lv %d!"):format(raised, target) }
+      end })
+    local okI, errI = pcall(items.register, items, "SUPER_RARE_CANDY", { id = "SUPER_RARE_CANDY", name = "SUPER CANDY",
+      price = 0, tossable = false, pocket = "KEY_ITEM", effect = "SUPER_RARE_CANDY",
+      description = "Raises the team<NEXT>to the level cap." })
+    if okE and okI then exports.superCandy = "key item" else
+      mod.log:warn("SUPER CANDY not registered: %s / %s", tostring(errE), tostring(errI))
+    end
+  end
+  -- delivered into the Key Items pocket of a save with scaling on (new
+  -- game, load, or scaling switched on), once: never a second copy
+  local function giveCandy(save)
+    if exports.superCandy ~= "key item" or not scalingOn() or type(save) ~= "table" then return end
+    save.inventory = save.inventory or {}
+    if not save.inventory.SUPER_RARE_CANDY then save.inventory.SUPER_RARE_CANDY = 1 end
+  end
+  mod.events:on("save.created", function(payload) giveCandy(payload and payload.save) end)
+  mod.events:on("save.loaded", function(payload) giveCandy(payload and payload.save) end)
+  mod.events:on("map.entered", function()
+    syncCompleted()
+    levelCap()
+  end)
+  if mod:supports("events", "mod.options_changed") then
+    mod.events:on("mod.options_changed", function() levelCap() end)
+  end
 
   -- Static battles and scene guards (ADR 0010), both on script.command, the
   -- one seam every script command passes through (src/script/gen2/Vm.lua

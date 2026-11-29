@@ -33,3 +33,9 @@ Door shuffling puts late areas early. The first Johto playthrough (johto seed 12
   - Headbutt, Rock Smash and roamer encounters: the engine doesn't route them through `encounter.roll` (mod-api-gen2-compat.md).
   - Static and scripted battles: Sudowoodo, the Red Gyarados, Lugia, Ho-Oh, Suicune, Snorlax, the Electrodes (`loadwildmon`), and Bug Contest catches. Their levels stay vanilla (amended: `loadwildmon` statics scale since ADR 0010). `trainer.party` does cover every trainer battle, including the Rocket executives.
   - Held items are kept, not scaled.
+
+## Amendment (2026-11-29): `off` is vanilla everywhere; an optional cap
+
+- `scaling = off` leaves every battle at its vanilla level: wild rolls, fishing, trainers and the league (`trainer.party`), and static battles (ADR 0010). That is tested headless.
+- The option sits in the MODS manager, reached from the start menu's MODS row on Gen 2 (F10 is the Gen 1 shortcut). It is read live.
+- ADR 0012 adds `level_cap` (default off) and the SUPER CANDY on top of scaling.
