@@ -138,9 +138,9 @@ function P.walkTo(gx, gy, opts)
       local wild = st.battle and st.battle.wild
       if opts.on_encounter == "run" and wild then
         local enemy = A.battle(game()).enemy
-        local r = P.runAway({ attempts = opts.run_attempts or 5 })
+        local r = P.runAway({ attempts = opts.run_attempts or 5, guard = true })
         encounters[#encounters + 1] = { species = enemy and enemy.species, level = enemy and enemy.level,
-          outcome = r.outcome }
+          outcome = r.outcome, guard_switch = r.guard_switch }
         if r.outcome == "run" or r.outcome == "fled" then
           P.settle(300, 8)
           start = frame()  -- an encounter run from does not eat the walk's budget
@@ -150,7 +150,8 @@ function P.walkTo(gx, gy, opts)
           return true
         end
         return false, result(false, r.stopped == "trapped" and "trapped" or "battle",
-          { battle = A.battle(game()), run = r, note = r.stopped == "trapped" and r.note or nil })
+          { battle = A.battle(game()), run = r,
+            note = (r.stopped == "trapped" or r.stopped == "lethal_risk") and r.note or nil })
       end
       return false, result(false, "battle", { battle = A.battle(game()) })
     end
@@ -1223,6 +1224,43 @@ function P.runAway(opts)
   local all = {}
   local last
   for _ = 1, attempts do
+    -- opts.guard (walks that run from wild battles): an escape that isn't
+    -- sure (slower, e.g. paralyzed) gives the enemy a free hit when it
+    -- fails. If that hit could knock the lead out, switch to the bench
+    -- Pokemon that best survives it first, or stop with lethal_risk.
+    if opts.guard then
+      local st = A.battleState(game())
+      local b = st and st.battle
+      if b and b.player and b.enemy and b.wild then
+        local okP, pSpd = pcall(b.effectiveSpeed, b, b.player)
+        local okE, eSpd = pcall(b.effectiveSpeed, b, b.enemy)
+        local sure = okP and okE and pSpd >= eSpd
+        local t, info = P.threat(st)
+        if not sure and t >= (b.player.hp or 0) then
+          local pick, margin
+          if not (b.switchLocked and b:switchLocked()) then
+            for i, mon in ipairs(b.party or {}) do
+              if i ~= b.playerIndex and not mon.isEgg and (mon.hp or 0) > 0 then
+                local tt = P.threat(st, mon)
+                if tt < mon.hp and (not margin or mon.hp - tt > margin) then pick, margin = i, mon.hp - tt end
+              end
+            end
+          end
+          local who = b.player.nickname or b.player.name or b.player.species
+          if not pick then
+            local r = battleResult("lethal_risk", all, nil, true, { acted = #all > 0, threat = info,
+              note = ("%s (%s HP) could faint to the next hit (%s) if the run fails, and no one on the bench is safer: fight, use an item, or run"):format(
+                tostring(who), tostring(b.player.hp), tostring(t)) })
+            return r
+          end
+          local sw = C.switch({ slot = pick, max_frames = opts.max_frames })
+          for _, line in ipairs(sw.text or {}) do all[#all + 1] = line end
+          if sw.stopped ~= "action" then sw.text = all; return sw end
+          last = sw
+          last.guard_switch = { from = who, to = pick, threat = t }
+        end
+      end
+    end
     local r = act({ max_frames = opts.max_frames }, function(st)
       if not (st.battle and st.battle.wild) then reject("battle_refused", "you can't run from a trainer battle") end
       if st.battle.switchLocked and st.battle:switchLocked() then
@@ -1232,6 +1270,7 @@ function P.runAway(opts)
       return { action = "run" }
     end)
     for _, line in ipairs(r.text or {}) do all[#all + 1] = line end
+    if last and last.guard_switch then r.guard_switch = last.guard_switch end
     last = r
     if r.stopped ~= "action" then break end
   end
@@ -2292,7 +2331,10 @@ local function attackPpLeft()
     if not mon.isEgg and (mon.hp or 0) > 0 then
       for _, mv in ipairs(mon.moves or {}) do
         local def = defs[mv.id]
-        if (mv.pp or 0) > 0 and def and (def.power or 0) > 0 then return true end
+        -- a move the default picker would use: Selfdestruct / Explosion and
+        -- OHKO moves never count (grind would only run from every battle)
+        if (mv.pp or 0) > 0 and def and (def.power or 0) > 0
+            and def.effect ~= "EFFECT_SELFDESTRUCT" and def.effect ~= "EFFECT_OHKO" then return true end
       end
     end
   end
@@ -2393,17 +2435,28 @@ function C.grind(req)
         on_faint = "next" })
       local entry = { species = enemy and enemy.species, level = enemy and enemy.level, wild = wild == true,
         turns = #(r.turns or {}), outcome = r.outcome }
+      local ranFrom = false
       if (r.stopped == "action" or r.stopped == "no_effective_move") and wild then
-        -- low on HP, or nothing that can hurt it (a Ghost against Normal moves)
-        local run = P.runAway({ attempts = 5 })
-        entry.outcome = run.outcome == "run" and "ran (low HP)" or run.outcome
+        -- low on HP (the until guard), or nothing that can hurt it (a Ghost
+        -- against Normal moves, or only Selfdestruct left with PP)
+        local why = r.stopped == "no_effective_move" and "nothing can hurt it" or
+          (r.stopped_by == "hp_below" or r.stopped_by == "hp_below_next") and "low HP"
+          or r.stopped_by == "lethal_risk" and "its next hit could faint you"
+          or tostring(r.stopped_by or r.stopped)
+        local run = P.runAway({ attempts = 5, guard = true })
+        entry.outcome = run.outcome == "run" and ("ran (" .. why .. ")") or run.outcome
+        entry.note = r.stopped == "no_effective_move" and r.note or run.note
+        entry.guard_switch = run.guard_switch
+        ranFrom = run.outcome == "run" or run.stopped == "ended"
       end
       battles[#battles + 1] = entry
       if entry.outcome == "lose" then return finish("lost") end
       if r.stopped == "time_budget" or r.stopped_by == "time_budget" then
         return finish("time_budget", { battle = A.battle(game()) })
       end
-      if r.stopped ~= "action" and r.stopped ~= "ended" then return finish("battle_needs_you", { battle = A.battle(game()) }) end
+      if r.stopped ~= "action" and r.stopped ~= "ended" and not ranFrom then
+        return finish("battle_needs_you", { battle = A.battle(game()), stopped = r.stopped, note = r.note or json.null })
+      end
       P.settle(300, 8)
       if A.busy(game()) and not A.battleState(game()) then
         local d = P.advanceDialogue({ max_presses = 20 })
