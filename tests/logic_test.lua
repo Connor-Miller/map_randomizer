@@ -26,6 +26,7 @@ local Req = require("logic.req")
 local Doors = require("logic.doors")
 local Strand = require("logic.strand")
 local Completion = require("logic.completion")
+local Catalog = require("logic.catalog")
 
 local failures, passes = 0, 0
 local function check(cond, msg)
@@ -899,6 +900,102 @@ do
   end
   check(pass >= 10, ("johto: %d of %d attempts pass the sweep and the strand proof (>= 10), %.0f ms each")
     :format(pass, n, 1000 * (os.clock() - t1) / n))
+end
+
+-- ------------------------------------------------------------ rival teams
+section("rival teams and big objects")
+do
+  -- ADR 0008 amendment: below an encounter's vanilla badges the rival fields
+  -- the earlier team. Whatever he fields, a Ghost (immune to Normal) only
+  -- shows up where the cap lets every starter have a non-Normal attack.
+  local Scaling = require("logic.scaling")
+  local pokemon = Cache.load("pokemon")
+  local trainers = Cache.load("trainers")
+  local function teamOf(class, id)
+    for _, t in pairs(trainers.classes[class].trainers) do if t.id == id then return t.party end end
+  end
+  -- the first level each starter's line learns a damaging non-Normal move
+  local moves = Cache.load("moves")
+  local function firstAttack(sp)
+    local best = 101
+    for _, s in ipairs({ sp, pokemon[sp].evolutions and pokemon[sp].evolutions[1] and pokemon[sp].evolutions[1].into }) do
+      for _, e in ipairs(pokemon[s] and pokemon[s].levelMoves or {}) do
+        local m = moves[e.move]
+        if m and m.type ~= "NORMAL" and (m.power or 0) > 0 and e.level < best then best = e.level end
+      end
+    end
+    return best
+  end
+  local need = 0
+  for _, sp in ipairs(Catalog.starters) do need = math.max(need, firstAttack(sp)) end
+  check(need == 13, "every starter has a non-Normal attack by Lv " .. need .. " (Totodile's Water Gun)")
+  local function isGhost(sp)
+    local d = pokemon[sp]
+    for _, t in ipairs(d and d.types or {}) do if t == "GHOST" then return true end end
+    return false
+  end
+  local bad = {}
+  for _, e in ipairs(Scaling.RIVAL_CHAIN) do
+    for _, starter in ipairs(Catalog.starters) do
+      local id = ("%s_%d_%s"):format(e.class, e.n, starter)
+      local vanilla = teamOf(e.class, id)
+      check(vanilla ~= nil, "rival member " .. id .. " exists")
+      for k = 0, 16 do
+        local plain = {}
+        for i, m in ipairs(vanilla or {}) do plain[i] = { species = m.species, level = m.level, moves = {} } end
+        local earlier, eClass = Scaling.rivalTeam(e.class, id, k)
+        if earlier then
+          local picked = Scaling.matchTeam(plain, teamOf(eClass, earlier), pokemon)
+          if not picked then bad[#bad + 1] = id .. " has no " .. earlier .. " subset" else
+            local sub = {}
+            for j, p in ipairs(picked) do sub[j] = { species = p.species, level = p.level, moves = {} } end
+            plain = sub
+          end
+        end
+        local scaled = Scaling.party(e.class, plain, k, pokemon)
+        local cap = Scaling.levelCap(k, 0, "full")
+        for _, m in ipairs(scaled) do
+          if isGhost(m.species) and (cap or 100) < need then
+            bad[#bad + 1] = ("%s at %d badges: %s Lv %d under cap %s"):format(id, k, m.species, m.level, tostring(cap))
+          end
+        end
+        if k == 0 then
+          check(#scaled == 1 and scaled[1].species == starter, id .. " at 0 badges is the counter-starter alone")
+        end
+      end
+    end
+  end
+  check(#bad == 0, "no rival Ghost below the cap where every starter attacks (" .. table.concat(bad, "; ") .. ")")
+  check(Scaling.rivalTeam("RIVAL2", "RIVAL2_1_TOTODILE", 8) == nil, "at the vanilla badges the team is unchanged")
+  check(Scaling.rivalTeam("RIVAL2", "RIVAL2_1_TOTODILE", 3) == "RIVAL1_3_TOTODILE", "at 3 badges Mt. Moon is Burned Tower's team")
+
+  -- big objects block 2x2 (WillObjectIntersectBigObject): Vermilion's
+  -- Snorlax at (34,8) covers (35,9), so Route 11's edge at (39,8) cannot
+  -- walk to Diglett's Cave or the rest of Vermilion before the flute
+  local wv = world
+  local function regionAt(x, y)
+    local list = wv.nodesAt("VERMILION_CITY", x, y)
+    return list and list[1]
+  end
+  local gates = {}
+  for _, c in ipairs(wv.cellGates.VERMILION_CITY or {}) do gates[c.x .. "," .. c.y] = c.id end
+  for _, c in ipairs({ { 34, 8 }, { 35, 8 }, { 34, 9 }, { 35, 9 } }) do
+    check(gates[c[1] .. "," .. c[2]] == "snorlax", ("Snorlax gates (%d,%d)"):format(c[1], c[2]))
+  end
+  local east, west = regionAt(39, 8), regionAt(30, 9)
+  -- walking inside Vermilion only
+  local adj = {}
+  for a, list in pairs(Logic.adjacency(wv, World.vanillaLayout(wv))) do
+    if wv.nodes[a].map == "VERMILION_CITY" then
+      for _, e in ipairs(list) do
+        if wv.nodes[e.to].map == "VERMILION_CITY" then adj[a] = adj[a] or {}; table.insert(adj[a], e) end
+      end
+    end
+  end
+  local seen = Logic.sweep(wv, adj, {}, { east })
+  check(east and west and not seen[west], "without the flute, Route 11's edge of Vermilion does not walk to the west")
+  local seen2 = Logic.sweep(wv, adj, { POKE_FLUTE = true, SNORLAX_AWAKE = true }, { east })
+  check(seen2[west], "with the flute it does")
 end
 
 print(("%d passed, %d failed"):format(passes, failures))

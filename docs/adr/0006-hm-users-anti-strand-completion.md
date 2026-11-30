@@ -146,3 +146,7 @@ The mod publishes the list as `exports.completion` and adds a **GOALS** row to t
   The commonest failures left: Wise Trio's room (r1 entered from r3), the
   league not reached, and Goldenrod's r19 takeover pocket.
 - `LOGIC_VERSION` is 2026-11-29.11.
+- **.12 (big objects, `docs/logic.md`):** Vermilion's Snorlax now gates its
+  whole 2x2 footprint. Seeds 1–200: johto 39.5% (44 ms an attempt, 0.16 s a
+  seed), full 46.0% (86 ms, 0.33 s). Full drops from 52.5% because west
+  Vermilion no longer opens from Route 11's edge.

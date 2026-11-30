@@ -129,6 +129,17 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Big objects block their 2x2 footprint (`catalog.bigMovements`,
+  WillObjectIntersectBigObject): Vermilion's Snorlax gates (34,8)-(35,9),
+  not only (34,8). Full 4242 had shipped a one-way pocket through (35,9)
+  (Lavender, Routes 11-15, Violet Gym, the Route 32 Center) with "0
+  strandings". `LOGIC_VERSION` 2026-11-29.12; layouts differ from .11
+  (full 4242 still derives 4242, with 183 of 336 pairs changed).
+- The rival fields the team for your badges (ADR 0008 amendment): below an
+  encounter's vanilla badges he brings the earlier encounter's members, so
+  a Mt. Moon rival at 0 badges is the counter-starter alone. A scaled
+  Gastly there was immune to everything Totodile and Cyndaquil knew, and
+  the scene re-arms on a loss (full 4242).
 - A map edit from an earlier session no longer survives CONTINUE, a
   checkpoint load or NEW GAME (gen1recomp#3172): on `save.loading` and
   `save.created` the mod writes the cart's own blocks and object cells back

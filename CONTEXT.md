@@ -35,6 +35,7 @@ A gen1recomp mod that randomizes where warps lead in the Gen 2 games (Gold, Silv
 - **Dead end**: where the player stands when, with what they hold now, no way leads back to the start on foot or by Fly: only a whiteout (or the RETURN WING) gets them out. Legal in a beatable seed; the HUD says so (`exports.deadEnd`, ADR 0015).
 - **Door log**: the shuffled doors a save has gone through, one per pair, shown on the GOALS screen's DOORS page (`exports.doorLog`, ADR 0015).
 - **Wall NPC**: a person with a standing movement and no event flag. They are always there, so the logic treats their cell as a wall (the Route 32 Cooltrainer at (19,8)).
+- **Big object**: an object that covers 2x2 cells from its own (top-left) cell, as the game's collision does: Vermilion's Snorlax and the bedroom's big doll (`catalog.bigMovements`).
 - **Manual step**: something the logic treats as free once reached, but a driver cannot do by walking (an Unown puzzle, the Goldenrod switches). It's named in the catalog (`manual = true`) and queried with `mod/logic/manual.lua`.
 - **Whiteout landing**: where a blackout puts the player. While the mod is on, that's inside the last safe respawn entered, or home before any (ADR 0009).
 - **Safe respawn**: a Pokémon Center the anti-strand proof shows walks home without blacking out (`exports.safeCenters`). Healing at any other Center doesn't move the whiteout landing (ADR 0009 amendment).

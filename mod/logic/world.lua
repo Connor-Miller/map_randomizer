@@ -188,6 +188,29 @@ function World.build(maps, tilesets, catalog, data, scope, opts)
       end
       obstacles = extra
     end
+    -- a big object covers 2x2 from its own cell (catalog.bigMovements): an
+    -- obstacle on that cell gates the whole footprint
+    local big = catalog.bigMovements or {}
+    local function footprint(obj)
+      if not big[obj.movement] then return { { obj.x, obj.y } } end
+      return { { obj.x, obj.y }, { obj.x + 1, obj.y }, { obj.x, obj.y + 1 }, { obj.x + 1, obj.y + 1 } }
+    end
+    do
+      local at = {}
+      for _, o in ipairs(obstacles) do at[o.x .. "," .. o.y] = o end
+      for _, obj in ipairs(maps[mapId].objects or {}) do
+        local o = big[obj.movement] and at[obj.x .. "," .. obj.y]
+        if o then
+          for _, c in ipairs(footprint(obj)) do
+            if not at[c[1] .. "," .. c[2]] then
+              local copy = { x = c[1], y = c[2], id = o.id, pass = o.pass }
+              obstacles[#obstacles + 1] = copy
+              at[c[1] .. "," .. c[2]] = copy
+            end
+          end
+        end
+      end
+    end
     cellGates[mapId] = obstacles
     -- people who never move away are walls (catalog.standingMovements): an
     -- object with no event flag ($ffff: always shown) and a standing
@@ -203,7 +226,7 @@ function World.build(maps, tilesets, catalog, data, scope, opts)
       local cell = obj.x .. "," .. obj.y
       if standing[obj.movement] and obj.type ~= 1 and (obj.eventFlag == nil or obj.eventFlag == 65535 or obj.eventFlag == -1)
           and not ruleFor(obj) and not gated[cell] and not passable[cell] then
-        walls[#walls + 1] = { x = obj.x, y = obj.y }
+        for _, c in ipairs(footprint(obj)) do walls[#walls + 1] = { x = c[1], y = c[2] } end
       end
     end
     local built = Regions.build(def, tileset, obstacles, walls)
@@ -220,7 +243,7 @@ function World.build(maps, tilesets, catalog, data, scope, opts)
       local solids = {}
       for _, obj in ipairs(maps[mapId].objects or {}) do
         if not ruleFor(obj) and not isStopper[obj.x .. "," .. obj.y] then
-          solids[#solids + 1] = { x = obj.x, y = obj.y }
+          for _, c in ipairs(footprint(obj)) do solids[#solids + 1] = { x = c[1], y = c[2] } end
         end
       end
       built = Regions.build(def, tileset, obstacles, solids, stoppers)

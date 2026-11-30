@@ -97,6 +97,15 @@ C.objectRules = {
   SPRITE_BOULDER = { id = "boulder", req = "STRENGTH", movement = 0x19 },
 }
 
+-- Big objects (SPRITEMOVEDATA_BIGDOLLSYM $15, BIGDOLLASYM $20, BIGDOLL $21:
+-- the BIG_OBJECT palette flag in data/sprites/map_objects.asm) cover 2x2
+-- cells from their own (top-left) cell: IsNPCAtCoord hands the coordinate to
+-- WillObjectIntersectBigObject (engine/overworld/npc_movement.asm), and
+-- gen1recomp's NPC:covers does the same. logic/world.lua widens walls, ice
+-- solids and an obstacle on the top-left cell to the whole footprint. In
+-- Crystal only Vermilion's Snorlax and the bedroom's big doll use them.
+C.bigMovements = { [0x15] = true, [0x20] = true, [0x21] = true }
+
 -- Object movements that never leave their cell (constants/
 -- map_object_constants.asm SPRITEMOVEDATA_*): STILL, SPINRANDOM_SLOW/FAST,
 -- STANDING_DOWN/UP/LEFT/RIGHT, BIGDOLLSYM, POKEMON, SUDOWOODO, the two
@@ -239,8 +248,10 @@ obstacle("RADIO_TOWER_2F", { { 0, 1 } }, "TAKEOVER", "radio_tower_blackbelt")
 obstacle("VICTORY_ROAD_GATE", { { 10, 11 } }, "EIGHT_BADGES", "victory_road_badge_check")
 obstacle("VICTORY_ROAD_GATE", { { 7, 5 } }, "MT_SILVER_OPEN", "route28_blackbelt")
 obstacle("VICTORY_ROAD_GATE", { { 12, 5 } }, "SNORLAX_AWAKE", "route22_blackbelt")
--- VermilionCity.asm VermilionSnorlax in front of Diglett's Cave
-obstacle("VERMILION_CITY", { { 34, 8 } }, "POKE_FLUTE", "snorlax")
+-- VermilionCity.asm VermilionSnorlax in front of Diglett's Cave: a big
+-- object, so (34,8)-(35,9) (catalog.bigMovements; full 4242 shipped a
+-- pocket through (35,9) when only (34,8) was gated)
+obstacle("VERMILION_CITY", { { 34, 8 }, { 35, 8 }, { 34, 9 }, { 35, 9 } }, "POKE_FLUTE", "snorlax")
 -- GoldenrodCity.asm Rocket3/5/6 (EVENT_RADIO_TOWER_ROCKET_TAKEOVER): stand in
 -- front of the Game Corner / Pokemon Center pocket, the Flower Shop and the
 -- PP speech house while the Rockets hold the tower

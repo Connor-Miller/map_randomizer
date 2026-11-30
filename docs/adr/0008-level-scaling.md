@@ -39,3 +39,38 @@ Door shuffling puts late areas early. The first Johto playthrough (johto seed 12
 - `scaling = off` leaves every battle at its vanilla level: wild rolls, fishing, trainers and the league (`trainer.party`), and static battles (ADR 0010). That is tested headless.
 - The option sits in the MODS manager, reached from the start menu's MODS row on Gen 2 (F10 is the Gen 1 shortcut). It is read live.
 - ADR 0012 adds `level_cap` (default off) and the SUPER CANDY on top of scaling.
+
+## Amendment (2026-11-29): the rival fields the team for your badges
+
+- **The bug.** Full 4242 put Mt. Moon at the only exit of the start. Its
+  rival scene fires on every entry, and at 0 badges (cap 9) his scaled team
+  (Sneasel, Golbat, Magneton, Gastly, Abra, the counter-starter) includes a
+  Gastly, immune to everything Totodile and Cyndaquil know below Lv 12-13. A
+  loss leaves the scene armed: a softlock for two of the three starters.
+  Chikorita won on 1 HP.
+- **Decision.** Levels alone are not enough; the composition follows the
+  badges too. `Scaling.RIVAL_CHAIN` lists the rival's encounters with the
+  badges a vanilla player holds there (Cherrygrove 0, Azalea 1, Burned
+  Tower 3, Goldenrod Underground 7, Victory Road 8, Mt. Moon 8, the Indigo
+  rematch 16). Below an encounter's badges, `Scaling.rivalTeam` names the team
+  of the latest encounter at or below the player's badges (same rival
+  starter), and the `trainer.party` hook keeps only those members, matched by
+  evolution line (`Scaling.matchTeam`), then scales them as before. Each
+  vanilla team is the one before it plus new members, so this only drops
+  members. At 0 badges every rival fight is the counter-starter alone (Lv 6).
+  The hook reads the rosters from the engine's own trainer data
+  (`data.gen2Trainers`). `exports.rivalTeam` records the last substitution.
+- **Checked over every encounter, starter and badge count** (logic_test):
+  a Ghost is only fielded where the cap is at least 13, the level by which
+  every starter's line has a non-Normal attack (Chikorita 8, Cyndaquil 12,
+  Totodile 13, from the player's own learnsets). Headless
+  (engine_scaling_test): Mt. Moon at 0 badges is the counter-starter alone at
+  Lv 6 for all three starters, through the real hook dispatch.
+- **Other forced battles.** The forced statics (Tin Tower's Suicune, the
+  Rocket Base traps) and the optional ones (Sudowoodo, the Red Gyarados,
+  Snorlax, Lapras, the Electrodes, Lugia, Ho-Oh) are single wild mons, none a
+  Ghost, and a wild battle can be run from. The other trainers with Ghosts
+  (Morty, the Mediums, Sages Ping and Jeffrey, Eusine, Karen) are a gym, sight
+  trainers inside dead-end buildings, or optional; a loss whiteouts out and
+  nothing re-arms at an exit. Only the rival's scene battles re-arm where
+  they stand, so only they needed this.

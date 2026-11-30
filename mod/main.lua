@@ -209,7 +209,7 @@ return function(mod)
       end
     end
     state.data = { maps = pristine, tilesets = tilesets, pokemon = data.pokemon, encounters = data.gen2Encounters,
-      moves = data.moves }
+      moves = data.moves, trainers = data.gen2Trainers or data.trainers }
     -- and put the cart's blocks and object cells back before every save
     -- loads (pristine.lua, gen1recomp#3172)
     state.snapshot = modRequire("pristine").capture(maps)
@@ -462,6 +462,25 @@ return function(mod)
         local names = {}
         for _, mv in ipairs(mon.moves or {}) do names[#names + 1] = type(mv) == "table" and mv.id or mv end
         plain[i] = { species = mon.species, level = mon.level, moves = names }
+      end
+      -- the rival fields the team he would have at these badges (ADR 0008
+      -- amendment): the earlier encounter's members, by evolution line
+      local earlier, earlierClass = Scaling.rivalTeam(classId, memberId, k)
+      local roster = earlier and state.data and state.data.trainers
+      roster = roster and roster.classes and roster.classes[earlierClass]
+      if roster then
+        local team
+        for _, t in pairs(roster.trainers or {}) do if t.id == earlier then team = t.party end end
+        local picked = team and Scaling.matchTeam(plain, team, speciesTable())
+        if picked then
+          local subset, subPlain = {}, {}
+          for j, p in ipairs(picked) do
+            subset[j] = party[p.index]
+            subPlain[j] = { species = p.species, level = p.level, moves = plain[p.index].moves }
+          end
+          party, plain = subset, subPlain
+          exports.rivalTeam = { member = tostring(memberId), as = earlier, size = #party }
+        end
       end
       local scaled = Scaling.party(classId, plain, k, speciesTable())
       local moveData = state.data and state.data.moves or {}

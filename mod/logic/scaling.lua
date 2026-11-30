@@ -80,6 +80,22 @@ Scaling.LEAGUE = { WILL = 2, KOGA = 4, BRUNO = 6, KAREN = 7, CHAMPION = 10, RED 
 -- Underground 32: a level or two above the routes around them).
 Scaling.RIVAL_BONUS = 2
 Scaling.RIVALS = { RIVAL1 = true, RIVAL2 = true }
+-- The rival's encounters in vanilla order, with the badges a vanilla player
+-- holds there: Cherrygrove 0, Azalea 1, Burned Tower 3, Goldenrod
+-- Underground 7, Victory Road 8, Mt. Moon 8 (after the league), the Indigo
+-- rematch 16. Member ids are <CLASS>_<n>_<RIVAL'S STARTER>
+-- (RIVAL2_1_CHIKORITA). Below an encounter's badges the rival fields the
+-- team of the latest encounter a player with those badges would have met
+-- (ADR 0008 amendment): each team is the one before it plus new members, so
+-- this drops members, it never adds any. At 0 badges that is the
+-- counter-starter alone, so a shuffled Mt. Moon right after New Bark is a
+-- Cherrygrove fight and no Normal-only starter meets a Gastly.
+Scaling.RIVAL_CHAIN = {
+  { class = "RIVAL1", n = 1, badges = 0 }, { class = "RIVAL1", n = 2, badges = 1 },
+  { class = "RIVAL1", n = 3, badges = 3 }, { class = "RIVAL1", n = 4, badges = 7 },
+  { class = "RIVAL1", n = 5, badges = 8 }, { class = "RIVAL2", n = 1, badges = 8 },
+  { class = "RIVAL2", n = 2, badges = 16 },
+}
 -- ordinary trainers: ace one level over the routes around them
 Scaling.TRAINER_BONUS = 1
 
@@ -246,6 +262,49 @@ function Scaling.party(classId, party, k, pokemon)
     out[i] = { species = sp, level = lv, moves = moves, movesChanged = changed }
   end
   return out, shift
+end
+
+-- The rival team to field at k badges: nil to keep this one, or the member
+-- id of the earlier encounter's team (same rival starter).
+function Scaling.rivalTeam(classId, memberId, k)
+  local n, starter = tostring(memberId):match("^" .. tostring(classId) .. "_(%d+)_(%u+)$")
+  n = tonumber(n)
+  if not (Scaling.RIVALS[classId] and n) then return nil end
+  local at
+  for i, e in ipairs(Scaling.RIVAL_CHAIN) do if e.class == classId and e.n == n then at = i end end
+  if not at or badgeIndex(k) >= Scaling.RIVAL_CHAIN[at].badges then return nil end
+  local pick = 1
+  for i = 1, at do if Scaling.RIVAL_CHAIN[i].badges <= badgeIndex(k) then pick = i end end
+  local e = Scaling.RIVAL_CHAIN[pick]
+  return ("%s_%d_%s"):format(e.class, e.n, starter), e.class
+end
+
+-- base form of a species (the start of its evolution line)
+function Scaling.baseForm(sp, pokemon)
+  local pre = preEvolutions(pokemon)
+  local s = native(sp)
+  local guard = 0
+  while pre[s] and guard < 5 do s = pre[s].species; guard = guard + 1 end
+  return s
+end
+
+-- Pick the members of `party` (list of { species, level, moves }) that make
+-- up the earlier `team` (list of { species, level }): one per team member,
+-- matched by evolution line, in the team's order. Returns a list of
+-- { index = party index, species, level } (the team's own species and level,
+-- for Scaling.party to fit), or nil when a member has no match.
+function Scaling.matchTeam(party, team, pokemon)
+  local used, out = {}, {}
+  for _, t in ipairs(team) do
+    local want, found = Scaling.baseForm(t.species, pokemon), nil
+    for i, m in ipairs(party) do
+      if not used[i] and Scaling.baseForm(m.species, pokemon) == want then found = i; break end
+    end
+    if not found then return nil end
+    used[found] = true
+    out[#out + 1] = { index = found, species = t.species, level = t.level }
+  end
+  return out
 end
 
 -- The band any wild roll lands in at k badges.

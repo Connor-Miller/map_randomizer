@@ -71,6 +71,16 @@ real: Battle Tower and link-room receptionists, Ecruteak Gym's sage and granny i
 its pits, Lavender Radio Tower and Silph Co. guards on their stairs, and the
 Fast Ship's sailor.
 
+A **big object** (`catalog.bigMovements`: BIGDOLLSYM, BIGDOLLASYM, BIGDOLL)
+covers 2x2 cells from its own cell, the top left: IsNPCAtCoord hands the
+coordinate to WillObjectIntersectBigObject, and the engine's `NPC:covers`
+does the same. Walls, ice solids and a catalog obstacle on the top-left cell
+cover the whole footprint. In Crystal that is Vermilion's Snorlax (34,8)-(35,9)
+and the bedroom's big doll. Until .12 only (34,8) was gated, so Route 11's
+edge at (39,8) "walked" to the rest of Vermilion; full 4242 shipped a one-way
+pocket (Lavender, Routes 11-15, Violet Gym, the Route 32 Center) entered from
+the Wise Trio room, with "0 strandings".
+
 On maps with ice, every object is a wall: trainers and Pryce stop a slide.
 `catalog.iceStoppers` are the exception (Ice Path B2F's boulders, there only
 once pushed down from B1F). A slide that meets one branches into "stops in

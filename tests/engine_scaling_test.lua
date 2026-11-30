@@ -25,7 +25,8 @@ local Mon = require("src.battle.gen2.Mon")
 local ok, maps = pcall(Cache.load, "maps")
 if not ok then print("[skip] engine_scaling_test: " .. tostring(maps)); os.exit(0) end
 local data = { gen2Maps = maps, gen2Tilesets = Cache.load("tilesets"), pokemon = Cache.load("pokemon"),
-  gen2Encounters = Cache.load("encounters"), moves = Cache.load("moves"), items = Cache.load("items") }
+  gen2Encounters = Cache.load("encounters"), moves = Cache.load("moves"), items = Cache.load("items"),
+  gen2Trainers = Cache.load("trainers") }
 
 local failures = 0
 local function check(cond, msg)
@@ -84,6 +85,31 @@ for _, m in ipairs(outC) do Mon.refreshStats(m, data) end
 print(("  Clair at 0 badges: %s %d, %s %d"):format(tostring(outC[1].species), outC[1].level, tostring(outC[2].species), outC[2].level))
 check(outC[2].level == 9 and outC[1].level == 6, "Clair's team keeps its spread with the ace at 9")
 check(outC[1].species == "DRATINI" and outC[2].species == "HORSEA", "and devolves to fit (Dratini, Horsea)")
+
+-- the rival at 0 badges fields his Cherrygrove team (ADR 0008 amendment):
+-- full 4242 put Mt. Moon's rival (Sneasel, Golbat, Magneton, Gengar,
+-- Alakazam, Meganium) at the only exit of the start, and a scaled Gastly is
+-- immune to everything Totodile and Cyndaquil know at the cap
+local function roster(class, id)
+  for _, t in pairs(data.gen2Trainers.classes[class].trainers) do
+    if t.id == id then
+      local out = {}
+      for i, m in ipairs(t.party) do out[i] = Mon.new(data, m.species, m.level, {}) end
+      return out
+    end
+  end
+end
+for _, starter in ipairs({ "CHIKORITA", "CYNDAQUIL", "TOTODILE" }) do
+  local moon = roster("RIVAL2", "RIVAL2_1_" .. starter)
+  local outR = Runtime.call("trainer.party", function(_, _, p) return p end, "RIVAL2", "RIVAL2_1_" .. starter, moon)
+  local names = {}
+  for i, m in ipairs(outR) do Mon.refreshStats(m, data); names[i] = m.species .. " " .. m.level end
+  check(#outR == 1 and outR[1].species == starter and outR[1].level == 6 and outR[1].hp == outR[1].maxHp,
+    ("Mt. Moon rival (%s) at 0 badges: the counter-starter alone at Lv 6 (%s)"):format(starter, table.concat(names, ", ")))
+end
+local cherry = roster("RIVAL1", "RIVAL1_1_TOTODILE")
+local outCh = Runtime.call("trainer.party", function(_, _, p) return p end, "RIVAL1", "RIVAL1_1_TOTODILE", cherry)
+check(#outCh == 1 and outCh[1].species == "TOTODILE" and outCh[1].level == 6, "the Cherrygrove rival is unchanged at 0 badges")
 
 -- encounter.roll: a Lv 26 wild roll at 0 badges lands in 4 +/- 2
 local lows, highs = 99, 0
