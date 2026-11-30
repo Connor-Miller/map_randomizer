@@ -1,7 +1,7 @@
 {
   "id": "map_randomizer",
   "name": "Map Randomizer",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "api": 3,
   "entry": "main.lua",
   "profile": "overhaul",
@@ -12,10 +12,11 @@
   "optional_dependencies": [],
   "conflicts": [],
   "incompatible": [],
+  "permissions": ["engine_internals"],
   "games": [
     "gen2"
   ],
-  "experimental": false,
+  "experimental": true,
   "github": "Connor-Miller/map_randomizer",
-  "description": "Shuffles where Gen 2 doors and warps lead."
+  "description": "Crystal door randomizer: every door and warp is shuffled two-way, and only seeds proven beatable without stranding you are used."
 }

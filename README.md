@@ -110,3 +110,7 @@ The tools fall into these groups:
 - **Tests only:** `debug_teleport`, `debug_party` (with `hatch`), `debug_map`, `debug_exports` (try a mod export before it lands), `grant_audit`.
 
 Long tools carry a wall-clock budget a little under their MCP timeout and return `time_budget` instead of hanging; checkpoints keep the current map's pushed boulders. If a bridge is already running on the port (you started `run.sh` yourself), the tools attach to it instead of launching their own game.
+
+## License
+
+MIT; see [LICENSE](LICENSE). The mod ships no ROM data (`modkit lint` checks this); it reads the maps from your own imported game at runtime.

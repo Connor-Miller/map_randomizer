@@ -1,6 +1,13 @@
 # Changelog
 
-## [0.1.1] - 2026-11-30
+## [0.1.2] - 2026-11-30
+
+### Changed
+- First public release (MIT). Marked experimental while human testing
+  settles. The manifest now declares `engine_internals`, since
+  `packlabel.lua` patches the engine's PackMenu.
+
+## [0.1.1] - 2026-11-30 (v0.1.1-test2)
 
 ### Fixed
 - A PACK item menu row the game has no label for (Gen1WildUI's Modern Bag
