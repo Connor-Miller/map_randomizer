@@ -97,3 +97,59 @@ The `j4242r-*` layout is still beatable but has five one-way traps the
 fixed logic would never ship, so the run restarts as a new game on a
 layout the current logic produces: johto seed 4242 now derives 2014472934
 (attempt 149, beatable, 0 strandings). Checkpoints are `j4242s-<nn>-<label>`.
+
+## Second restart, segment 1 (seed 4242 → 2014472934, frozen at bc93a47)
+
+1. **Result: 6 badges (Clair beaten, so `get_progress` is 6/13), stopped at about 350 calls.** At launch: seed 2014472934, `logic_version` 2026-11-29.10, cap on at 9, SUPER_RARE_CANDY in the bag.
+   - **Starter:** Totodile (`j4242s-01-starter`).
+   - **Falkner** (`-02`, `-03-zephyrbadge`): Totodile alone, won on 4 HP.
+   - **Whitney** (`-04`, `-05-plainbadge`): Geodude's Magnitude, first try. The badge needed leaving the gym and coming back.
+   - **Chuck** (`-06`, `-07`, `-08-stormbadge`): Croconaw's Strength. Before that: HM Strength, ₽1000 toll.
+   - **Clair** (`-09`…`-12-beat-clair`): won on the 3rd try (2 reloads). Kingdra at the cap with a Full Heal, a Hyper Potion and Hyper Beam. What worked: draw out both items with Sleep Powder + Tackle, then hit it while asleep. RISINGBADGE from the shrine quiz (`-14-risingbadge`).
+   - **Then:** Burned Tower rival, Beasts (`-15`).
+   - **Morty** (`-16`…`-18-fogbadge`): Bite, then Magnitude.
+   - **HM Surf** from the 5 Kimono Girls (`-19`).
+   - **Bugsy** (`-20`, `-21`, `-22-hivebadge`): Surf.
+   - **5 deliberate blackouts:** 4 to leave pockets, 1 to heal after Clair.
+2. **Party at the end:** all at the cap of 35.
+   - Feraligatr L35: Bite, Surf, Strength, Water Gun.
+   - Graveler L35: Dynamicpunch, Defense Curl, Rock Throw, Magnitude.
+   - Jumpluff L35: Sleep Powder, Synthesis, Stun Spore, Tackle.
+
+   **Resume from `j4242s-22-hivebadge`** (Indigo Plateau PC, which is also the respawn).
+   - Pryce needs CLEARED_SLOWPOKE_WELL.
+   - Jasmine is sphere 7.
+   - The Elite Four is reachable.
+   - Game stopped gracefully; no `love` process left.
+3. **Calls ≈ 350:** battle ~128, travel ~101 (route_to 35), dialogue ~37, services ~28 (heal 10, level_to_cap 8, black_out 6, teach 3, buy 1), checkpoints 25, puzzles 13, state 10, shell 7, launch/stop 2. Grind 0: it stops with `at_cap` at once.
+4. **Observations**
+   - **Level cap:** 9→16→20→25→30→31→35. The cap rises as soon as the leader is beaten (Whitney, Clair), before the badge. It never made a battle unwinnable. Clair's Kingdra at the cap was the hardest fight so far.
+   - **Super Candy:** 8 uses, one call each. `{MOVE: slot}` answered several prompts in a row (Hoppip: PoisonPowder→Stun Spore→Sleep Powder). It evolved Croconaw, Feraligatr, Graveler, Skiploom and Jumpluff, but `text` never mentions the evolutions.
+   - **Markers:** right on every spot-check.
+     - Elm: gifts on Totodile and Chikorita; Cyndaquil's ball still says `story ELM_EGG`.
+     - Falkner's gym was cleared after the win, and Whitney stayed `story` until her badge.
+     - An item marker for TM Endure in Burned Tower B1F can't be reached (`talk_to` `no_path`).
+   - **New tools:**
+     - `black_out`: 1 call each time.
+     - `buy` worked (`clerks_tried`).
+     - The type-aware default picked Bite into Ghosts and Surf/Water Gun into Rock.
+     - Cianwood's `manual.how` is now right: (4,2).
+     - `until` is pre-checked as documented.
+     - **A one-way warn did fail to show before a pocket** (bug 2).
+5. **Bugs and friction, ranked**
+   1. **`heal({go:true})` from BLACKTHORN_GYM_2F (6,7)** went 8 hops through Victory Road's one-way drop to ROUTE_32_POKECENTER_1F. From there `travel_to({key_area:"CLAIR"})` says `no_route` (missing SURF, WHIRLPOOL). It cost a blackout. The skip for heal points you can't come back from didn't fire.
+   2. **Pending Ice Path boulders count as passable without STRENGTH.**
+      - `travel_to({key_area:"HM_STRENGTH"})` went TIN_TOWER_8F→5F→ICE_PATH_B1F with **no one-way `warn`**, then stopped with `manual_step` ICE_PATH_BOULDER_1, in a pocket. Blackout.
+      - `route_to({key_area:"WHITNEY"})` defaulted to that route too.
+      - `trainers_left` lists those trainers as `manual_step`, not missing STRENGTH.
+   3. **`travel_to({key_area:"CLAIR"})` from MAHOGANY_POKECENTER_1F** stopped at once with `manual_step` BLACKTHORN_BOULDER_3. That puzzle sits beyond the Mortar drop you must take to reach it. `travel_to({map:"BLACKTHORN_GYM_1F"})` worked.
+   4. **The Indigo PC script hop** gives `manual_step` exit (14,1): `talk_to(14,1)` → `nothing_there`. The teleport guy is at (1,9).
+   5. **`checkpoint_load` + identical inputs** (a batch of calls) replayed a different RNG: Dratini paralysed on turn 1. The earlier "identical stream" note doesn't always hold.
+   6. **`black_out` on TIN_TOWER_5F** returned `reason:"gave_up"`, which isn't documented. A second call finished it.
+   7. **`solve_puzzle` has no `on_encounter:"run"`:** Ice Path B1F took 6 calls with 5 wild interruptions.
+   8. **No wild-finding aid at the cap:** `grind` returns `at_cap`, so catching meant walking blind with screenshots.
+   9. **`warn` noise:**
+      - drop lists repeated on every `travel_to`;
+      - "already cut off" in PLAYERS_HOUSE_1F before the starter;
+      - a toll `warn` on the Route 43 gate going north when none was charged.
+   10. **`fight({shift:true})` at a `switch_offer`** returns `acted:false`, so `shift:false` is needed to decline. `level_to_cap` text repeats the "Delete an older move" lines.
