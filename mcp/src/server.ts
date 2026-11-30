@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { BridgeClient, BridgeError } from "./bridge.ts";
-import { DEFAULT_PORT, GameProcess, type LaunchOptions } from "./game.ts";
+import { DEFAULT_PORT, GameProcess, restoreOptions, type LaunchOptions } from "./game.ts";
 
 const BUTTON = z.enum(["a", "b", "start", "select", "up", "down", "left", "right"]);
 const CHECKPOINT = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).describe("1-64 characters of A-Z a-z 0-9 _ -");
@@ -23,6 +23,8 @@ export class Session {
   game: GameProcess | undefined;
   private bridge: BridgeClient | undefined;
   port = DEFAULT_PORT;
+  /** The launch's options, to put options.lua back on stop (identity, port). */
+  launched: LaunchOptions | undefined;
 
   async client(): Promise<BridgeClient> {
     if (this.bridge && !this.bridge.isClosed) return this.bridge;
@@ -46,9 +48,19 @@ export class Session {
       throw new BridgeError("already_running", `a game is already running (pid ${this.game.child.pid}); call stop_game first`);
     }
     this.port = opts.port ?? DEFAULT_PORT;
-    const { game, client } = await GameProcess.launch(opts);
+    let launched;
+    try {
+      launched = await GameProcess.launch(opts);
+    } catch (err) {
+      // a launch that never came up must not leave its presets behind
+      // (a port_busy refusal never ran run.sh, so there is nothing of ours)
+      if (!(err instanceof BridgeError && err.code === "port_busy")) await restoreOptions(opts);
+      throw err;
+    }
+    const { game, client } = launched;
     this.game = game;
     this.bridge = client;
+    this.launched = opts;
     const state = await client.request("state", {}, 30_000);
     return { pid: game.child.pid, port: this.port, state };
   }
@@ -70,7 +82,10 @@ export class Session {
     await Promise.race([game.exited, new Promise((r) => setTimeout(r, 10_000))]);
     const graceful = !game.running;
     if (!graceful) await game.kill();
-    return { stopped: !game.running, graceful, exit_code: game.exitCode, signal: game.exitSignal };
+    // the per-launch options go back the moment the game is gone
+    const restored = this.launched ? await restoreOptions(this.launched) : undefined;
+    this.launched = undefined;
+    return { stopped: !game.running, graceful, exit_code: game.exitCode, signal: game.exitSignal, options_restored: restored };
   }
 
   /** Called when the MCP server itself is going away. */
@@ -127,7 +142,8 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Start the real game with the bridge and wait until it answers. Under the bridge Crystal skips the title " +
       "screen and drops you into a NEW game in the player's bedroom (PLAYERS_HOUSE_2F). Returns the first state. " +
-      "Only one game runs at a time; call stop_game before launching another.",
+      "Only one game runs at a time; call stop_game before launching another. A launch never leaves the identity's options.lua changed: " +
+      "whatever it presets (seed, scope, mods, options) is put back when the game stops.",
     inputSchema: {
       version: z.enum(["crystal", "gold", "silver"]).optional().describe("Which game. Default crystal."),
       identity: z.string().optional().describe("LOVE save identity that holds the imported ROM cache. Default crystal-dev."),
@@ -139,6 +155,8 @@ export function createServer(session = new Session()): McpServer {
       scope: z.enum(["full", "johto"]).optional()
         .describe("Preset the randomizer's scope before boot: full (goal Red, 22 battles incl. Kanto) or johto (goal Champion Lance, 13 battles; Kanto and post-league areas stay vanilla and out of the shuffle). Omit to keep the stored value. A save keeps the scope it started with."),
       mods: z.enum(["on", "off", "keep"]).optional().describe("on (default): map_randomizer enabled; off: vanilla game; keep: leave as stored."),
+      options: z.record(z.string().regex(/^[A-Za-z0-9_]+$/), z.union([z.string(), z.number(), z.boolean()])).optional()
+        .describe("map_randomizer options for THIS launch only, any key the mod has, e.g. {\"level_cap\": \"on\", \"scaling\": \"on\", \"npc_markers\": \"off\", \"hm_free\": \"off\"}. Written to the identity's options.lua before boot (the mod reads them while loading) and put back by stop_game, or by the next launch if the game crashed. seed, scope and mods are restored the same way."),
     },
   }, (args) => guard(async () => ok(await session.launch({ ...args, speed: args.speed ?? 4 }))));
 

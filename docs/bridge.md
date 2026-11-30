@@ -11,7 +11,7 @@ The bridge (`tools/bridge/`) is a gen1recomp `POKEPORT_DRIVER` that serves the r
 | `tools/bridge/sokoban.lua` | A pure multi-boulder Sokoban search for STRENGTH puzzles (Blackthorn Gym 2F). |
 | `tools/bridge/route.lua` | Route planning over the randomized world, built from `mod/logic/` (dev-only read, like `progress`). |
 | `tools/bridge/json.lua` | JSON codec (pure Lua, with a `null` sentinel). |
-| `tools/bridge/preset.lua` | Pre-launch writer for the identity's `options.lua` (seed, mod on/off). |
+| `tools/bridge/preset.lua` | Per-launch writer for the identity's `options.lua` (seed, scope, mod on/off, any mod option) and its restore. |
 | `tools/bridge/run.sh` | Launcher. Run `run.sh --help` for its options. |
 
 ## Timing
@@ -611,7 +611,9 @@ It reads it through the loader's table, `game.mods.exports.map_randomizer`. `Loa
 
 If it replaces `mod.exports` wholesale *after* load, the loader can't see the new table. Until the mod publishes, `seed` and `input_seed` are `null`, and nothing errors.
 
-The `seed` mod option is read from `loader.modOptions.map_randomizer.seed` and shown as `option_seed`. The engine runs mod entry chunks inside `Game:load`, before it loads the driver, so the driver is too late to set an option. `run.sh --seed N` therefore writes `modOptions.map_randomizer.seed = N` into the identity's `options.lua` before launch (`preset.lua`). `--mods on|off` writes `modsByVersion.<version>.map_randomizer` the same way. The default is `on`, written on every launch; `--mods keep` leaves the file alone. Both writes persist in that identity.
+The `seed` mod option is read from `loader.modOptions.map_randomizer.seed` and shown as `option_seed`. The engine runs mod entry chunks inside `Game:load`, before it loads the driver, so the driver is too late to set an option. `run.sh --seed N` therefore writes `modOptions.map_randomizer.seed = N` into the identity's `options.lua` before launch (`preset.lua`). `--mods on|off` writes `modsByVersion.<version>.map_randomizer` the same way (default `on`; `--mods keep` leaves it), `--scope` the `scope` option, and `--option key=value` (repeatable) any mod option: `scaling`, `level_cap`, `npc_markers`, `hm_free` or whatever the mod adds; `true`/`false` become booleans and integers numbers. The MCP `launch_game({options: {...}})` passes them through.
+
+These presets are per launch. `preset.lua apply` records every value it replaces (or that was absent) in `options.lua.bridge-restore-<port>` next to `options.lua`, with the game's pid (`run.sh`'s `$$`, which `exec love` keeps). `run.sh --restore --port N` (which `stop_game` runs once the game has exited, and a failed launch too) puts them back and deletes the record, skipping any value someone changed since. Every launch first restores records whose pid is gone, so a crash is cleaned up by the next launch. A launch never leaves `options.lua` changed. Live: a `kill -9` with `level_cap=on` was put back to `off` by the next `run.sh`.
 
 ## Engine internals the bridge depends on (upgrade risk)
 

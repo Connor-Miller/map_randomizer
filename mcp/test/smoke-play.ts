@@ -71,10 +71,22 @@ try {
   // SMOKE_PRESET=0: leave the identity's options.lua alone (no seed/scope
   // preset, mods kept as stored), for segments that only load checkpoints
   const preset = process.env.SMOKE_PRESET !== "0";
-  const launched = await call("launch_game", preset
-    ? { port: PORT, speed: 10, seed: 12345, scope: "johto" }
-    : { port: PORT, speed: 10, mods: "keep" });
+  const base: R = preset ? { port: PORT, speed: 10, seed: 12345, scope: "johto" } : { port: PORT, speed: 10, mods: "keep" };
+  const launched = await call("launch_game", base);
   pid = launched.pid as number;
+  // segments that need mod options launch the game with them (launch_game
+  // options: this launch only, put back on stop_game); the rest run on the
+  // identity's stored options
+  let current = "{}";
+  async function withOptions(options: R): Promise<void> {
+    const key = JSON.stringify(options);
+    if (key === current) return;
+    const s = await call("stop_game");
+    log("relaunch", { options, restored: s.options_restored });
+    const l = await call("launch_game", { ...base, options });
+    pid = l.pid as number;
+    current = key;
+  }
   log("launch_game", { pid, port: launched.port });
 
   if (want("starter")) {
@@ -586,15 +598,15 @@ try {
     assert.equal(w.reason, "arrived");
   }
 
-  // level_to_cap needs the identity's LEVEL CAP option on (options.lua is
-  // never changed here): skip those segments when it is off
+  // level_to_cap needs LEVEL CAP on: those segments launch with it
   async function capOn(): Promise<boolean> {
     const st = await call("get_state");
-    if (st.level_cap_on !== true) log("skipped", "the LEVEL CAP option is off in this identity");
-    return st.level_cap_on === true;
+    assert.equal(st.level_cap_on, true, "launched with level_cap on");
+    return true;
   }
 
   if (want("candy")) {
+    await withOptions({ level_cap: "on" });
     await call("checkpoint_load", { name: "j4242-03-glacierbadge" });          // Chikorita L9, cap 16
   }
   if (want("candy") && await capOn()) {
@@ -604,6 +616,8 @@ try {
     assert.equal(c.stopped, undefined);
     assert.ok((c.party as string[])[0]?.startsWith("BAYLEEF L16"));
   }
+
+  await withOptions({});  // back to the stored options
 
   if (want("rope")) {
     await call("checkpoint_load", { name: "j4242-09-burned-rival" });          // Burned Tower 1F, a dungeon
@@ -689,6 +703,7 @@ try {
   }
 
   if (want("learnlist")) {
+    await withOptions({ level_cap: "on" });
     await call("checkpoint_load", { name: "j4242r-10-plainbadge" });          // three below the cap of 25
   }
   if (want("learnlist") && await capOn()) {
@@ -700,6 +715,8 @@ try {
     log("per-move answers", { ok: map.ok, party: map.party });
     assert.equal(map.ok, true);
   }
+
+  await withOptions({});  // back to the stored options
 
   if (want("guards")) {
     await call("checkpoint_load", { name: "j4242r-05-falkner-gym" });

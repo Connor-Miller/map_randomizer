@@ -137,6 +137,27 @@ test("BridgeClient.connect fails cleanly when nothing listens", async () => {
   await assert.rejects(BridgeClient.connect(deadPort, "127.0.0.1", 1000), BridgeError);
 });
 
+test("runArgs passes per-launch mod options; restoreArgs names the port", async () => {
+  const { restoreArgs } = await import("../src/game.ts");
+  const args = runArgs({ port: 8801, options: { level_cap: "on", hm_free: "off", seed_like: 3, flag: true } });
+  const pairs: string[] = [];
+  for (let i = 0; i < args.length; i++) if (args[i] === "--option") pairs.push(args[i + 1]!);
+  assert.deepEqual(pairs, ["level_cap=on", "hm_free=off", "seed_like=3", "flag=true"]);
+  assert.throws(() => runArgs({ options: { "bad key": "x" } }));
+  assert.deepEqual(restoreArgs({ port: 8801, identity: "crystal-dev" }), ["--restore", "--identity", "crystal-dev", "--port", "8801"]);
+});
+
+test("MCP launch_game takes options (any key) and refuses bad keys", async () => {
+  const client = await mcpClient();
+  const { tools } = await client.listTools();
+  const schema = JSON.stringify((tools.find((t) => t.name === "launch_game")!.inputSchema as { properties: Record<string, unknown> }).properties.options);
+  assert.ok(schema.includes("additionalProperties") || schema.includes("propertyNames"), "options is a free-form record");
+  assert.ok((tools.find((t) => t.name === "launch_game")!.description ?? "").includes("put back"));
+  const bad = await client.callTool({ name: "launch_game", arguments: { options: { "no spaces": "on" }, port: 8809 } });
+  assert.ok(bad.isError);
+  await client.close();
+});
+
 test("runArgs maps launch options to run.sh flags", () => {
   assert.deepEqual(runArgs({ seed: 7, mods: "off", speed: 4, port: 9000, background: false }),
     ["--port", "9000", "--speed", "4", "--background", "off", "--seed", "7", "--mods", "off"]);

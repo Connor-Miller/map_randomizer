@@ -14,6 +14,8 @@ export type LaunchOptions = {
   seed?: number;
   scope?: "full" | "johto";
   mods?: "on" | "off" | "keep";
+  /** map_randomizer options for this launch only (any key: scaling, level_cap, npc_markers, hm_free, ...). */
+  options?: Record<string, string | number | boolean>;
 };
 
 export const DEFAULT_PORT = Number(process.env.BRIDGE_PORT ?? 8765);
@@ -33,7 +35,31 @@ export function runArgs(opts: LaunchOptions): string[] {
   if (opts.seed !== undefined) args.push("--seed", String(opts.seed));
   if (opts.scope) args.push("--scope", opts.scope);
   if (opts.mods) args.push("--mods", opts.mods);
+  for (const [key, value] of Object.entries(opts.options ?? {})) {
+    if (!/^[A-Za-z0-9_]+$/.test(key)) throw new BridgeError("bad_request", `option key ${key} is not [A-Za-z0-9_]`);
+    args.push("--option", `${key}=${String(value)}`);
+  }
   return args;
+}
+
+/** run.sh --restore for a launch's identity and port: puts options.lua back. */
+export function restoreArgs(opts: LaunchOptions): string[] {
+  const args = ["--restore"];
+  if (opts.identity) args.push("--identity", opts.identity);
+  args.push("--port", String(opts.port ?? DEFAULT_PORT));
+  return args;
+}
+
+/** Put back the options a launch preset (run.sh --restore). Never throws. */
+export async function restoreOptions(opts: LaunchOptions): Promise<string> {
+  return new Promise((resolve) => {
+    const child = spawn("bash", [runScriptPath(), ...restoreArgs(opts)], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+    let out = "";
+    child.stdout?.on("data", (c: Buffer) => { out += c.toString("utf8"); });
+    child.stderr?.on("data", (c: Buffer) => { out += c.toString("utf8"); });
+    child.once("error", (err) => resolve(`restore failed: ${err.message}`));
+    child.once("exit", () => resolve(out.trim()));
+  });
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
