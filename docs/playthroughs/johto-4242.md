@@ -87,3 +87,13 @@ belong to the old layout.
    7. `buy` without x,y picks the Dept Store 2F clerk that sells no balls, and doesn't name the other clerk.
    8. `until: hp_below:12` still acted with Machoke already at 11.
    9. Mom's "save money?" call stops `travel_to` as `interrupted`.
+
+## Second restart (seed 4242, frozen at the commit below)
+
+Restart segment 1 softlocked in Blackthorn Gym 1F (a pocket the strand
+proof accepted by circular reasoning; fixed in the commit before this
+note, LOGIC_VERSION 2026-11-29.10, with the bridge fixes in 0cd96ff).
+The `j4242r-*` layout is still beatable but has five one-way traps the
+fixed logic would never ship, so the run restarts as a new game on a
+layout the current logic produces: johto seed 4242 now derives 2014472934
+(attempt 149, beatable, 0 strandings). Checkpoints are `j4242s-<nn>-<label>`.
