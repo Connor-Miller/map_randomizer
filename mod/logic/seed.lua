@@ -37,7 +37,7 @@ Seed.SCOPES = { "full", "johto" }
 -- Bumped whenever the catalog or the logic can change the layout a seed
 -- gives. Stored beside a save's layout (ADR 0007): a save keeps its stored
 -- layout across versions; the version only records which build made it.
-Seed.LOGIC_VERSION = "2026-11-29.8"
+Seed.LOGIC_VERSION = "2026-11-29.9"
 
 -- layout for exactly this derived seed (no retry), plus its sweep result
 -- The sweep must pass and then the anti-strand check (logic/strand.lua):

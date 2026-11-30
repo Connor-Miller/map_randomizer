@@ -36,7 +36,11 @@ local function state(set, clear, opts)
   for _, n in ipairs(clear or {}) do on[F(n)] = nil end
   opts = opts or {}
   return {
-    event = function(id) return on[id] == true end,
+    -- the mod's checker takes a number or a name (mod.world:getFlag)
+    event = function(id)
+      if type(id) == "string" then id = flagId[id] end
+      return on[id] == true
+    end,
     trade = function(id) return (opts.trades or {})[id] == true end,
     item = function(idx)
       for _, it in ipairs(opts.items or {}) do if itemIndex[it] == idx then return true end end
@@ -134,6 +138,17 @@ local k, label = kindAt("VIOLET_GYM", 5, 1, state({ "EVENT_BEAT_FALKNER" }))
 ok(k == "story" and label == "FALKNER", "Falkner beaten, TM31 not given: story (" .. tostring(k) .. ")")
 ok(kindAt("VIOLET_GYM", 5, 1, state({ "EVENT_BEAT_FALKNER", "EVENT_GOT_TM31_MUD_SLAP" })) == nil,
   "Falkner beaten and TM31 given: nothing")
+-- Whitney cries after the battle; her badge and TM45 come later, and the
+-- marker stays until the TM is given
+do
+  local wh = entryAt("GOLDENROD_GYM", 8, 3)
+  local k0 = I.evaluate(wh, state())
+  local k1, l1 = I.evaluate(wh, state({ "EVENT_BEAT_WHITNEY", "EVENT_MADE_WHITNEY_CRY" }))
+  local k2 = I.evaluate(wh, state({ "EVENT_BEAT_WHITNEY", "EVENT_GOT_TM45_ATTRACT" }))
+  ok(k0 == "trainer" and k1 == "story" and l1 == "WHITNEY" and k2 == nil,
+    ("Whitney: trainer, then story while she cries (%s %s), nothing once TM45 is given (%s)"):format(
+      tostring(k1), tostring(l1), tostring(k2)))
+end
 
 -- ---- gifts ----------------------------------------------------------------
 print("-- gifts")

@@ -209,7 +209,7 @@ function Regions.build(def, tileset, obstacles, solids, stoppers)
         -- leaving an obstacle needs its requirement too: a player who
         -- arrives behind a guard (a staircase whose step-down lands on him)
         -- must not walk through him
-        if here == "obs" and tag == false and obsPass[key(x, y)] ~= dir then
+        if here == "obs" and tag == false and obsPass[key(x, y)] ~= dir and obsPass[key(x, y)] ~= "out" then
           tag = "obs:" .. obsAt[key(x, y)]
         end
       end
@@ -356,7 +356,9 @@ function Regions.build(def, tileset, obstacles, solids, stoppers)
       fires[i] = true
       -- an obstacle on a warp tile gates the exit (a changeblock that reveals
       -- stairs, say) rather than the floor
-      if obsAt[key(w.x, w.y)] then exitGate[i] = obsAt[key(w.x, w.y)] end
+      -- (`pass = "out"`: a cell you may not walk onto but may stand on, like
+      -- a door tile a coord event pushes you off, gates only the walk in)
+      if obsAt[key(w.x, w.y)] and obsPass[key(w.x, w.y)] ~= "out" then exitGate[i] = obsAt[key(w.x, w.y)] end
       if C.carpetDirection(c) then
         add(regionOf(w.x, w.y))
       else

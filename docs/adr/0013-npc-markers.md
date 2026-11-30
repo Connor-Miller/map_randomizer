@@ -114,3 +114,13 @@ Date: 2026-11-29 · Status: accepted
   `zoomScale`, `busy`, `engineFlag`, `hasItem`, `fade`, `pendingWarp`). The
   portable API has no camera or NPC-position query. Each read is guarded, so
   an engine change costs the markers, never the game.
+
+## Amendment (2026-11-29): gym leaders stay marked until their TM
+
+A gym leader's badge or TM can come after the battle. Whitney cries first,
+and Clair sends you to the Dragon's Den. While that is pending, the gift
+sites' conditions are false and no marker showed. A leader entry (a gym key
+area's NPC) now keeps a story marker until the leader's TM event is set
+(`Interest.LEADER_TM`: EVENT_GOT_TM31/49/45/30/01/23/16/24). The checker's
+`event` takes a flag name as well as a number (mod.world:getFlag already
+does).

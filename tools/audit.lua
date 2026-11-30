@@ -2,6 +2,11 @@
 --
 --   luajit tools/audit.lua            every uncovered chokepoint
 --   luajit tools/audit.lua --all      include the ones the catalog covers
+--   luajit tools/audit.lua --door-coords  coord events on or next to a warp
+--                                     tile whose script moves the player
+--                                     (applymovement PLAYER: a push-back off a
+--                                     door, like Wise Trio's (7,4)), with the
+--                                     catalog obstacle covering the cell, if any
 --   luajit tools/audit.lua --groups   objects as the cart places them: every
 --                                     permanent object (no event flag) solid
 --                                     at once, then each event-flag group on
@@ -35,6 +40,46 @@ end
 
 local covered = {}
 for _, o in ipairs(catalog.obstacles) do covered[o.map .. ":" .. o.x .. "," .. o.y] = o.id end
+
+if arg[1] == "--door-coords" then
+  local scripts = Cache.load("scripts")
+  -- does the script (and what it jumps or calls into) walk the player?
+  local function movesPlayer(key, seen, depth)
+    seen = seen or {}
+    if not key or seen[key] or (depth or 0) > 4 then return false end
+    seen[key] = true
+    for _, r in ipairs(scripts[key] or {}) do
+      if r.op == "applymovement" and (r.object or 0) == 0 then return true end
+      if r.script and (r.op == "sjump" or r.op == "scall" or r.op == "sdefer" or r.op == "iftrue" or r.op == "iffalse"
+          or r.op == "farsjump" or r.op == "farscall") then
+        if movesPlayer(r.script, seen, (depth or 0) + 1) then return true end
+      end
+    end
+    return false
+  end
+  local ids, n = {}, 0
+  for id in pairs(maps) do ids[#ids + 1] = id end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    local def = maps[id]
+    for _, c in ipairs(type(def) == "table" and def.coordEvents or {}) do
+      local near, on = false, false
+      for _, w in ipairs(def.warps or {}) do
+        local d = math.abs(w.x - c.x) + math.abs(w.y - c.y)
+        if d == 0 then on = true end
+        if d <= 1 then near = true end
+      end
+      if near and movesPlayer(c.scriptKey) then
+        n = n + 1
+        local cov = covered[id .. ":" .. c.x .. "," .. c.y]
+        print(("%-36s (%2d,%2d) %s scene %s %s%s"):format(id, c.x, c.y, on and "ON a warp " or "next to one",
+          tostring(c.sceneId), tostring(c.scriptKey), cov and ("  [catalog " .. cov .. "]") or ""))
+      end
+    end
+  end
+  print(n .. " door coord events that move the player")
+  return
+end
 
 -- exit classes: exits (warp tiles, connected border sides) joined when some
 -- region-graph component holds both; the count of classes is the signature

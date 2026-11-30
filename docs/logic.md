@@ -50,6 +50,15 @@ behind a guard (a staircase whose forced step lands on him) cannot walk past.
 An obstacle with a `pass` direction is free in that direction only: Route 32's
 Cooltrainer scene pushes you up toward Violet, so `pass = "up"` lets the
 player head north without the egg and still stops them going south.
+`pass = "out"` gates only the walk onto the cell. Leaving it in any direction,
+and taking a warp on it, are free. This is for a door tile with a coord event
+that pushes you off: Wise Trio's room (7,4) walks you two steps back west on
+any step onto it until Koji, and Koji needs the Clear Bell. A player who
+arrives on (7,4) through the door has not stepped onto it, so they can leave
+again at once. `luajit tools/audit.lua --door-coords` lists every coord event
+on or beside a warp tile that moves the player. Besides Wise Trio's, the cart
+has only story walks there: the Magnet Train arrival, the Burned Tower rival,
+and the GS Ball / Celebi scenes, which are never armed in play.
 
 A person who never moves away is a wall on every map: a standing movement
 (`catalog.standingMovements`: STILL, STANDING_*, SPINRANDOM_*, POKEMON,
@@ -216,6 +225,11 @@ by block and by the callback it sits in.
 `logic/manual.lua` names the steps the logic treats as free but a driver cannot
 walk: key areas with `manual = true`.
 
+- The Goldenrod switch room has a second way in. The EMERGENCY switch at
+  (20,11) sits on the warehouse side, and one flip opens shutters 3, 5, 6,
+  8, 9 and 11, the same set as switches 3, 2, 1. It is the manual key area
+  `UG_EMERGENCY_SWITCH` and also grants `UG_SWITCHES`. Seen in game on johto
+  4242: from (20,12), after one flip, `walk_to(10,2)` reached the switches.
 - `Manual.solved(world, id, getFlag)` reads a step's `solved` flags:
   - the Unown puzzles use `EVENT_SOLVED_<X>_PUZZLE`;
   - the switch puzzle is solved when one of the shutter sets on the path from

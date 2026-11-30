@@ -266,8 +266,11 @@ end
 local safeSet = {}
 for _, id in ipairs(exports.safeCenters or {}) do safeSet[id] = true end
 check(exports.seed == 12345 and exports.scope == "johto", "johto seed 12345 is built (" .. tostring(exports.seed) .. ")")
-check(safeSet.AZALEA_POKECENTER_1F and not safeSet.OLIVINE_POKECENTER_1F,
-  "exports.safeCenters: Azalea's Center is a safe respawn, Olivine's (cut off) is not (" ..
+-- the safe set depends on the layout (it changes with LOGIC_VERSION); the
+-- checks below take any safe Center and Olivine's, cut off on this seed
+local SAFE = (exports.safeCenters or {})[1]
+check(SAFE ~= nil and not safeSet.OLIVINE_POKECENTER_1F,
+  "exports.safeCenters: some Centers are safe respawns, Olivine's (cut off) is not (" ..
   table.concat(exports.safeCenters or {}, ",") .. ")")
 -- no safe Center yet: the drop, a heal at Olivine, a whiteout -> home
 Runtime.emit("map.entered", { mapId = "RUINS_OF_ALPH_OUTSIDE" })
@@ -278,12 +281,12 @@ Runtime.emit("world.blacked_out", { save = cut })
 check(cut.blackoutMap == nil and exports.lastWhiteout == "home",
   "drop, heal in the cut-off area, whiteout: the player goes home, not to Olivine (" .. tostring(cut.blackoutMap) .. ")")
 -- a safe Center, then the unsafe one: the safe one is kept
-Runtime.emit("map.entered", { mapId = "AZALEA_POKECENTER_1F" })
+Runtime.emit("map.entered", { mapId = SAFE })
 Runtime.emit("map.entered", { mapId = "ROUTE_33" })
 Runtime.emit("map.entered", { mapId = "OLIVINE_POKECENTER_1F" })
 local save = { blackoutMap = "ROUTE_36" }
 Runtime.emit("world.blacked_out", { save = save })
-check(save.blackoutMap == "AZALEA_POKECENTER_1F", "a whiteout lands in the last safe Center, Azalea's (" ..
+check(save.blackoutMap == SAFE, "a whiteout lands in the last safe Center, " .. tostring(SAFE) .. " (" ..
   tostring(save.blackoutMap) .. ")")
 -- the engine's own healPoint then lands inside it, on its first warp (the exit mat)
 local okWorld, World = pcall(require, "src.world.gen2.World")
@@ -291,8 +294,8 @@ if okWorld and World.healPoint then
   local fake = { maps = maps, game = { save = save },
     landmarks = Cache.load("landmarks") }
   local target = World.healPoint(fake)
-  local w1 = maps.AZALEA_POKECENTER_1F.warps[1]
-  check(target and target.map == "AZALEA_POKECENTER_1F" and target.x == w1.x and target.y == w1.y,
+  local w1 = maps[SAFE].warps[1]
+  check(target and target.map == SAFE and target.x == w1.x and target.y == w1.y,
     ("World.healPoint lands inside the Center at its exit mat (%s %s,%s)"):format(tostring(target and target.map),
       tostring(target and target.x), tostring(target and target.y)))
   local fresh = { blackoutMap = "CHERRYGROVE_CITY" }

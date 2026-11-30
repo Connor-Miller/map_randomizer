@@ -78,6 +78,18 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Wise Trio's room: walking out east needs the Clear Bell. The (7,4) coord
+  event pushes you back until Koji, and a sage stands on (7,5). Arriving on
+  (7,4) through the door still lets you step straight out (obstacles take
+  `pass = "out"`: only the walk onto the cell is gated). Johto 4242 was
+  unbeatable through this exit. `LOGIC_VERSION` 2026-11-29.9.
+- The Goldenrod switch room's EMERGENCY switch (20,11) is modelled as a
+  second manual step on the warehouse side (`UG_EMERGENCY_SWITCH`, grants
+  `UG_SWITCHES`, with its own `sequence` and `solved`).
+- Gym leaders keep a marker until their TM is given (Whitney while she cries,
+  Clair until the Dragon's Den), not only until the battle.
+- `tools/audit.lua --door-coords`: coord events on or beside warp tiles that
+  move the player.
 - Sticky completion is seeded from a save's flags at once. It is recorded on
   every map entry and when GOALS opens, and flag reads no longer fail before
   the world stands.

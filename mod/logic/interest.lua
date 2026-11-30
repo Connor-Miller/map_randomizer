@@ -376,6 +376,17 @@ local function live(site, check)
   return true
 end
 
+-- Gym leaders whose badge or TM comes after the battle (Whitney cries
+-- first; Clair sends you to the Dragon's Den): after the fight the leader
+-- keeps a story marker until the TM is given (pret maps/*Gym*.asm setevent).
+-- Keyed by the gym key area id; the value is the event flag NAME.
+I.LEADER_TM = {
+  FALKNER = "EVENT_GOT_TM31_MUD_SLAP", BUGSY = "EVENT_GOT_TM49_FURY_CUTTER",
+  WHITNEY = "EVENT_GOT_TM45_ATTRACT", MORTY = "EVENT_GOT_TM30_SHADOW_BALL",
+  CHUCK = "EVENT_GOT_TM01_DYNAMICPUNCH", JASMINE = "EVENT_GOT_TM23_IRON_TAIL",
+  PRYCE = "EVENT_GOT_TM16_ICY_WIND", CLAIR = "EVENT_GOT_TM24_DRAGONBREATH",
+}
+
 -- the kind shown when an object has several things pending
 I.PRIORITY = { trainer = 1, battle = 2, story = 3, trade = 4, gift = 5, item = 6 }
 
@@ -396,6 +407,10 @@ function I.evaluate(e, check)
       if e.story and kind ~= "trainer" and kind ~= "battle" then kind = "story" end
       offer(kind, kind == "story" and e.story or s.label)
     end
+  end
+  -- a gym leader beaten but not done (badge or TM still to come): story
+  if e.story and I.LEADER_TM[e.story] and check.event(I.LEADER_TM[e.story]) ~= true then
+    offer("story", e.story)
   end
   return best, label
 end

@@ -411,6 +411,56 @@ do
   check(reaches(10, 5, {}), "Route 32 north to Violet is free (the push is one-way)")
 end
 
+-- ------------------------------------------------------------ door scenes
+section("door coord events")
+do
+  local w = Seed.world(maps, tilesets, Cache.worldData())
+  local M = "WISE_TRIOS_ROOM"
+  local info = w.info[M]
+  local adjW = {}
+  for _, e in ipairs(w.edges) do adjW[e.from] = adjW[e.from] or {}; table.insert(adjW[e.from], e) end
+  local function canExitEast(fx, fy, has)
+    local seen, q, h = {}, {}, 1
+    local starts = w.nodesAt(M, fx, fy)
+    if fx == 7 and fy == 4 then starts = { w.nodeOf[M][info.regionOf(7, 4)] } end -- standing on the door cell
+    for _, n in ipairs(starts) do seen[n] = true; q[#q + 1] = n end
+    while h <= #q do
+      local n = q[h]; h = h + 1
+      for _, e in ipairs(adjW[n] or {}) do
+        if w.nodes[e.to].map == M and not seen[e.to] and Req.eval(e.req, has) then seen[e.to] = true; q[#q + 1] = e.to end
+      end
+    end
+    for i = 1, 2 do
+      for _, r in ipairs(info.exits[i]) do
+        local n = w.nodeOf[M][r]
+        -- an exit gated by an obstacle on its warp tile needs that too
+        local gate = info.exitGate[i] and w.obstacleReq["obs:" .. info.exitGate[i]]
+          or (info.exitGate[i] and w.obstacleReq[info.exitGate[i]])
+        if seen[n] and (gate == nil or Req.eval(gate, has)) then return true end
+      end
+    end
+    return false
+  end
+  -- from inside the room (west) the east door needs the Clear Bell: (7,4)
+  -- pushes you back, Sage3 stands on (7,5)
+  check(not canExitEast(4, 4, {}) and canExitEast(4, 4, { CLEAR_BELL = true }),
+    "Wise Trio's room: walking out east needs the Clear Bell")
+  -- arriving on (7,4) through the door, the player can step straight back out
+  local arrived = false
+  for _, r in ipairs(info.arrivals[1]) do
+    for _, r2 in ipairs(info.exits[1]) do if r == r2 then arrived = true end end
+  end
+  check(arrived and info.exitGate[1] == nil, "arriving on (7,4) the door's own exit is free (coord events fire on a step, not on arrival)")
+  check(canExitEast(7, 4, {}) == true, "from the arrival cell (7,4) leaving east needs nothing")
+  -- the switch room: the warehouse side reaches the switches only through
+  -- the emergency switch (UG_EMERGENCY_SWITCH), which grants UG_SWITCHES
+  local found
+  for _, k in ipairs(w.keyAreas) do if k.id == "UG_EMERGENCY_SWITCH" then found = k end end
+  check(found and found.manual and found.grants[1] == "UG_SWITCHES"
+    and w.nodes[found.nodes[1]].region == w.info.GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES.regionOf(22, 11),
+    "the emergency switch is a manual step on the warehouse side, granting UG_SWITCHES")
+end
+
 -- ------------------------------------------------------------ static battles
 section("static battles and scene guards")
 do

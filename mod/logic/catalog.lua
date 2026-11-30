@@ -188,9 +188,17 @@ for x = 0, 9 do gymRow[#gymRow + 1] = { x, 16 } end
 obstacle("ECRUTEAK_GYM", gymRow, "RELEASED_BEASTS", "ecruteak_gym_closed")
 -- EcruteakTinTowerEntrance.asm: two sages until the Clear Bell rings
 obstacle("ECRUTEAK_TIN_TOWER_ENTRANCE", { { 4, 6 }, { 5, 6 }, { 4, 7 }, { 5, 7 } }, "CLEAR_BELL", "tin_tower_sages")
--- WiseTriosRoom.asm WiseTriosRoom_CannotEnterTinTowerScript turns you back
--- from one tile of the two-tile city door (7,4); its other tile (7,5) always
--- works, so it is not a gate.
+-- WiseTriosRoom.asm: the east door is two tiles, (7,4) and (7,5). Stepping
+-- onto (7,4) runs coord_event SCENE_WISETRIOSROOM_SAGE_BLOCKS
+-- (WiseTriosRoom_CannotEnterTinTowerScript), which walks you two steps back
+-- west; it does not check the bell, and only Koji clears it
+-- (EVENT_KOJI_ALLOWS_YOU_PASSAGE_TO_TIN_TOWER, setscene NOOP), and Koji only
+-- appears with the Clear Bell. Sage3 stands on (7,5) until you carry the
+-- Clear Bell (wise_trio_1 below). So walking out east needs CLEAR_BELL. A
+-- player who arrives on (7,4) through the door may step straight back out
+-- (a coord event fires on a step onto the cell, not on arrival): `pass =
+-- "out"` gates only the walk in, not leaving the cell or its warp.
+obstacle("WISE_TRIOS_ROOM", { { 7, 4 } }, "CLEAR_BELL", "wise_trio_door_scene", nil, "out")
 -- MahoganyTown.asm: the Rage Candy Bar merchant blocks Route 44 until the
 -- Radio Tower takeover (EVENT_MAHOGANY_TOWN_POKEFAN_M_BLOCKS_EAST)
 obstacle("MAHOGANY_TOWN", { { 19, 8 }, { 19, 9 } }, "TAKEOVER", "rage_candy_merchant")
@@ -394,6 +402,18 @@ C.keyAreas = {
   { id = "UG_SWITCHES", map = "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES", x = 10, y = 1, grants = { "UG_SWITCHES" },
     manual = true, label = "Underground switch puzzle", note = "the three switches open the shutters (ugdoor_def 1-11)",
     solved = UG_PATH_OPEN, sequence = UG_SEQUENCE },
+  -- EmergencySwitchScript (bg_event 20,11, on the warehouse side): from any
+  -- state it sets position 7, which opens shutters 3,5,6,8,9,11 and closes
+  -- the rest, the same set as switches 3, 2, 1, so the path between the
+  -- warehouse and the switches opens from this side too (and stays open;
+  -- the script leaves the position at 6). Flipping it again (when
+  -- EVENT_EMERGENCY_SWITCH is set) closes everything.
+  { id = "UG_EMERGENCY_SWITCH", map = "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES", x = 20, y = 11,
+    grants = { "UG_SWITCHES" }, manual = true, label = "Underground emergency switch",
+    panel = { x = 20, y = 11, facing = "up" }, solved = UG_PATH_OPEN,
+    sequence = { reset = "only when EVENT_EMERGENCY_SWITCH is not set (a second flip closes every shutter)",
+      { flag = "EVENT_EMERGENCY_SWITCH", x = 20, y = 11, facing = "up", label = "Emergency switch" } },
+    note = "the switch on the warehouse side opens the same shutters as 3, 2, 1" },
   { id = "DIRECTOR", map = "GOLDENROD_UNDERGROUND_WAREHOUSE", x = 12, y = 8, req = "TAKEOVER", grants = { "CARD_KEY" } },
   { id = "RADIO_TOWER", map = "RADIO_TOWER_5F", x = 16, y = 5, req = { "TAKEOVER", "STARTER" },
     grants = { "CLEARED_RADIO_TOWER", "CLEAR_BELL" }, note = "RadioTower5FRocketBossScript" },
