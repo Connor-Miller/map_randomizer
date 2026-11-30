@@ -92,7 +92,7 @@ Or add it to a project's `.mcp.json`:
   "mcpServers": {
     "map-randomizer": {
       "command": "node",
-      "args": ["/Users/connor/source/repos/map_randomizer/mcp/dist/main.js"]
+      "args": ["/path/to/map_randomizer/mcp/dist/main.js"]
     }
   }
 }
