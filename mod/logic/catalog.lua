@@ -135,6 +135,12 @@ C.excludedMaps = {
 C.fixedDoors = {
   ["GOLDENROD_MAGNET_TRAIN_STATION#3"] = "Magnet Train car", ["GOLDENROD_MAGNET_TRAIN_STATION#4"] = "Magnet Train car",
   ["SAFFRON_MAGNET_TRAIN_STATION#3"] = "Magnet Train car", ["SAFFRON_MAGNET_TRAIN_STATION#4"] = "Magnet Train car",
+  -- Blackthorn Gym's stairs stay vanilla: 2F's three holes drop into 1F
+  -- pockets closed by the boulder bridges, and each pocket's way out is its
+  -- stairs back up (BlackthornGym1F.asm warps 3, 4). Shuffled, a fall
+  -- before the boulders could land in a pocket with no way out (johto 4242).
+  ["BLACKTHORN_GYM_1F#3"] = "gym stairs", ["BLACKTHORN_GYM_1F#4"] = "gym stairs",
+  ["BLACKTHORN_GYM_2F#1"] = "gym stairs", ["BLACKTHORN_GYM_2F#2"] = "gym stairs",
 }
 
 -- Pocket rooms: entered through a fixed door and left the same way (the
@@ -431,22 +437,29 @@ C.keyAreas = {
   -- boulder's start cell, hole the warp tile it must go down, done the
   -- boulder object's event flag (set when it disappears down the hole)
   { id = "BLACKTHORN_BOULDER_1", map = "BLACKTHORN_GYM_2F", x = 8, y = 2, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_1" },
-    hole = { x = 8, y = 3 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_1" },
+    hole = { x = 8, y = 3 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_1",
+    manual = true, label = "Blackthorn Gym boulder 1", solved = "EVENT_BOULDER_IN_BLACKTHORN_GYM_1" },
   { id = "BLACKTHORN_BOULDER_2", map = "BLACKTHORN_GYM_2F", x = 2, y = 3, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_2" },
-    hole = { x = 2, y = 5 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_2" },
+    hole = { x = 2, y = 5 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_2",
+    manual = true, label = "Blackthorn Gym boulder 2", solved = "EVENT_BOULDER_IN_BLACKTHORN_GYM_2" },
   { id = "BLACKTHORN_BOULDER_3", map = "BLACKTHORN_GYM_2F", x = 6, y = 16, req = "STRENGTH", grants = { "BLACKTHORN_BOULDER_3" },
-    hole = { x = 8, y = 7 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_3" },
+    hole = { x = 8, y = 7 }, done = "EVENT_BOULDER_IN_BLACKTHORN_GYM_3",
+    manual = true, label = "Blackthorn Gym boulder 3", solved = "EVENT_BOULDER_IN_BLACKTHORN_GYM_3" },
   -- IcePathB1F.asm stonetable: boulder n on hole warp n+2 clears
   -- EVENT_BOULDER_IN_ICE_PATH_<n>A, and that boulder appears on B2F's ice
   -- (catalog.iceStoppers)
   { id = "ICE_PATH_BOULDER_1", map = "ICE_PATH_B1F", x = 11, y = 7, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_1" },
-    hole = { x = 11, y = 2 }, done = "EVENT_BOULDER_IN_ICE_PATH_1" },
+    hole = { x = 11, y = 2 }, done = "EVENT_BOULDER_IN_ICE_PATH_1",
+    manual = true, label = "Ice Path boulder 1", solved = "EVENT_BOULDER_IN_ICE_PATH_1" },
   { id = "ICE_PATH_BOULDER_2", map = "ICE_PATH_B1F", x = 7, y = 8, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_2" },
-    hole = { x = 4, y = 7 }, done = "EVENT_BOULDER_IN_ICE_PATH_2" },
+    hole = { x = 4, y = 7 }, done = "EVENT_BOULDER_IN_ICE_PATH_2",
+    manual = true, label = "Ice Path boulder 2", solved = "EVENT_BOULDER_IN_ICE_PATH_2" },
   { id = "ICE_PATH_BOULDER_3", map = "ICE_PATH_B1F", x = 8, y = 9, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_3" },
-    hole = { x = 5, y = 12 }, done = "EVENT_BOULDER_IN_ICE_PATH_3" },
+    hole = { x = 5, y = 12 }, done = "EVENT_BOULDER_IN_ICE_PATH_3",
+    manual = true, label = "Ice Path boulder 3", solved = "EVENT_BOULDER_IN_ICE_PATH_3" },
   { id = "ICE_PATH_BOULDER_4", map = "ICE_PATH_B1F", x = 17, y = 7, req = "STRENGTH", grants = { "ICE_PATH_BOULDER_4" },
-    hole = { x = 12, y = 13 }, done = "EVENT_BOULDER_IN_ICE_PATH_4" },
+    hole = { x = 12, y = 13 }, done = "EVENT_BOULDER_IN_ICE_PATH_4",
+    manual = true, label = "Ice Path boulder 4", solved = "EVENT_BOULDER_IN_ICE_PATH_4" },
   -- Kanto
   { id = "POWER_PLANT", map = "POWER_PLANT", x = 14, y = 10, grants = { "MET_MANAGER" } },
   { id = "CERULEAN_GRUNT", map = "CERULEAN_GYM", x = 7, y = 13, req = "MET_MANAGER", grants = { "GRUNT_RAN" },

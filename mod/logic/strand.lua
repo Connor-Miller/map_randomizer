@@ -326,8 +326,15 @@ function Strand.check(world, result, opts)
   local nodes = {}
   for n in pairs(result.reached) do nodes[#nodes + 1] = n end
   table.sort(nodes)
-  local safe, modes = {}, {}
-  for _, s0 in ipairs(world.start) do safe[s0] = true end
+  -- `abs`: proven to get home on its own (the start; walking or flying home;
+  -- blacking out; reaching another `abs` region). `safe` adds the regions the
+  -- per-edge rule proves, which only holds for a player who came in over one
+  -- of the checked edges, so those are never a target for another region: a
+  -- pocket entered over a one-way drop, whose only other door leads to a room
+  -- that is "safe" because it can walk back into the pocket, proves nothing
+  -- (johto 4242, Blackthorn Gym 1F and the Dance Theater).
+  local safe, abs, modes = {}, {}, {}
+  for _, s0 in ipairs(world.start) do safe[s0] = true; abs[s0] = true end
   local checked, edgeChecks = 0, 0
   for _, n in ipairs(nodes) do modes[n] = modeFor(n) end
   local lastFail, walkTried = {}, {}
@@ -336,11 +343,11 @@ function Strand.check(world, result, opts)
       if not safe[n] then
         local names = namesAt({ missing[n] or {} })
         if blackout and escapes(n, stateFor(names), true) then
-          safe[n] = true
+          safe[n] = true; abs[n] = true
         elseif not walkTried[n] then
           walkTried[n] = true
           checked = checked + 1
-          if returns(n, names, modes[n], false) then safe[n] = true end
+          if returns(n, names, modes[n], false) then safe[n] = true; abs[n] = true end
         end
       end
     end
@@ -351,31 +358,41 @@ function Strand.check(world, result, opts)
         if not safe[n] then
           local mode = modes[n]
           local has = stateFor(namesAt({ missing[n] or {} }))
-          if canReach(world, adj, { n }, safe, has, mode) then
-            safe[n] = true; changed = true
+          if canReach(world, adj, { n }, abs, has, mode) then
+            safe[n] = true; abs[n] = true; changed = true
           elseif blackout then
             -- the per-edge rule leans on the player's own trajectory: the
             -- source was safe for them, by any means, blackout included. So
             -- it may not prove a Center safe in phase 1 (a cut-off area
             -- entered over a one-way edge is "safe" only by blacking out).
-            local ok, any = true, false
+            -- every used way in must lead home (to an `abs` region) or back
+            -- to where the player came from, under the names they hold for
+            -- having come that way. If every way in leads home, the region
+            -- is `abs` itself: whoever stands there came in one of those
+            -- ways and holds what that way needs.
+            local ok, any, allHome = true, false, true
             for _, e in ipairs(rev[n] or {}) do
               local a = e.to
               if a ~= n and result.reached[a] and Req.eval(e.req, result.has) then
                 any = true
                 edgeChecks = edgeChecks + 1
                 local hasE = stateFor(namesAt({ missing[n] or {}, missing[a] or {}, Req.definite(e.req) }))
-                local tset = { [a] = true }
-                for k in pairs(safe) do tset[k] = true end
-                if not (escapes(n, hasE, blackout) or canReach(world, adj, { n }, tset, hasE, mode)) then
-                  ok = false
-                  lastFail[n] = "entered from " .. Strand.node(world, a) .. " [" .. Req.show(e.req) ..
-                    "], cannot get back there or to a safe region"
-                  break
+                local home = escapes(n, hasE, blackout) or canReach(world, adj, { n }, abs, hasE, mode)
+                if not home then
+                  allHome = false
+                  if not canReach(world, adj, { n }, { [a] = true }, hasE, mode) then
+                    ok = false
+                    lastFail[n] = "entered from " .. Strand.node(world, a) .. " [" .. Req.show(e.req) ..
+                      "], cannot get back there or to a safe region"
+                    break
+                  end
                 end
               end
             end
-            if ok and any then safe[n] = true; changed = true end
+            if ok and any then
+              safe[n] = true; changed = true
+              if allHome then abs[n] = true end
+            end
           end
         end
       end
@@ -420,7 +437,7 @@ function Strand.check(world, result, opts)
             -- source's names hold; back to the source or any safe region
             local hasF = stateFor(namesAt({ missing[a] or {}, Req.definite(f.req) }))
             local tset = { [a] = true }
-            for k in pairs(safe) do tset[k] = true end
+            for k in pairs(abs) do tset[k] = true end
             local ok = escapes(t, hasF, true) or canReach(world, adj, { t }, tset, hasF, modeFor(t))
             forced[#forced + 1] = { id = f.id, from = a, to = t, ok = ok }
             if not ok then

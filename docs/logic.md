@@ -317,6 +317,21 @@ proves that for each layout, and `beatable()` rejects the layout if the proof fa
   region under necessary(a) ∪ necessary(n) ∪ the edge's definite names.
   Getting back may also mean blacking out (wild battles here and a party) or Fly
   (outdoors with FLY).
+- **Two kinds of safe.** A region is *absolutely* safe when it walks, flies
+  or blacks out home, or reaches another absolutely safe region. It is safe
+  *relative to its entry* when the per-edge rule proves it: every edge into
+  it leads back to its source.
+  - Only absolutely safe regions are targets for other regions, whether by
+    walking or as the per-edge rule's fallback.
+  - A region proven by the per-edge rule only promises a way back to
+    whoever came in, so using it as a target is circular. Johto 4242 shows
+    how: Blackthorn Gym 2F's hole drops into a 1F pocket whose only door is
+    the Dance Theater. The theater "walks back" into the pocket, and the
+    pocket "reaches" the theater. With no wild cells and no Fly, that was a
+    softlock.
+  - Blackthorn Gym's 1F↔2F stairs stay vanilla (`catalog.fixedDoors`). Each
+    2F hole drops into a 1F pocket closed by the boulder bridges, and the
+    stairs are that pocket's way back up.
 - **forced moves** are checked from their landing under the source's names.
 - **Strandings** are the reached regions that are not safe. A beatable seed has 0.
 

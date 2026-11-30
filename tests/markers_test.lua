@@ -138,6 +138,21 @@ local k, label = kindAt("VIOLET_GYM", 5, 1, state({ "EVENT_BEAT_FALKNER" }))
 ok(k == "story" and label == "FALKNER", "Falkner beaten, TM31 not given: story (" .. tostring(k) .. ")")
 ok(kindAt("VIOLET_GYM", 5, 1, state({ "EVENT_BEAT_FALKNER", "EVENT_GOT_TM31_MUD_SLAP" })) == nil,
   "Falkner beaten and TM31 given: nothing")
+-- Elm's lab: the starter balls are gifts; Elm's own story marker (the
+-- ELM_EGG key area) belongs to Elm at (5,2), never to a ball
+do
+  local ball = entryAt("ELMS_LAB", 6, 3)
+  local elm = entryAt("ELMS_LAB", 5, 2)
+  -- the game's checker answers engine flags too (no badges at a new game);
+  -- an unknown engine flag would leave Elm's Master Ball branch live
+  local function withEngine(st) st.engine = function() return false end; return st end
+  local kb, lb = I.evaluate(ball, withEngine(state()))
+  local ke = I.evaluate(elm, withEngine(state()))
+  local kb2 = I.evaluate(ball, withEngine(state({ "EVENT_GOT_A_POKEMON_FROM_ELM", "EVENT_GOT_CHIKORITA_FROM_ELM" })))
+  ok(kb == "gift" and lb == "CYNDAQUIL" and ke == nil and ball.story == nil and elm.story == "ELM_EGG" and kb2 == nil,
+    ("Elm's lab: Cyndaquil's ball is a gift (%s %s) until a starter is taken; ELM_EGG is Elm's"):format(
+      tostring(kb), tostring(lb)))
+end
 -- Whitney cries after the battle; her badge and TM45 come later, and the
 -- marker stays until the TM is given
 do

@@ -78,6 +78,16 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Anti-strand: regions proven safe only by "every way in leads back out"
+  are no longer targets for other regions (that was circular). A one-way
+  drop into a pocket whose only other room walks back into it is now a
+  stranding, as in johto 4242's Blackthorn Gym 1F with the Dance Theater
+  (ADR 0006 amendment). Blackthorn Gym's stairs stay vanilla, so 2F's holes
+  drop into pockets whose way out is the stairs back up. `LOGIC_VERSION`
+  2026-11-29.10.
+- Ice Path and Blackthorn boulder key areas are manual steps (`manual`,
+  `label`, `solved` = the boulder's fallen flag), so a driver stops for them
+  instead of counting them done.
 - The logic reads a pristine copy of the map blocks taken at mods.loaded.
   The engine's changeblock edits the shared map tables, and a CONTINUE,
   checkpoint load or QUIT in the same session drops the undo log, so a

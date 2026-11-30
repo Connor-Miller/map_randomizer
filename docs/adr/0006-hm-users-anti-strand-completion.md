@@ -73,3 +73,31 @@ The mod publishes the list as `exports.completion` and adds a **GOALS** row to t
   - `exports.completed` lists the ids. `Completion.evaluate(getFlag, scope, stored)` ORs the record with the live flags, and the GOALS row uses it.
   - Without `stored`, `evaluate` behaves as before.
 - **Not covered:** a save that beat the league and was then reset before this build has no record, so those items count only while their flags hold. The flags come back when the league is beaten again.
+
+## Amendment (2026-11-29): per-edge proofs are not targets
+
+- **The bug.** Johto 4242 (the restart) softlocked in Blackthorn Gym 1F.
+  - The player took 2F's one-way hole (8,7) with no boulders down, into a 1F pocket.
+  - The pocket's only door leads to the Dance Theater. It has no wild cells, and no trainer can be reached.
+- **Why the proof passed it.** The fixpoint let any region reach any "safe" region, including ones the per-edge rule proved.
+  - The Dance Theater was safe by the per-edge rule: it can walk back into the pocket it was entered from.
+  - The pocket was then safe because it reached the theater.
+  - The per-edge proof only guarantees a way back to the predecessor, and the predecessor here was the pocket itself, so the argument went in a circle.
+- **The fix.**
+  - `strand.lua` keeps an `abs` set: the start, plus every region that walks, flies or blacks out home, or reaches another `abs` region.
+  - Only `abs` regions are targets, both for `canReach` and for the per-edge rule's fallback (alongside the edge's own source).
+  - Per-edge regions still count as safe for themselves.
+- **Effect.**
+  - A minimal four-region test of this shape was accepted before and is rejected now.
+  - The run's stored layout (built under .9) now shows 5 strandings: the Blackthorn pocket and four other two-region pockets.
+- **Refinement.** A region the per-edge rule proves becomes `abs` when every way in leads home, not merely back to the source.
+- **Blackthorn Gym's stairs stay vanilla.** The 2F holes were the most common trap.
+- **Cost.** Pass rates over seeds 1–200 (full: 1–100):
+
+  | Scope | Before | After |
+  |---|---|---|
+  | full | 63.9% | 4.4% |
+  | johto | 34.4% | 4.1% |
+
+  The old rule hid one-way entries into areas that cannot get home under the names any player there must hold. The commonest left are Wise Trio's (7,4) arrival, the Mahogany Mart stairs from the Rocket Base, Tin Tower 1F from 2F, the Ruins drop, Route 27 and Olivine Lighthouse's holes. A search now takes about 25 attempts: about 1 s for johto and 3 s for full.
+- `LOGIC_VERSION` is 2026-11-29.10.

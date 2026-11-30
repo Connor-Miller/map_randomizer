@@ -265,25 +265,33 @@ do
 end
 local safeSet = {}
 for _, id in ipairs(exports.safeCenters or {}) do safeSet[id] = true end
-check(exports.seed == 12345 and exports.scope == "johto", "johto seed 12345 is built (" .. tostring(exports.seed) .. ")")
+check(exports.inputSeed == 12345 and exports.scope == "johto", "johto seed 12345 is built (derived " .. tostring(exports.seed) .. ")")
 -- the safe set depends on the layout (it changes with LOGIC_VERSION); the
 -- checks below take any safe Center and Olivine's, cut off on this seed
 local SAFE = (exports.safeCenters or {})[1]
-check(SAFE ~= nil and not safeSet.OLIVINE_POKECENTER_1F,
-  "exports.safeCenters: some Centers are safe respawns, Olivine's (cut off) is not (" ..
+-- an unsafe Center on this layout, if there is one (Olivine's was, on the
+-- segment 3 layout)
+local UNSAFE
+for _, id in ipairs({ "OLIVINE_POKECENTER_1F", "AZALEA_POKECENTER_1F", "CIANWOOD_POKECENTER_1F", "ECRUTEAK_POKECENTER_1F",
+    "MAHOGANY_POKECENTER_1F", "BLACKTHORN_POKECENTER_1F", "GOLDENROD_POKECENTER_1F", "VIOLET_POKECENTER_1F",
+    "CHERRYGROVE_POKECENTER_1F", "ROUTE_32_POKECENTER_1F", "INDIGO_PLATEAU_POKECENTER_1F" }) do
+  if not safeSet[id] and not UNSAFE then UNSAFE = id end
+end
+check(SAFE ~= nil and UNSAFE ~= nil,
+  "exports.safeCenters: some Centers are safe respawns, " .. tostring(UNSAFE) .. " is not (" ..
   table.concat(exports.safeCenters or {}, ",") .. ")")
 -- no safe Center yet: the drop, a heal at Olivine, a whiteout -> home
 Runtime.emit("map.entered", { mapId = "RUINS_OF_ALPH_OUTSIDE" })
-Runtime.emit("map.entered", { mapId = "OLIVINE_POKECENTER_1F" })
-check(exports.unsafeCenter == "OLIVINE_POKECENTER_1F", "healing at Olivine's Center is reported as not moving the respawn")
+Runtime.emit("map.entered", { mapId = UNSAFE })
+check(exports.unsafeCenter == UNSAFE, "healing at an unsafe Center is reported as not moving the respawn")
 local cut = { blackoutMap = "OLIVINE_CITY" }
 Runtime.emit("world.blacked_out", { save = cut })
 check(cut.blackoutMap == nil and exports.lastWhiteout == "home",
-  "drop, heal in the cut-off area, whiteout: the player goes home, not to Olivine (" .. tostring(cut.blackoutMap) .. ")")
+  "drop, heal in the cut-off area, whiteout: the player goes home, not to the unsafe Center (" .. tostring(cut.blackoutMap) .. ")")
 -- a safe Center, then the unsafe one: the safe one is kept
 Runtime.emit("map.entered", { mapId = SAFE })
 Runtime.emit("map.entered", { mapId = "ROUTE_33" })
-Runtime.emit("map.entered", { mapId = "OLIVINE_POKECENTER_1F" })
+Runtime.emit("map.entered", { mapId = UNSAFE })
 local save = { blackoutMap = "ROUTE_36" }
 Runtime.emit("world.blacked_out", { save = save })
 check(save.blackoutMap == SAFE, "a whiteout lands in the last safe Center, " .. tostring(SAFE) .. " (" ..

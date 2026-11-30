@@ -411,6 +411,41 @@ do
   check(reaches(10, 5, {}), "Route 32 north to Violet is free (the push is one-way)")
 end
 
+-- ------------------------------------------------------------ strand pockets
+section("strand: one-way drop into a closed pocket")
+do
+  -- johto 4242 restart: Blackthorn Gym 2F's hole (8,7) drops into a 1F
+  -- pocket whose only door leads to the Dance Theater and back. The Dance
+  -- Theater was "safe" by the per-edge rule (it walks back into the pocket),
+  -- and the pocket was then "safe" because it reached the Dance Theater: a
+  -- circle. Per-edge regions are no longer a target for other regions.
+  local function mini()
+    local nodes = {
+      { map = "START", region = 1 }, { map = "GYM_2F", region = 1 },
+      { map = "GYM_1F", region = 7 }, { map = "DANCE_THEATER", region = 1 },
+    }
+    local adj = {
+      [1] = { { to = 2 } }, [2] = { { to = 1 }, { to = 3, kind = "warp" } },
+      [3] = { { to = 4, kind = "door" } }, [4] = { { to = 3, kind = "door" } },
+    }
+    local world = { nodes = nodes, start = { 1 }, catalog = { initial = {} }, derived = {}, derivedOrder = {},
+      keyAreas = {}, wildNodes = {}, outdoorNodes = {}, centers = {}, forced = {} }
+    local result = { adj = adj, reached = { [1] = true, [2] = true, [3] = true, [4] = true }, has = {} }
+    return world, result
+  end
+  local world, result = mini()
+  local st = Strand.check(world, result)
+  local stuck = {}
+  for _, f in ipairs(st.failures) do stuck[world.nodes[f.node].map] = true end
+  check(not st.ok and stuck.GYM_1F, "a one-way drop into a pocket whose only other room leads back is a stranding")
+  -- the same pocket with a wild cell is fine: a whiteout takes the player home
+  local world2, result2 = mini()
+  world2.wildNodes[3] = true
+  result2.has.STARTER = true
+  world2.catalog.initial = { "STARTER" }
+  check(Strand.check(world2, result2).ok, "the same pocket with wild encounters is not a stranding (blackout)")
+end
+
 -- ------------------------------------------------------------ door scenes
 section("door coord events")
 do
