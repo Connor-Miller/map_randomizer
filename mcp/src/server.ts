@@ -289,9 +289,9 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("heal", {
     title: "Heal at a Pokemon Center",
-    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before, party, respawn (where your NEXT whiteout lands: the mod's last safe Center, else home; respawn_at has the cell) and last_whiteout (where the last one landed). With go=true it first travels to the nearest heal point (over the randomized doors).",
+    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before, party, respawn (where your NEXT whiteout lands: the mod's last safe Center, else home; respawn_at has the cell) and last_whiteout (where the last one landed). With go=true it first travels to the nearest heal point (over the randomized doors); when the trip can't get there and the RETURN WING would, it says hint return_home.",
     inputSchema: {
-      go: z.boolean().optional().describe("Not at a heal point? Travel to the nearest one first (a Center nurse, Elm's lab healing machine or the Route 26 heal house; running from wild battles; poison is treated with a cure or potion from the bag on the way), then heal."),
+      go: z.boolean().optional().describe("Not at a heal point? Travel to the nearest one first (a Center nurse, Elm's lab healing machine or the Route 26 heal house; running from wild battles, but switching to a safer Pokemon or stopping first when a failed run could faint the lead; poison is treated with a cure, then the smallest potion, from the bag on the way, or not at all when the Center is close enough to make on the HP left), then heal."),
       centers_only: z.boolean().optional().describe("With go: only Pokemon Centers."),
       on_encounter: z.enum(["stop", "run"]).optional().describe("With go: what to do with wild battles on the way. Default run."),
       anyway: z.boolean().optional().describe("With go: go even when no heal point lets you come back to this map afterwards (otherwise it stops with reason no_return and says whether a whiteout's respawn leads back)."),

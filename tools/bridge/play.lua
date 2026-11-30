@@ -1775,7 +1775,7 @@ function P.talkTo(x, y, opts)
   local walked
   if best.x ~= px or best.y ~= py then
     walked = P.walkTo(best.x, best.y, { on_encounter = opts.on_encounter, max_frames = opts.max_frames,
-      no_hop = noHop })
+      no_hop = noHop, hp_guard = opts.hp_guard })
     if not walked.ok or walked.reason ~= "arrived" then
       walked.talked = false
       return walked
@@ -1876,7 +1876,24 @@ function C.heal(req)
       if trip.reason ~= "hp_low" then break end
       local slot = trip.hp_low.slot
       local used
-      for _, item in ipairs({ "ANTIDOTE", "FULL_HEAL", "FULL_RESTORE", "SUPER_POTION", "POTION", "HYPER_POTION" }) do
+      -- close enough to make it on the HP left (poison takes 1 HP every 4
+      -- steps)? Then spend nothing and go on without the guard
+      local hpLeft = trip.hp_low.hp or 0
+      local okp, near = pcall(P.route().plan, { nearest = req.centers_only and "POKECENTER" or "HEAL" }, { brief = false })
+      local stepsLeft
+      if okp and near and near.ok then
+        local tgt = (near.steps and near.steps[1] and near.steps[1].exit ~= json.null and near.steps[1].exit) or near.final
+        if #(near.steps or {}) <= 1 and tgt then
+          local path = A.planPath(game(), tgt.x, tgt.y, A.fieldMoveOpts(game()))
+          stepsLeft = path and (#path + (#(near.steps or {}) == 1 and 12 or 0)) or nil
+        end
+      end
+      if stepsLeft and stepsLeft * 1 < (hpLeft - 1) * 4 then
+        cured[#cured + 1] = "none needed (" .. stepsLeft .. " steps left on " .. hpLeft .. " HP)"
+        guard = 0
+        goto again
+      end
+      for _, item in ipairs({ "ANTIDOTE", "FULL_HEAL", "POTION", "SUPER_POTION", "HYPER_POTION", "FULL_RESTORE" }) do
         if A.inventoryCount(game(), item) > 0 then
           local ok = pcall(C.use_item, { item = item, target = slot })
           if ok then used = item break end
@@ -1884,10 +1901,24 @@ function C.heal(req)
       end
       cured[#cured + 1] = used or "none"
       if not used then guard = 0 end
+      ::again::
     end
     if not trip.ok then
       trip.healed = false
       trip.note = "could not reach a Pokemon Center: " .. tostring(trip.reason)
+      -- the RETURN WING goes to the safe Center (no battle, no money lost):
+      -- the obvious way when the walk is blocked by a puzzle or a pocket
+      local ex = A.exportsOf(game())
+      local wing = ex and type(ex.returnItem) == "string" and ex.returnItem or nil
+      local blocked = trip.reason ~= "battle" and trip.reason ~= "trainer" and trip.reason ~= "time_budget"
+        and trip.reason ~= "interrupted" and trip.reason ~= "trapped"
+      if blocked and wing and A.inventoryCount(game(), wing) > 0 then
+        local nr = A.nextRespawn(game())
+        if nr and nr.source == "last safe Center" and nr.map ~= A.mapId(game()) then
+          trip.hint = "return_home"
+          trip.note = trip.note .. "; the " .. wing .. " takes you to " .. tostring(nr.map) .. ": return_home, then heal"
+        end
+      end
       return trip
     end
     g = game()
@@ -1898,7 +1929,8 @@ function C.heal(req)
       .. "; heal works at a Pokemon Center nurse, Elm's lab machine or the Route 26 heal house (or pass go=true)")
   end
   local before = A.partyBrief(g)
-  local r = P.talkTo(nurse.x, nurse.y, { answers = { "yes", "yes" }, max_presses = 30, allow_one_way = true })
+  -- the last steps to the counter never stop on the poison guard
+  local r = P.talkTo(nurse.x, nurse.y, { answers = { "yes", "yes" }, max_presses = 30, allow_one_way = true, hp_guard = 0 })
   r.heal_point = nurse.kind
   if r.reason == "choice" or r.reason == "max_presses" or r.reason == "timeout" then
     -- more prompts than expected: keep going, still saying yes
@@ -1919,7 +1951,7 @@ function C.heal(req)
     -- last step): clear it and try the heal point once more
     if A.busy(game()) then P.advanceDialogue({ max_presses = 20 }) end
     P.settle(120, 8)
-    local r2 = P.talkTo(nurse.x, nurse.y, { answers = { "yes", "yes" }, max_presses = 30, allow_one_way = true })
+    local r2 = P.talkTo(nurse.x, nurse.y, { answers = { "yes", "yes" }, max_presses = 30, allow_one_way = true, hp_guard = 0 })
     for _, p in ipairs(r2.pages or {}) do r.pages = r.pages or {}; r.pages[#r.pages + 1] = p end
     r.reason, r.retried = r2.reason, true
   end
@@ -2827,6 +2859,12 @@ local baseLoad = C.checkpoint_load
 function C.checkpoint_load(req)
   local r = baseLoad(req)
   pcall(function() P.route().resetWarns() end)
+  -- the mod sets exports.lastWhiteout on world.blacked_out and never clears
+  -- it; the loaded save has not whited out this session (heal reports it)
+  pcall(function()
+    local ex = A.exportsOf(game())
+    if type(ex) == "table" then ex.lastWhiteout = nil end
+  end)
   return r
 end
 
