@@ -66,6 +66,7 @@ function answer(req: Req): Record<string, unknown> {
     case "debug_exports":
     case "black_out":
     case "debug_rng":
+    case "debug_give":
       return { ok: true, result: { echo: req.cmd } };
     default:
       return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
@@ -453,5 +454,18 @@ test("MCP round 10: catch / learner / wild_here, heal anyway, solve_puzzle on_en
   assert.ok(desc("switch").includes("trapped") && desc("run").includes("trapped"));
   assert.ok(desc("route_to").includes("after_win"));
   assert.ok(desc("black_out").includes("not_yet"));
+  await client.close();
+});
+
+test("MCP phase 2a: debug_give, hm_free in descriptions", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "debug_give", arguments: { items: { HM_SURF: 1 }, badges: ["FOG"] } });
+  assert.deepEqual([seen.at(-1)!.items, seen.at(-1)!.badges], [{ HM_SURF: 1 }, ["FOG"]]);
+  const bad = await client.callTool({ name: "debug_give", arguments: { items: { HM_SURF: 5000 } } });
+  assert.ok(bad.isError);
+  const { tools } = await client.listTools();
+  const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
+  assert.ok(desc("get_state").includes("hm_free") && desc("get_state").includes("layout_warning"));
+  assert.ok(desc("walk_to").includes("CUT"));
   await client.close();
 });

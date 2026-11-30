@@ -242,6 +242,9 @@ return function(game)
     s.markers = A.markers(game)
     -- where the next whiteout lands (the mod's last safe Center, else home)
     s.respawn = A.nextRespawn(game) or json.null
+    -- top level too: a warning an agent must not miss
+    s.layout_warning = s.seed and s.seed ~= json.null and s.seed.layout_warning or json.null
+    s.hm_free = s.seed and s.seed ~= json.null and s.seed.hm_free or false
     s.held = {}
     for b in pairs(held) do s.held[#s.held + 1] = b end
     table.sort(s.held)
@@ -420,6 +423,32 @@ return function(game)
   -- Dev aid: dump a stack state's plain fields (depth 0 = top).
   function C.debug_screen(req)
     return A.debugScreen(game, int(req.depth, 0, 0, 20, "depth"))
+  end
+
+  -- Dev/test only: put items in the bag and badges on the trainer card, to
+  -- set up a fixture (an HM without a learner for hm_free). Never part of
+  -- a proof run.
+  function C.debug_give(req)
+    local save = game.save
+    if not save then reject("not_ready", "no save") end
+    local given = {}
+    for item, n in pairs(type(req.items) == "table" and req.items or {}) do
+      local count = tonumber(n)
+      if not count or count < 0 or count > 999 then reject("bad_request", "item counts are 0-999") end
+      if not (game.data and game.data.items and game.data.items[item]) then reject("bad_request", "no item " .. tostring(item)) end
+      save.inventory = save.inventory or {}
+      save.inventory[item] = count > 0 and count or nil
+      given[#given + 1] = item .. "=" .. count
+    end
+    for _, badge in ipairs(type(req.badges) == "table" and req.badges or {}) do
+      save.player = save.player or {}
+      save.player.badges = save.player.badges or {}
+      save.player.badges[tostring(badge):upper()] = true
+      given[#given + 1] = tostring(badge):upper() .. " badge"
+    end
+    local r = brief()
+    r.given = given
+    return r
   end
 
   -- Dev/test only: set keys on the mod's exports table (levelCap,

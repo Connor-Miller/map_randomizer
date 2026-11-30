@@ -224,6 +224,47 @@ check(p1 == first and p1.species == "CYNDAQUIL" and p1.level == 15 and p2.specie
     p2.species, p2.level))
 local r4 = ItemEffects.useWithoutTarget("SUPER_RARE_CANDY", data, { game = fakeGame })
 check(r4.used and r4.keep and tostring(r4.text):find("already"), "SUPER CANDY again: the team is already there (" .. tostring(r4.text) .. ")")
+-- cap off: the SUPER CANDY does nothing and says why (ADR 0012)
+loader.modOptions.map_randomizer = { level_cap = "off" }
+local low = Mon.new(data, "CYNDAQUIL", 4, {})
+fakeGame.save.party, fakeGame.tails = { low }, {}
+local rOff = ItemEffects.useWithoutTarget("SUPER_RARE_CANDY", data, { game = fakeGame })
+Runtime.emit("screen.popped", { state = { screenId = "TextBox" } })
+check(rOff.used and rOff.keep and tostring(rOff.text):find("LEVEL CAP") and low.level == 4 and #fakeGame.tails == 0,
+  "cap off: SUPER CANDY raises nothing and asks for LEVEL CAP (" .. tostring(rOff.text) .. ")")
+loader.modOptions.map_randomizer = { level_cap = "on" }
+-- Day Care (ADR 0012): a mon that grew past the cap there comes back at the
+-- cap, with the engine's experience and stats for that level and the moves
+-- the Day Care gave it. Breeding.withdraw is the engine's own.
+local Breeding = require("src.core.gen2.Breeding")
+local stay = Mon.new(data, "CYNDAQUIL", 6, {})
+local keep = Mon.new(data, "PIDGEY", 20, {})
+local dcSave = { party = { stay, keep }, player = { money = 100000 } }
+Breeding.deposit(data, dcSave, "man", 1)
+Breeding.side(dcSave, "man").mon.experience = Mon.experienceForLevel(Mon.growthFor(data, data.pokemon.CYNDAQUIL.growthRate), 20)
+local dcScreen = { screenId = "Gen2DayCareMenu", save = dcSave }
+Runtime.emit("screen.pushed", { state = dcScreen })
+local _, back = Breeding.withdraw(data, dcSave, "man")
+local grownMoves = {}
+for _, m in ipairs(back.moves or {}) do grownMoves[#grownMoves + 1] = m.id end
+check(back.level == 20, "the Day Care grew Cyndaquil to Lv 20")
+Runtime.emit("screen.popped", { state = dcScreen })
+local backMoves = {}
+for _, m in ipairs(back.moves or {}) do backMoves[#backMoves + 1] = m.id end
+local want = Mon.new(data, "CYNDAQUIL", 9, { dvs = back.dvs })
+check(back.level == 9 and back.experience == want.experience and back.maxHp == want.maxHp and back.hp == back.maxHp
+  and back.stats.attack == want.stats.attack and back.stats.speed == want.stats.speed,
+  ("withdrawn above the cap: Lv 9 with Lv 9 experience and stats (Lv %s, exp %s/%s, HP %s/%s)"):format(back.level,
+    tostring(back.experience), tostring(want.experience), tostring(back.maxHp), tostring(want.maxHp)))
+check(table.concat(backMoves, ",") == table.concat(grownMoves, ","), "and keeps the moves it came back with (" .. table.concat(backMoves, ",") .. ")")
+check(keep.level == 20, "a party mon that was already there is left alone (Pidgey Lv 20)")
+loader.modOptions.map_randomizer = { level_cap = "off" }
+Breeding.deposit(data, dcSave, "lady", 1)
+Runtime.emit("screen.pushed", { state = dcScreen })
+local _, offBack = Breeding.withdraw(data, dcSave, "lady")
+Runtime.emit("screen.popped", { state = dcScreen })
+check(offBack and offBack.level == 20, "cap off: the Day Care's levels stand")
+loader.modOptions.map_randomizer = { level_cap = "on" }
 -- delivery: once into a scaling save
 local candySave = { inventory = {} }
 Runtime.emit("save.created", { save = candySave })

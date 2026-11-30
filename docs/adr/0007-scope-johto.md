@@ -41,3 +41,34 @@ A catalog fix (the Ruins chambers, ADR 0009) changed the layout johto seed 12345
 - **The bug:** the mod cached the layout it built at boot, keyed by seed and scope. After CONTINUE (or a bridge checkpoint) the engine points `mod.save` at the loaded save's `modData` (`Game2:adoptSave`), but the cache key often matched. So the loaded save's stored layout was ignored until a reboot, and `exports.layoutSource` stayed `"built"`. After a mod update that changes layouts, a loaded playthrough would have been routed by the new build's layout.
 - **The fix:** on `save.loaded` (CONTINUE, emitted by `Game2:continueGame` after the adopt) and `save.created` (NEW GAME), the mod drops its cached layout and safe Centers and builds again from the save. That means the stored layout (`"save"`), or a fresh one stored at once in a new save.
 - The bridge's checkpoint load already calls `Game2:continueGame`, the same path, so it needs no change. In game, `checkpoint_load j12345d-33` now reports `layout_source: "save"` with the save's own `logic_version` 2026-11-29.5.
+
+## Amendment (2026-11-29): older layouts, hm_free, and the maps a session moved
+
+- **Exact pairings.** A stored layout is applied exactly, including a door
+  this build keeps vanilla (Blackthorn Gym's stairs since .10, the trap doors
+  of .11). The warp hook always routed by the stored pair; now the logic does
+  too: `Logic.adjacency` drops a fixed door's own warp edges when the layout
+  pairs it, so the re-check below sees the layout in play.
+- **Re-checked under today's logic.** When `savedLayout.logicVersion` is not
+  this build's, the sweep and strand proof run on the stored layout (the safe
+  Centers already needed that sweep, so it costs nothing more).
+  `exports.layoutCheck = { logicVersion, from, beatable, strandings }`. If it
+  strands or is unbeatable, `exports.layoutWarning` says so, the log names the
+  first stranding, and GOALS adds a page ("OLD LAYOUT: IT MAY STRAND YOU. SAVE
+  OFTEN, OR START A NEW SEED."). The layout is not changed: reshuffling would
+  move every door of a playthrough.
+- **hm_free is stored like scope** (ADR 0014): `hmFree` in per-save storage
+  and in `savedLayout`. A save without it plays with learners needed.
+- **The maps a session moved (gen1recomp#3172).** `changeblock`
+  (`World:replaceBlock`) and `moveobject` (`World:moveObject`) write into the
+  map tables the whole session shares, and only the World that made the edit
+  undoes it (`restoreBlocks` / `restoreObjectSpawns`, on its next map load).
+  CONTINUE, QUIT and a soft reset build a new World, so an earlier session's
+  open shutters, open Ruins pits or a moved Elm stayed while the loaded save's
+  flags said otherwise. `mod/pristine.lua` copies every map's blocks and every
+  object's cell at mods.loaded, and on `save.loading` (CONTINUE and a
+  checkpoint load, before the World starts) and `save.created` (NEW GAME)
+  writes back whatever differs. Each map's callbacks then reapply what the
+  save's flags say. `exports.restoredMaps = { blocks, objects, on }`. The
+  engine builds map images per World, so no cache needs dropping.
+

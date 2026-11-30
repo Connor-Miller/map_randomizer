@@ -452,7 +452,7 @@ function Strand.check(world, result, opts)
   local states = 0
   for _ in pairs(backCache) do states = states + 1 end
   return { ok = #failures == 0, strandings = #failures, checkedRegions = checked, checkedEdges = edgeChecks,
-    forced = forced, failures = failures, distinctStates = states, safeCenters = safeCenters }
+    forced = forced, failures = failures, distinctStates = states, safeCenters = safeCenters, modes = modes }
 end
 
 -- "MAP.rN" for reports

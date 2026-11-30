@@ -290,6 +290,8 @@ local function siteLabel(names, site)
   end
   return "EVENT"
 end
+-- read-only: the label a site shows (mod/markers.lua's scene markers)
+I.siteLabel = siteLabel
 
 -- ---- per map ---------------------------------------------------------------
 

@@ -10,9 +10,15 @@
 --   2. Take an open door the player can actually use (its exit region is
 --      reached and its exit requirement holds) and pair it with a door of an
 --      island not yet placed. That island's other doors join the open set.
---   3. Repeat while islands remain. When only one usable open door is left,
---      the next door is drawn from those whose own island continues on free
---      edges to another door, so a dead end never closes the frontier.
+--   3. Repeat while islands remain. While the usable open doors are few
+--      (Shuffle.LOW or fewer), the next island is one that keeps the
+--      frontier open with the state so far: arriving through the drawn door,
+--      a walk inside it (requirements as they stand) reaches another of its
+--      doors that can be used now, or failing that a key area that grants
+--      something new. Only when no island does either, one whose free edges
+--      continue to another door; then any. Without this the frontier ran dry
+--      in most attempts (every open door behind a requirement whose item sat
+--      in an island not yet placed), and the sweep failed.
 --   4. Once every island is placed, the leftover open doors pair among
 --      themselves at random.
 --
@@ -26,6 +32,11 @@ local Prng = req("logic.prng")
 local Req = req("logic.req")
 
 local Shuffle = {}
+
+-- usable open doors at or below which step 3 picks a frontier-keeping island
+-- (measured: 1 leaves most attempts dry, 3 is best for both scopes, higher
+-- crowds the dead ends into the leftover pairing)
+Shuffle.LOW = 3
 
 -- Islands, fixed adjacency and per-door "continues on free edges" facts.
 -- Cached on the world (they depend only on the data and the catalog).
@@ -102,9 +113,19 @@ function Shuffle.islands(world)
     end
   end
 
+  -- node -> key areas standing there
+  local keyAt = {}
+  for _, k in ipairs(world.keyAreas) do
+    for _, n in ipairs(k.nodes) do
+      local l = keyAt[n]
+      if not l then l = {}; keyAt[n] = l end
+      l[#l + 1] = k
+    end
+  end
+
   local startRoot = world.start[1] and find(world.start[1])
   local out = { list = list, doorIsland = doorIsland, startIsland = byRoot[startRoot],
-    adj = adj, continues = continues, doorsAtExit = doorsAtExit }
+    adj = adj, continues = continues, doorsAtExit = doorsAtExit, keyAt = keyAt }
   world.islands = out
   return out
 end
@@ -204,6 +225,43 @@ function Shuffle.run(world, seed)
     end
   end
 
+  -- Arriving through door `id` of an unplaced island with the state so far:
+  -- "door" when a walk inside it reaches another of its doors that is usable
+  -- now, "grant" when it only reaches a key area that grants something new
+  -- (not a MON:), else nil.
+  local function keepsOpen(id)
+    local d = byId[id]
+    local seen, q, head = {}, {}, 1
+    for _, n in ipairs(d.arrivalNodes) do
+      if not seen[n] then seen[n] = true; q[#q + 1] = n end
+    end
+    while head <= #q do
+      local n = q[head]
+      head = head + 1
+      for _, other in ipairs(I.doorsAtExit[n] or {}) do
+        if other ~= id then
+          local o = byId[other]
+          for i, m in ipairs(o.exitNodes) do
+            if m == n and Req.eval(o.exitReqs[i], has) then return "door" end
+          end
+        end
+      end
+      for _, e in ipairs(I.adj[n] or {}) do
+        if not seen[e.to] and Req.eval(e.req, has) then seen[e.to] = true; q[#q + 1] = e.to end
+      end
+    end
+    for _, n in ipairs(q) do
+      for _, k in ipairs(I.keyAt[n] or {}) do
+        if not collected[k.id] and Req.eval(k.req, has) then
+          for _, g in ipairs(k.grants) do
+            if not has[g] and not g:find("^MON:") then return "grant" end
+          end
+        end
+      end
+    end
+    return nil
+  end
+
   local function takeAt(list, i)
     local v = list[i]
     list[i] = list[#list]
@@ -223,10 +281,21 @@ function Shuffle.run(world, seed)
     local a = pool[rng:int(#pool)]
     -- low on usable doors: the island must continue to another door
     local candidates = {}
-    if #ready <= 1 then
+    if #ready <= Shuffle.LOW then
+      local grants = {}
       for i, isl in ipairs(unplaced) do
         for _, id in ipairs(isl.doors) do
-          if I.continues[id] then candidates[#candidates + 1] = { i, id } end
+          local how = keepsOpen(id)
+          if how == "door" then candidates[#candidates + 1] = { i, id }
+          elseif how == "grant" then grants[#grants + 1] = { i, id } end
+        end
+      end
+      if #candidates == 0 then candidates = grants end
+      if #candidates == 0 then
+        for i, isl in ipairs(unplaced) do
+          for _, id in ipairs(isl.doors) do
+            if I.continues[id] then candidates[#candidates + 1] = { i, id } end
+          end
         end
       end
     end

@@ -14,11 +14,16 @@ luajit "$here/logic_test.lua" || status=1
 echo "== markers_test"
 luajit "$here/markers_test.lua" || status=1
 
+echo "== qol_test"
+luajit "$here/qol_test.lua" || status=1
+
 echo "== engine_hook_test"
 if [ -f "$engine/src/mods/Loader.lua" ]; then
   (cd "$engine" && luajit "$here/engine_hook_test.lua") || status=1
   echo "== engine_scaling_test"
   (cd "$engine" && luajit "$here/engine_scaling_test.lua") || status=1
+  echo "== engine_qol_test"
+  (cd "$engine" && luajit "$here/engine_qol_test.lua") || status=1
 else
   echo "[skip] no engine checkout at $engine (set GEN1RECOMP)"
 fi

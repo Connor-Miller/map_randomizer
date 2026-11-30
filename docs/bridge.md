@@ -124,6 +124,8 @@ Notes on the fields:
 - **`party_brief`**: one line per Pokémon, `"CYNDAQUIL L6 21/21"` (plus a status, and ` (cap)` when it is at the mod's level cap). Every brief reply carries it as `party`.
 - **`level_cap`**, **`level_cap_on`**: the mod's level cap (`exports.levelCap`, a number or a function of the game; `exports.levelCapOn`, a boolean or function, taken as on when only a cap is given). Both `null` when the mod publishes no cap.
 - **`respawn`**: where the next whiteout lands, `{map, x, y, source}` (see `heal`).
+- **`hm_free`**, **`layout_warning`**: the save's FIELD MOVES option and the mod's warning when a stored layout fails today's logic (both also under `seed`, with `layout_check`: `{logicVersion, from, beatable, strandings}`).
+- **`screen.submenu`** (the party list with a Pokémon's submenu open): `{rows, index, slot}`, the row ids (field moves, STATS, SWITCH, MOVE, ITEM, CANCEL).
 - **`markers`**: the mod's "!" markers on the current map (`exports.markers`: a list of `{x, y, kind, label}`, a table keyed by map id, or a function of the map id), cleaned to `{x, y, kind, label}`; `[]` when it publishes none.
 - **`battle.enemy_slot`** / **`player_slot`**: which party member is out on each side (`Battle.enemyIndex` / `playerIndex`), so two Pokémon of one species are told apart.
 - **`seed`** also has `layout_source`, `logic_version` and `layout_warning` from the mod's exports.
@@ -420,6 +422,10 @@ What each step carries:
 
 Boulder pushes the player can make (STRENGTH held) count as pending manual steps the same way: a route across Blackthorn Gym 1F's bridges forms, and `travel_to` stops with `manual_step` at the gym. A walk that fails on a known puzzle map (Blackthorn Gym, Ice Path B1F/B2F) is also reported as `manual_step`. So is a walk that fails on any map where the logic lists a boulder puzzle (`Manual.boulders(world, map)`) or where a boulder stands in the way: `manual.how` is `solve_puzzle({x=..,y=..})` with the walk's goal (`manual.target`). `avoid: [map ids]` keeps a route out of those maps.
 
+**hm_free (FIELD MOVES: BADGE ONLY, ADR 0014).** The save's value comes from the mod (`exports.hmFree`; `state.hm_free`, `state.seed.hm_free`). `route.lua` builds its logic world with it (`Seed.world(..., {hmFree})`, cached per scope and value), so plans drop the learner requirement of the seven HM field moves and keep the HM and the badge; `help` stops asking for a learner. The walker needs nothing special: every "who can use it" goes through `World:partyMoveUser`, which the mod's `fieldmove.eligibility` hook answers with the first non-egg party Pokémon when the HM is in the bag. Live, on a new game launched with `options: {hm_free: "on"}` and HM_SURF / HM_CUT / HM_STRENGTH / HM_FLASH plus their badges given by `debug_give` (Cyndaquil alone, which learns none of them): `walk_to` surfed off New Bark Town and cut Route 29's tree at (30,9), and `route_to(CLAIR)` asked for no learner. Through the real UI, the party list's submenu (`state.screen.submenu.rows`) read `CUT, SURF, STRENGTH, FLASH, STATS, SWITCH, MOVE, ITEM`, and its SURF row surfed. The mod trims the submenu to the cart's 8 rows: with a fifth HM (WATERFALL given too) that row and CANCEL were the ones dropped. Rock Smash and Headbutt are TMs and still need a learner.
+
+**Cut and Whirlpool on a walk.** With CUT (or WHIRLPOOL, surfing) usable, `planPath` treats a Cut tree (`Permissions.isCutTree`) or a whirlpool as passable at a small extra cost, and the step clears it first (`World:useFieldMove`, which reads the facing tile, then "yes"). Whirlpools are not verified live.
+
 **Waterfall.** With WATERFALL usable (RISING badge and a party Pokémon that knows it), the walker's planner treats "up" from the water at a waterfall's foot as one move to the first cell above the column (`slideRest`), and the step runs HM07 (`World:useFieldMove("WATERFALL")`, "yes", the scripted climb). Live from `j4242s-26` at Tohjo Falls: (12,15) to (9,5) in 9 steps. `debug_map` draws waterfall cells as `|`.
 
 **Goals on ice.** A goal cell someone stands on (Pryce at (5,3)) can't be stepped into on ice, where a slide only stops at its rest cells: `walk_to` then walks to the free cell next to it it can stop on, nearest first, and faces it (`facing_goal`, `via`). `travel_to({key_area:"PRYCE"})` from Mahogany Gym's door now arrives.
@@ -519,6 +525,10 @@ It walks back and forth between two neighbouring encounter cells you can reach f
 ### `debug_party`
 
 Dev/test only, like `debug_teleport`: `{"cmd":"debug_party","slot":1,"hp":8,"status":"poison","pp":[0]}` sets a party Pokémon's HP, status (`none` clears it) and PP (a number for every move, or a list per slot) to set up a test. `"hatch": true` makes the Egg in `slot` hatch on the next step (one egg cycle left, the step counter one short of `Breeding.EGG_STEP_PHASE`).
+
+### `debug_give`
+
+Dev/test only: `{"cmd":"debug_give","items":{"HM_SURF":1},"badges":["FOG"]}` sets bag counts (0 removes) and adds badges (`save.player.badges`), to build a fixture such as an HM without a learner. Never part of a proof run.
 
 ### `debug_exports`
 

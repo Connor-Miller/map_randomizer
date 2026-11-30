@@ -101,3 +101,48 @@ The mod publishes the list as `exports.completion` and adds a **GOALS** row to t
 
   The old rule hid one-way entries into areas that cannot get home under the names any player there must hold. The commonest left are Wise Trio's (7,4) arrival, the Mahogany Mart stairs from the Rocket Base, Tin Tower 1F from 2F, the Ruins drop, Route 27 and Olivine Lighthouse's holes. A search now takes about 25 attempts: about 1 s for johto and 3 s for full.
 - `LOGIC_VERSION` is 2026-11-29.10.
+
+## Amendment (2026-11-29): frontier lookahead and vanilla trap doors
+
+- **Why the rates fell.** Of the attempts that failed, two in three never
+  reached the goal at all. Instrumenting `Shuffle.run` showed every one of
+  them had run out of usable open doors while islands were left: each open
+  door sat behind a requirement whose item was in an island not yet placed.
+  No accepted seed had ever gone through that state. The rest failed the
+  strand proof, mostly at a handful of one-way pockets.
+- **Construction (`logic/shuffle.lua`).** While the usable open doors are
+  `Shuffle.LOW` (3) or fewer, the next island is one that keeps the frontier
+  open under the state so far: arriving through the drawn door, a walk inside
+  it reaches another of its doors usable now (or, failing that, a key area
+  that grants something new). Only then the old free-edge `continues` rule,
+  then any island. Measured on johto, threshold 1 gave 8.7%, 3 gave 21.7%, 5
+  gave 18.7%, and "always" 5.3% (it crowds the dead ends into the leftover
+  pairing).
+- **Trap doors kept vanilla (`catalog.fixedDoors`, `catalog.fixedGroups`).**
+  Each one was a top strand-proof failure, a one-door pocket reached over a
+  ledge, a hole or a conditional walk:
+  - groups (`fixedGroups`: a door between two maps of the group stays
+    vanilla; the group's entrances are still shuffled): Olivine Lighthouse
+    (the 3F–5F holes), the Team Rocket Base (B1F's stairs up to Mahogany Mart
+    open only from below), Tin Tower (its one-way floors);
+  - Route 27's ledge pocket at the Tohjo Falls door (`ROUTE_27#2`);
+  - Goldenrod's takeover pockets (Bill's family, the flower shop, the PP
+    house, the Game Corner and the Underground's south stairs:
+    `GOLDENROD_CITY#4/#6/#7/#10/#14`);
+  - the Underground's locked door, one-way from the switch-room side
+    (`GOLDENROD_UNDERGROUND#6`);
+  - the Ruins' east ledge pockets (`RUINS_OF_ALPH_OUTSIDE#3/#4`).
+  Tried and dropped: Wise Trio's room's doors. Fixing #3 did not move the
+  rate, and fixing #1 cut johto to 11%.
+- **The proof is unchanged.** Every accepted seed still passes the full
+  sweep and the full strand proof; the return-home key item is not counted.
+- **Pass rates (`Seed.try` on seeds 1–200, hm_free on):**
+
+  | Scope | .10 | .11 | per attempt | `Seed.beatable`, 40 inputs |
+  |---|---|---|---|---|
+  | johto | 4.1% | 39.5% | 39 ms | 2.65 attempts, 0.15 s |
+  | full | 4.4% | 52.5% | 81 ms | 2.27 attempts, 0.23 s |
+
+  The commonest failures left: Wise Trio's room (r1 entered from r3), the
+  league not reached, and Goldenrod's r19 takeover pocket.
+- `LOGIC_VERSION` is 2026-11-29.11.

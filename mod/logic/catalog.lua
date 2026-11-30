@@ -141,6 +141,31 @@ C.fixedDoors = {
   -- before the boulders could land in a pocket with no way out (johto 4242).
   ["BLACKTHORN_GYM_1F#3"] = "gym stairs", ["BLACKTHORN_GYM_1F#4"] = "gym stairs",
   ["BLACKTHORN_GYM_2F#1"] = "gym stairs", ["BLACKTHORN_GYM_2F#2"] = "gym stairs",
+  -- One-way traps the strand proof kept finding (ADR 0006, pass rates): a
+  -- pocket region with one door, reached by a ledge or a conditional walk.
+  -- Vanilla, each door leads somewhere that walks back.
+  -- Route 27's ledge east of Tohjo Falls lands at the falls door (#2)
+  ["ROUTE_27#2"] = "ledge pocket",
+  -- Goldenrod's takeover blockers (not TAKEOVER | CLEARED_RADIO_TOWER) cut
+  -- off the flower shop, PP house, Bill's family, Game Corner and the
+  -- underground's south stairs (GoldenrodCity.asm rocket objects)
+  ["GOLDENROD_CITY#4"] = "takeover pocket", ["GOLDENROD_CITY#6"] = "takeover pocket",
+  ["GOLDENROD_CITY#7"] = "takeover pocket", ["GOLDENROD_CITY#10"] = "takeover pocket",
+  ["GOLDENROD_CITY#14"] = "takeover pocket",
+  -- the underground's locked door (BASEMENT_KEY) is one-way from the
+  -- switch-room side
+  ["GOLDENROD_UNDERGROUND#6"] = "basement door pocket",
+  -- the Ruins' east ledges drop to the Omanyte and Aerodactyl chamber doors
+  ["RUINS_OF_ALPH_OUTSIDE#3"] = "ledge pocket", ["RUINS_OF_ALPH_OUTSIDE#4"] = "ledge pocket",
+}
+
+-- Doors between two maps of one group stay vanilla (a dungeon keeps its own
+-- stairs; its entrances are still shuffled). Each of these had holes, a
+-- hidden staircase or a one-way floor the strand proof kept failing on:
+-- Olivine Lighthouse's holes (3F-5F), the Rocket Base's B1F stairs up to
+-- Mahogany Mart (open only from below), Tin Tower's one-way floors (2F-9F).
+C.fixedGroups = {
+  OLIVINE_LIGHTHOUSE_ = "Lighthouse holes", TEAM_ROCKET_BASE_ = "Rocket Base stairs", TIN_TOWER_ = "Tin Tower floors",
 }
 
 -- Pocket rooms: entered through a fixed door and left the same way (the

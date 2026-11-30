@@ -210,8 +210,9 @@ function P.walkTo(gx, gy, opts)
       -- coord_event cells start scenes (Route 32's "Wait up!"): walk round
       -- them when there is a way
       for k in pairs(A.coordCells(g)) do avoid[k] = true end
+      local fm = A.fieldMoveOpts(g)
       local path = A.planPath(g, gx, gy, { avoid = avoid, noHop = opts.no_hop,
-        surf = A.fieldMoveUser(g, "SURF") ~= nil, waterfall = A.fieldMoveUser(g, "WATERFALL") ~= nil })
+        surf = fm.surf, waterfall = fm.waterfall, cut = fm.cut, whirlpool = fm.whirlpool })
       if not path then
         -- a sliding floor: the logic's ice planner knows the stop cells
         local ok, dirs = pcall(function() return P.route().iceRoute(map0, { x = px, y = py }, { x = gx, y = gy }) end)
@@ -2663,6 +2664,25 @@ function P.stepDir(dir)
       end
       P.settle(60, 6)
       return "moved"
+    end
+  end
+  -- a CUT tree or a WHIRLPOOL in the way: clear it with the field move (the
+  -- menu path, World:useFieldMove: it reads the facing tile), then step
+  local tx, ty = x and x + d[1], y and y + d[2]
+  if map and x and ((A.isCutTree(map, tx, ty) and A.fieldMoveUser(g, "CUT"))
+      or (A.isWhirlpool(map, tx, ty) and A.fieldMoveUser(g, "WHIRLPOOL"))) then
+    local move = A.isCutTree(map, tx, ty) and "CUT" or "WHIRLPOOL"
+    P.face(dir)
+    if A.useFieldMove(game(), move) then
+      for _ = 1, 30 do
+        if A.busy(game()) then break end
+        wait(1)
+      end
+      P.advanceDialogue({ answers = { "yes" }, max_presses = 10 })
+      for _ = 1, 300 do
+        if not A.busy(game()) and not A.moving(game()) then break end
+        wait(1)
+      end
     end
   end
   if map and x and not A.surfing(g) and A.isWater(map, x + d[1], y + d[2]) then

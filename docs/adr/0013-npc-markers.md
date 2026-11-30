@@ -130,3 +130,43 @@ does).
 - **The bug.** In Elm's lab the Cyndaquil ball showed `story ELM_EGG` in a fresh game, reproduced through the bridge. Elm's intro runs `moveobject ELMSLAB_ELM, 3, 4`, and the engine writes that into the map's own object rows. The lab was classified with Elm away from (5,2). The nearest object to the ELM_EGG key area was then the ball at (6,3), so the ball inherited Elm's key area.
 - **The fix.** `markers.lua` records every object's cell at mods.loaded. `Interest.classifyMap(..., { home = ... })` matches story NPCs by those home cells. In game, the three balls now read `gift` before a starter is taken. A test moves Elm and checks both the fix and the old behaviour.
 - **Unreachable items stay marked.** An item ball the player can't reach yet (Burned Tower B1F's TM Endure sits behind a Strength boulder) is still marked. Hiding it soundly needs the logic world and the player's held names per map. Markers say what an object still has; whether it can be reached is the planner's question (`route_to`, `walk_to`). Not changed.
+
+## Amendment (2026-11-29): scene gifts and battles; placement
+
+- **Scene markers** (`mod/ui/scenes.lua`). A map's coord events and scene
+  scripts are walked like an object's script. `Interest.analyze` is the
+  walker, and `Interest.siteLabel` is now exported read-only for this.
+  - **What counts.** A gift, trainer battle, wild battle or trade they start
+    is pending while the map's scene (`world.mapScenes`) is the event's scene
+    and its tests hold (Interest's rules).
+  - **Deferred scenes.** `sdefer` is not a branch to the walker, so a scene's
+    deferred body is walked too (Mr. Pokémon's).
+  - **Where it is drawn.** Over the first map object the script turns, moves
+    or emotes over (script object n is map object n − 1). With no such
+    object, it goes on a coord event's own cell (`exports.markers` entries
+    carry `scene = true`, and `cell = true` for a cell). A scene held by a
+    scene guard (ADR 0010) is not marked.
+  - **In game.** The Burned Tower rival is a coord event in scene 1. Eusine's
+    deferred intro sets scene 1, and then the rival shows a red `!` (`RIVAL ?`,
+    the player-named rival's trainer name).
+  - **Headless.** Mr. Pokémon's MYSTERY EGG marks Mr. Pokémon in scene 0. The
+    Route 32 "Wait up!" Cooltrainer marks MIRACLE SEED once Elm's aide has
+    given the egg, and the marker goes once the seed is taken.
+  - **Still missed.** A scene script that runs on entry (Mr. Pokémon's) shows
+    its marker for no visible frame, since the scene starts at once. Lance's
+    HM06 and grants inside specials or std scripts are still missed.
+- **The top edge.** A bubble that would go above the window is drawn beside
+  its NPC's head, to the right, or to the left at the right edge. An NPC
+  wholly above the window gets none: an early version pinned those bubbles to
+  the edge.
+- **TILT.** The bubble rides with its sprite onto the foot's projection, as
+  World:drawTilted's billboard moves it.
+  - `mod/ui/tilt.lua` mirrors the engine's `Tilt.viewGrowth` and
+    `Tilt.groundPoint`, since a mod may not require it, at the live level
+    (`game.options.tilt`).
+  - `tests/engine_qol_test.lua` checks the mirror against the engine's own
+    `src/render/Tilt.lua` at all three levels and two window sizes: 0 px
+    apart.
+  - It wasn't checked live: turning TILT on in game writes the identity's
+    `options.lua`.
+  - The 0.25 s ease between levels is not followed.

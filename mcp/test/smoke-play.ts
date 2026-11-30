@@ -809,6 +809,46 @@ try {
     assert.ok((l.count as number) > 0);
   }
 
+  // round 11 (phase 2a): hm_free, on a fresh game launched with it on -------
+
+  if (want("hmfree")) {
+    await withOptions({ hm_free: "on" });                                      // a NEW game (this launch only)
+    for (const [name, args] of [["walk_to", { x: 7, y: 0 }], ["walk_to", { x: 8, y: 4 }], ["advance_dialogue", {}],
+      ["press", { buttons: ["a"], wait_frames: 30 }], ["press", { buttons: ["a"], wait_frames: 30 }],
+      ["advance_dialogue", { answers: ["no", "yes", "yes"] }], ["take_warp", { x: 7, y: 7 }], ["take_warp", { x: 6, y: 3 }],
+      ["advance_dialogue", { answers: ["yes"] }], ["talk_to", { x: 6, y: 3, answers: ["yes", "no"] }]] as const) {
+      await call(name, args as R);
+    }
+    const st0 = await call("get_state");
+    assert.equal(st0.hm_free, true);
+    // test setup: HMs and badges, no party Pokemon that can learn them
+    await call("debug_give", { items: { HM_SURF: 1, HM_CUT: 1, HM_STRENGTH: 1, HM_FLASH: 1 }, badges: ["FOG", "HIVE", "PLAIN", "ZEPHYR"] });
+    await call("debug_teleport", { map: "NEW_BARK_TOWN", x: 16, y: 7, facing: "right" });
+    // the party menu's added rows, through the real UI
+    await call("press", { buttons: ["start"], wait_frames: 20 });
+    await call("press", { buttons: ["a"], wait_frames: 30 });
+    await call("press", { buttons: ["a"], wait_frames: 30 });
+    const menu = ((await call("get_state")).screen as R).submenu as R;
+    log("party submenu under hm_free", menu);
+    const rows = menu.rows as string[];
+    assert.ok(rows.includes("SURF") && rows.includes("CUT") && rows.includes("FLASH"));
+    for (let i = 0; i < 8; i++) {                                              // back out of every menu
+      const s0 = await call("get_state");
+      if (!s0.busy && !s0.screen) break;
+      await call("press", { buttons: ["b"], wait_frames: 20 });
+    }
+    const w = await call("walk_to", { x: 19, y: 7 });                          // the sea east of New Bark
+    const st = await call("get_state");
+    log("surf without a learner", { reason: w.reason, player_state: st.player_state, party: st.party_brief });
+    assert.equal(st.player_state, "surf");
+    await call("debug_teleport", { map: "ROUTE_29", x: 40, y: 8 });
+    const c = await call("walk_to", { x: 30, y: 9 });                          // a Cut tree's cell
+    log("cut without a learner", { reason: c.reason, x: c.x, y: c.y });
+    assert.equal(c.reason, "arrived");
+    const plan = await call("route_to", { key_area: "CLAIR" });
+    assert.ok(!(plan.missing as string[] ?? []).some((m) => m.startsWith("HM_USER")), "no learner asked for");
+  }
+
   const stopped = await call("stop_game");
   log("stop_game", stopped);
   assert.equal(stopped.graceful, true);

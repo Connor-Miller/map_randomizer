@@ -726,17 +726,25 @@ do
   check(#sv.safeCenters == #wv.centers and #wv.centers == 22, ("vanilla: all %d Centers are safe respawns (%d)")
     :format(#wv.centers, #sv.safeCenters))
   for _, c in ipairs(wv.centers) do check(c.map ~= "POKECENTER_2F", "the shared 2F is not a Center") end
-  -- johto seed 12345, segment 3: the Ruins drop (12,30) before Kurt, a heal
-  -- at Olivine's Center in the cut-off area, a whiteout
+  -- a johto layout with a Center that is not a safe respawn (johto 12345,
+  -- segment 3, was the first: the Ruins drop before Kurt, a heal at
+  -- Olivine's Center in the cut-off area, a whiteout). The layouts change
+  -- with LOGIC_VERSION, so take the first input from 12345 on that has one.
   local wd = Cache.worldData()
   wd.scope = "johto"
   local wj = Seed.world(maps, tilesets, wd)
-  local derived, layout, proof = Seed.beatable(wj, 12345)
+  local input, derived, layout, proof, set, unsafe
+  for i = 12345, 12345 + 40 do
+    derived, layout, proof = Seed.beatable(wj, i)
+    set = {}
+    for _, id in ipairs(proof.strand.safeCenters) do set[id] = true end
+    unsafe = nil
+    for _, c in ipairs(wj.centers) do if not set[c.map] then unsafe = c.map; break end end
+    if unsafe then input = i; break end
+  end
+  check(unsafe ~= nil, ("a johto layout with an unsafe Center (input %s, %s)"):format(tostring(input), tostring(unsafe)))
   local r = Logic.run(wj, layout)
   local miss = Strand.necessary(wj, r)
-  local set = {}
-  for _, id in ipairs(proof.strand.safeCenters) do set[id] = true end
-  check(not set.OLIVINE_POKECENTER_1F, "johto 12345: Olivine's Center (cut off before Kurt) is not a safe respawn")
   -- independent check: every safe Center walks home (collecting key areas)
   -- under the names anyone standing there holds, and Olivine's does not
   local function walksHome(map)
@@ -746,18 +754,21 @@ do
         for _, g in ipairs(wj.catalog.initial or {}) do has[g] = true end
         for _, g in ipairs(miss[c.nodes[1]] or {}) do has[g] = true end
         Req.derive(has, wj.derived, wj.derivedOrder)
+        -- a { none = X } gate counts as shut ("strict") unless the proof
+        -- shows the Center outside every window where X can flip
+        local mode = proof.strand.modes and proof.strand.modes[c.nodes[1]] or "strict"
         local seen, q, h = { [c.nodes[1]] = true }, { c.nodes[1] }, 1
         local grew = true
         while grew do
           while h <= #q do
             local x = q[h]; h = h + 1
             for _, e in ipairs(r.adj[x] or {}) do
-              if not seen[e.to] and Req.eval(e.req, has, "strict") then seen[e.to] = true; q[#q + 1] = e.to end
+              if not seen[e.to] and Req.eval(e.req, has, mode) then seen[e.to] = true; q[#q + 1] = e.to end
             end
           end
           grew = false
           for _, k in ipairs(wj.keyAreas) do
-            if Req.eval(k.req, has, "strict") then
+            if Req.eval(k.req, has, mode) then
               for _, n in ipairs(k.nodes) do
                 if seen[n] then
                   for _, g in ipairs(k.grants) do if not has[g] then has[g] = true; grew = true end end
@@ -769,13 +780,16 @@ do
           if grew then Req.derive(has, wj.derived, wj.derivedOrder); h = 1 end
         end
         for _, s in ipairs(wj.start) do if seen[s] then return true end end
+        -- or flies home: outdoors with FLY (New Bark's fly point)
+        if has.FLY then for x in pairs(seen) do if wj.outdoorNodes[x] then return true end end end
         return false
       end
     end
   end
-  for id in pairs(set) do check(walksHome(id), "johto 12345: safe Center " .. id .. " walks home") end
-  check(not walksHome("OLIVINE_POKECENTER_1F"), "johto 12345: from Olivine's Center the start is out of reach on foot")
-  check(proof.strandings == 0, "johto 12345 still strands nowhere: the cut-off area escapes by a whiteout home")
+  for id in pairs(set) do check(walksHome(id), "johto " .. input .. ": safe Center " .. id .. " walks home") end
+  check(unsafe and not walksHome(unsafe), "johto " .. tostring(input) .. ": from " .. tostring(unsafe)
+    .. " the start is out of reach on foot")
+  check(proof.strandings == 0, "johto " .. tostring(input) .. " still strands nowhere: the cut-off area escapes by a whiteout home")
 end
 
 -- ------------------------------------------------------------ johto scope
@@ -831,6 +845,60 @@ do
     end
     print(("johto seed %-6d -> %-10d attempt %d, %d spheres"):format(sd, derived, proof.attempts, #proof.spheres))
   end
+end
+
+-- ------------------------------------------------------------ hm_free
+section("hm_free")
+do
+  -- ADR 0014: with the option on, a field move is the HM and the badge; the
+  -- learner requirement stays derived (drivers read it) and Rock Smash, a
+  -- TM, still needs one
+  local wd = Cache.worldData()
+  wd.hmFree = true
+  local wf = Seed.world(maps, tilesets, wd)
+  local function needs(w, name, what)
+    for _, r in ipairs(w.derived[name] or {}) do if r == what then return true end end
+    return false
+  end
+  check(wf.hmFree == true and not world.hmFree, "the world records hmFree")
+  for _, name in ipairs({ "CUT", "FLY", "SURF", "STRENGTH", "WHIRLPOOL", "WATERFALL" }) do
+    check(not needs(wf, name, "HM_USER_" .. name) and needs(wf, name, "HM_" .. name),
+      "hm_free: " .. name .. " needs the HM and no learner")
+    check(needs(world, name, "HM_USER_" .. name), "learner logic: " .. name .. " needs HM_USER_" .. name)
+    check(wf.derived["HM_USER_" .. name] ~= nil, "hm_free: HM_USER_" .. name .. " is still derived")
+  end
+  check(needs(wf, "SURF", "FOG") and needs(wf, "WATERFALL", "RISING"), "hm_free keeps the badges")
+  check(needs(wf, "ROCK_SMASH", "HM_USER_ROCK_SMASH"), "hm_free: ROCK SMASH (a TM) still needs a learner")
+  local d1, _, p1 = Seed.beatable(wf, 4242)
+  check(p1.beatable and p1.strandings == 0, ("hm_free: full 4242 -> %d is beatable and strands nowhere"):format(d1))
+end
+
+-- ------------------------------------------------------------ trap doors
+section("trap doors and pass rate")
+do
+  local byId = world.doors.byId
+  for _, id in ipairs({ "OLIVINE_LIGHTHOUSE_2F#1", "OLIVINE_LIGHTHOUSE_5F#3", "TEAM_ROCKET_BASE_B2F#1", "TIN_TOWER_3F#1",
+      "TIN_TOWER_9F#4" }) do
+    check(byId[id] and byId[id].fixed == "group", id .. " stays vanilla (a fixed group's own stairs)")
+  end
+  for _, id in ipairs({ "OLIVINE_LIGHTHOUSE_1F#1", "TIN_TOWER_1F#1", "ECRUTEAK_TIN_TOWER_ENTRANCE#5" }) do
+    check(byId[id] and byId[id].pairable, id .. " (a group's entrance) is still shuffled")
+  end
+  for _, id in ipairs({ "ROUTE_27#2", "GOLDENROD_CITY#6", "GOLDENROD_UNDERGROUND#6", "RUINS_OF_ALPH_OUTSIDE#4" }) do
+    check(byId[id] and not byId[id].pairable, id .. " (a one-way pocket's door) stays vanilla")
+  end
+  -- the frontier lookahead (logic/shuffle.lua): most attempts used to run
+  -- out of usable doors; measured 38.7% johto and 49.3% full over 300
+  local wd = Cache.worldData()
+  wd.scope = "johto"
+  local wj = Seed.world(maps, tilesets, wd)
+  local pass, n, t1 = 0, 40, os.clock()
+  for i = 0, n - 1 do
+    local layout, r = Seed.try(wj, Prng.derive(777, i))
+    if layout and r.beatable then pass = pass + 1 end
+  end
+  check(pass >= 10, ("johto: %d of %d attempts pass the sweep and the strand proof (>= 10), %.0f ms each")
+    :format(pass, n, 1000 * (os.clock() - t1) / n))
 end
 
 print(("%d passed, %d failed"):format(passes, failures))

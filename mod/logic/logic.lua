@@ -19,7 +19,10 @@ local Req = req("logic.req")
 
 local Logic = {}
 
--- adjacency for one layout: fixed edges plus the paired doors
+-- adjacency for one layout: fixed edges plus the paired doors. A stored
+-- layout (ADR 0007) may pair a door this build keeps fixed; the pairing wins
+-- there, as it does in the mod's warp hook, so that door's own fixed warp
+-- edges give way to it. A layout from Shuffle.run never pairs one.
 function Logic.adjacency(world, layout)
   local adj = {}
   local function add(a, b, r, kind, note)
@@ -27,10 +30,16 @@ function Logic.adjacency(world, layout)
     if not list then list = {}; adj[a] = list end
     list[#list + 1] = { to = b, req = r, kind = kind, note = note }
   end
-  for _, e in ipairs(world.edges) do add(e.from, e.to, e.req, e.kind, e.note) end
   local byId = world.doors.byId
+  local override = {}
   for _, d in ipairs(world.doors.list) do
-    local target = d.pairable and layout[d.id] and byId[layout[d.id]]
+    if not d.pairable and layout[d.id] and byId[layout[d.id]] then override[d.id] = true end
+  end
+  for _, e in ipairs(world.edges) do
+    if not (e.kind == "warp" and override[e.note]) then add(e.from, e.to, e.req, e.kind, e.note) end
+  end
+  for _, d in ipairs(world.doors.list) do
+    local target = (d.pairable or override[d.id]) and layout[d.id] and byId[layout[d.id]]
     if target then
       for i, a in ipairs(d.exitNodes) do
         for _, b in ipairs(target.arrivalNodes) do add(a, b, d.exitReqs[i], "door", d.id) end

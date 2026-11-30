@@ -8,6 +8,8 @@
 --           post-league areas stay vanilla and out of the pool; ADR 0007)
 -- --doors   also list every door pairing (door -> door, both ends)
 -- --vanilla check the unshuffled layout instead (the calibration run)
+-- --needs-learner  hm_free off: a field move needs a party mon that learns it
+--           (default: hm_free on, the HM and its badge are enough; ADR 0014)
 
 local Cache = dofile((debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or ".") .. "/lib/cache.lua")
 Cache.setup()
@@ -18,6 +20,7 @@ local Doors = require("logic.doors")
 local Strand = require("logic.strand")
 local Completion = require("logic.completion")
 
+local needsLearner
 local input, showDoors, vanilla, scope = nil, nil, nil, "full"
 local i = 1
 while i <= #arg do
@@ -25,6 +28,7 @@ while i <= #arg do
   if a == "--doors" then showDoors = true
   elseif a == "--vanilla" then vanilla = true
   elseif a == "--scope" then i = i + 1; scope = arg[i]
+  elseif a == "--needs-learner" then needsLearner = true
   elseif tonumber(a) then input = tonumber(a)
   else io.stderr:write("unknown argument " .. a .. "\n"); os.exit(2) end
   i = i + 1
@@ -35,6 +39,7 @@ input = input or (os.time() % 4294967296)
 local t0 = os.clock()
 local wd = Cache.worldData()
 wd.scope = scope
+wd.hmFree = not needsLearner
 local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"), wd)
 for _, p in ipairs(world.problems) do print("catalog problem: " .. p) end
 local derived, layout, result
@@ -58,6 +63,7 @@ if not vanilla then
   print(("  derived seed %d  (attempt %d)"):format(derived, result.attempts))
 end
 print(("  scope        %s (goal %s)"):format(scope, world.goal))
+print(("  field moves  %s"):format(world.hmFree and "badge only (hm_free)" or "needs a learner"))
 print(("  beatable     %s%s"):format(tostring(result.beatable), result.reason and ("  -- " .. result.reason) or ""))
 print(("  doors        %d: %d pairable (%d pairs), %d fixed"):format(counts.total, counts.pairable, counts.pairable / 2, counts.fixed))
 local reasons = {}

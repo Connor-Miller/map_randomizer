@@ -12,6 +12,10 @@
 --     current HP raised by the max-HP gain, happiness +GAINLEVEL. `learned`
 --     is the level-up moves at exactly the new level, for the caller to
 --     offer (the engine's own learn-move and evolution flow).
+--   LevelUp.setLevel(mon, pokemon, level) -> true when it changed the mon.
+--     Puts a mon at `level` the way RetrieveBreedmon builds one: experience
+--     at the level's threshold, stats from CalcMonStats over the mon's own
+--     DVs and stat experience, full HP. Moves, item, happiness are kept.
 
 local LevelUp = {}
 
@@ -79,6 +83,19 @@ function LevelUp.raise(mon, pokemon)
     if e.level == newLevel then learned[#learned + 1] = e.move end
   end
   return { level = newLevel, learned = learned }
+end
+
+function LevelUp.setLevel(mon, pokemon, level)
+  if type(mon) ~= "table" or mon.isEgg or not level or mon.level == level then return false end
+  local d = def(pokemon, mon.species)
+  if not (d and d.baseStats) then return false end
+  mon.level = level
+  mon.experience = LevelUp.expAt(pokemon, mon.species, level)
+  local s = LevelUp.stats(d.baseStats, mon.dvs, level, mon.statExp)
+  mon.stats = s
+  mon.maxHp = s.hp
+  mon.hp = s.hp
+  return true
 end
 
 return LevelUp

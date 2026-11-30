@@ -83,8 +83,10 @@ function World.isCenter(def)
   return false
 end
 
-function World.build(maps, tilesets, catalog, data, scope)
+-- opts.hmFree: field moves need no learner (logic/catch.lua, ADR 0014)
+function World.build(maps, tilesets, catalog, data, scope, opts)
   scope = scope or "full"
+  local hmFree = opts and opts.hmFree == true
   local outMaps, scopeSpec = World.outOfScope(maps, catalog, scope)
   local ids = Doors.sortedIds(maps)
 
@@ -229,7 +231,8 @@ function World.build(maps, tilesets, catalog, data, scope)
 
   -- doors, classified against the opened geometry
   local doors = Doors.build(maps, tilesets, { info = info, scripted = scriptedTiles,
-    excludedMaps = catalog.excludedMaps, fixedDoors = catalog.fixedDoors, outOfScope = outMaps })
+    excludedMaps = catalog.excludedMaps, fixedDoors = catalog.fixedDoors,
+    fixedGroups = catalog.fixedGroups, outOfScope = outMaps })
 
   -- nodes
   local nodes, nodeOf = {}, {}
@@ -435,7 +438,7 @@ function World.build(maps, tilesets, catalog, data, scope)
   end
 
   -- encounter sources and the HM_USER rules (logic/catch.lua)
-  local catch = Catch.build(maps, info, nodeOf, data, catalog, outMaps)
+  local catch = Catch.build(maps, info, nodeOf, data, catalog, outMaps, { hmFree = hmFree })
   local wildNodes = {}
   for _, src in ipairs(catch.sources) do
     keyAreas[#keyAreas + 1] = src
@@ -481,7 +484,7 @@ function World.build(maps, tilesets, catalog, data, scope)
     wildNodes = wildNodes, outdoorNodes = outdoorNodes, centers = centers,
     doors = doors, keyAreas = keyAreas, start = start,
     derived = derived, derivedOrder = derivedOrder, learners = catch.learners,
-    scope = scope, goal = scopeSpec.goal, outOfScope = outMaps,
+    scope = scope, hmFree = hmFree, goal = scopeSpec.goal, outOfScope = outMaps,
     obstacleReq = obstacleReq, problems = problems, catalog = catalog,
     nodesAt = nodesAt, tagReq = tagReq,
   }

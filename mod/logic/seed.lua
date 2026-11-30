@@ -25,11 +25,12 @@ Seed.MAX_ATTEMPTS = 2000
 
 -- opts.pokemon / opts.encounters: species and encounter tables (cache shapes);
 -- opts.scope: "full" (default) or "johto" (ADR 0007); opts.catalog overrides
--- the catalog (tests). A layout is a function of (derived seed, scope).
+-- the catalog (tests); opts.hmFree: the hm_free option (ADR 0014). A layout
+-- is a function of (derived seed, scope, hmFree).
 function Seed.world(maps, tilesets, opts)
   opts = opts or {}
   return World.build(maps, tilesets, opts.catalog or Catalog,
-    { pokemon = opts.pokemon, encounters = opts.encounters }, opts.scope)
+    { pokemon = opts.pokemon, encounters = opts.encounters }, opts.scope, { hmFree = opts.hmFree == true })
 end
 
 Seed.SCOPES = { "full", "johto" }
@@ -37,7 +38,7 @@ Seed.SCOPES = { "full", "johto" }
 -- Bumped whenever the catalog or the logic can change the layout a seed
 -- gives. Stored beside a save's layout (ADR 0007): a save keeps its stored
 -- layout across versions; the version only records which build made it.
-Seed.LOGIC_VERSION = "2026-11-29.10"
+Seed.LOGIC_VERSION = "2026-11-29.11"
 
 -- layout for exactly this derived seed (no retry), plus its sweep result
 -- The sweep must pass and then the anti-strand check (logic/strand.lua):
@@ -87,7 +88,8 @@ end
 function Seed.summary(world, result)
   local n = 0
   for _ in pairs(result.firstSphere or {}) do n = n + 1 end
-  return { spheres = #(result.spheres or {}), keyAreas = n, strandings = result.strandings, scope = world.scope }
+  return { spheres = #(result.spheres or {}), keyAreas = n, strandings = result.strandings, scope = world.scope,
+    hmFree = world.hmFree }
 end
 
 return Seed

@@ -179,7 +179,10 @@ export function createServer(session = new Session()): McpServer {
       "cells, party levels, beaten), battle.waiting_for (action, move, button, yes_no, forget_slot, party, animation...) and " +
       "battle.enemy_slot (which of the trainer's Pokemon is out). With the mod's level cap: level_cap and level_cap_on " +
       "(null when the mod has none), and party_brief marks Pokemon at the cap with (cap). markers: the mod's \"!\" markers " +
-      "on this map ({x, y, kind, label}; [] when it publishes none). respawn: where your next whiteout lands ({map, x, y, source}).",
+      "on this map ({x, y, kind, label}; [] when it publishes none). respawn: where your next whiteout lands ({map, x, y, source}). " +
+      "hm_free: the save's FIELD MOVES option (true: an HM field move needs only the HM and its badge, no party learner; " +
+      "walks and plans use it). layout_warning: the mod's warning when a stored layout fails today's logic. " +
+      "screen.submenu: the party list's per-Pokemon rows (hm_free adds HM rows).",
     inputSchema: {
       flags: z.array(z.string()).optional()
         .describe("Event/engine flag names to read, e.g. EVENT_GOT_A_POKEMON_FROM_ELM. A trailing * matches a prefix (EVENT_GOT_*)."),
@@ -229,7 +232,8 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Walk to (x, y) on the CURRENT map by pathfinding around walls, NPCs and ledges. Water is crossed by SURF when a " +
       "party Pokemon knows it and you hold the FOG badge (the surf is started for you), and a waterfall is climbed with " +
-      "WATERFALL (RISING badge) the same way. A goal someone stands on, on a floor you can't step into it from (ice), is " +
+      "WATERFALL (RISING badge) the same way; Cut trees and whirlpools on the way are cleared with CUT / WHIRLPOOL. Under " +
+      "hm_free the HM and the badge are enough for all of these. A goal someone stands on, on a floor you can't step into it from (ice), is " +
       "reached from a free cell next to it (reason facing_goal). " +
       "Results: ok=true with reason arrived; warped (the target was a door/stair and you went through: read the new map); " +
       "facing_goal (the target cell is occupied, e.g. an NPC or sign: you stand next to it facing it, so press a to talk). " +
@@ -664,6 +668,15 @@ export function createServer(session = new Session()): McpServer {
     description: "DEV/TEST ONLY: every story grant the logic uses, and which of them the bridge cannot read from the game's flags (unmapped). Unmapped grants are guessed from progress, so routes past them may be wrong.",
     inputSchema: {},
   }, () => guard(async () => ok(await session.request("grant_audit", {}, 30_000))));
+
+  server.registerTool("debug_give", {
+    title: "Debug: give items and badges",
+    description: "DEV/TEST ONLY: set bag item counts (0 removes) and add badges, to set up a fixture (an HM without a learner for hm_free). Never part of real play.",
+    inputSchema: {
+      items: z.record(z.string(), z.number().int().min(0).max(999)).optional(),
+      badges: z.array(z.string()).optional(),
+    },
+  }, (args) => guard(async () => ok(await session.request("debug_give", args, 30_000))));
 
   server.registerTool("debug_exports", {
     title: "Debug: set mod exports",

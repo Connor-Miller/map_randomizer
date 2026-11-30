@@ -102,6 +102,12 @@ pairs)**, 204 fixed:
 | `scripted` | 14 | a tile inside a block a map script changes (Mahogany Mart's hidden stairs, the Goldenrod basement door, Burned Tower hole and ladders, Tin Tower stairs), or named in `fixedDoors` (the Magnet Train car doors) |
 | `asymmetric` | 12 | the vanilla partner points elsewhere (unused `*_POKECENTER_2F_BETA` maps, the Bug Contest park) |
 | `return` | 4 | the 0xff doors themselves |
+| `group` | | catalog `fixedGroups`: a door between two maps of one group (Olivine Lighthouse, Team Rocket Base, Tin Tower) keeps its vanilla stairs; the group's entrances are still shuffled (ADR 0006, .11) |
+
+The counts above are from before the trap doors of .11 (`fixedDoors`: Route
+27's Tohjo Falls door, five Goldenrod takeover pockets, the Underground's
+locked door, two Ruins ledge pockets; plus the groups). `tools/seed.lua`
+prints today's counts.
 
 Elevators keep working in the logic: the car's 0xff door reaches every floor
 that has a door into it.
@@ -261,6 +267,11 @@ walk: key areas with `manual = true`.
 
 ## Catching and HM users (`catch.lua`)
 
+With `hm_free` on (the default, ADR 0014) the seven HM field moves need only
+the HM and the badge: `<NAME>` drops `HM_USER_<MOVE>`, which is still derived
+for drivers. ROCK_SMASH, a TM, keeps its learner. The rest of this section is
+the learner rule used with the option off.
+
 `HM_USER_<MOVE>` holds when every starter's family learns the move (the
 player may pick any starter; families follow level, stat and happiness
 evolutions). With that rule, CUT, ROCK_SMASH and STRENGTH qualify. It also
@@ -293,12 +304,21 @@ Islands are what is connected without any pairable door, ignoring
 requirements. The layout grows
 from the start's island. Each step takes an open door the player can actually
 use under the state collected so far, and pairs it with a door of an unplaced
-island. When only one usable door is left, the next door is drawn from those
-whose island continues on free edges to another door, so a dead end never
-closes the frontier. When every island is placed, the leftover doors pair at
-random. Every pairable door is paired exactly once and every island is
-connected to the start. On 200 seeds, 66% pass the sweep alone (about 16 ms an
-attempt) and 64% also pass the anti-strand check (about 76 ms an attempt).
+island. While the usable open doors are `Shuffle.LOW` (3) or fewer, the next
+island is one that keeps the frontier open under the state so far: arriving
+through the drawn door, a walk inside it (requirements as they stand) reaches
+another of its doors usable now, or failing that a key area that grants
+something new. Only if none does, an island whose free edges continue to
+another door; then any. When every island is placed, the leftover doors pair
+at random. Every pairable door is paired exactly once and every island is
+connected to the start.
+
+Without the lookahead, two in three failed attempts had run out of usable
+doors with islands left (every open door behind an item in an unplaced
+island). Pass rates on seeds 1–200, sweep plus the full strand proof (.11,
+hm_free on): johto 39.5% at 39 ms an attempt, full 52.5% at 81 ms;
+`beatable` needs 2–3 attempts, 0.15 s (johto) and 0.23 s (full) after the
+world is built (ADR 0006 amendment).
 
 ## Sweep (`logic.lua`)
 

@@ -233,6 +233,16 @@ function A.screen(g)
   if type(top.cursor) == "number" then out.cursor = top.cursor end
   out.labels = stringList(top.labels)
   out.items = stringList(top.items)
+  -- the party list's per-mon submenu (field moves, STATS, SWITCH, ...):
+  -- its rows by id, and the cursor; hm_free adds rows for HMs no party
+  -- Pokemon knows (mod/hmfree.lua, ui.party.submenu)
+  if type(top.submenu) == "table" and type(top.submenu.items) == "table" then
+    local rows = {}
+    for i, row in ipairs(top.submenu.items) do
+      rows[i] = type(row) == "table" and tostring(row.id or row.move or row.label or "?") or tostring(row)
+    end
+    out.submenu = { rows = rows, index = top.submenu.index, slot = top.submenu.slot }
+  end
   A.describeScreen(g, top, out)
   return out
 end
@@ -476,6 +486,10 @@ function A.seedInfo(g, detail)
     layout_source = exports and exports.layoutSource or json.null,
     logic_version = exports and exports.logicVersion or json.null,
     layout_warning = exports and exports.layoutWarning or json.null,
+    -- a stored layout re-checked under today's logic (beatable, strandings)
+    layout_check = exports and exports.layoutCheck or json.null,
+    -- the save's FIELD MOVES option (hm_free, ADR 0014): HM + badge only
+    hm_free = exports and exports.hmFree == true or false,
     has_summary = exports ~= nil and exports.summary ~= nil,
   }
   if detail and exports then
@@ -757,12 +771,19 @@ end
 local ignoreNpcs = false
 local surfOk = false
 local waterfallOk = false
+local cutOk, whirlOk = false, false
 local function passable(g, map, x, y, gx, gy)
   if x == gx and y == gy then return map:inBounds(x, y) end
   if not walkable(g, map, x, y) then
     -- water is passable to a party that can SURF while still on foot: the
-    -- step onto it is where the surf starts (bot.lua Bot:passable)
-    if not (surfOk and A.isWater(map, x, y)) then return false end
+    -- step onto it is where the surf starts (bot.lua Bot:passable); a CUT
+    -- tree or a WHIRLPOOL is passable to a party that can clear it (the
+    -- step clears it first: play.lua's stepDir)
+    local coll = map:inBounds(x, y) and map:cellCollision(x, y)
+    local P0 = permissions()
+    local clearable = coll and ((cutOk and P0.isCutTree and P0.isCutTree(coll))
+      or (whirlOk and P0.isWhirlpool and P0.isWhirlpool(coll)))
+    if not (surfOk and A.isWater(map, x, y)) and not clearable then return false end
   end
   if not ignoreNpcs and A.npcAt(g, x, y) then return false end
   if A.isWarpTile(map, x, y) then return false end
@@ -831,6 +852,7 @@ function A.planPath(g, gx, gy, opts)
   ignoreNpcs = opts and opts.ignoreNpcs or false
   surfOk = opts and opts.surf or false
   waterfallOk = opts and opts.waterfall or false
+  cutOk, whirlOk = opts and opts.cut or false, opts and opts.whirlpool or false
   local surfing = A.surfing(g)
   local map = A.map(g)
   local sx, sy = A.pos(g)
@@ -864,6 +886,7 @@ function A.planPath(g, gx, gy, opts)
           local nk = key(nx, ny)
           local nd = best.d + steps + ((avoid and avoid[ny * 4096 + nx]) and avoidCost or 0)
             + ((surfOk and not surfing and A.isWater(map, nx, ny)) and 3 or 0)
+            + (((cutOk and A.isCutTree(map, nx, ny)) or (whirlOk and A.isWhirlpool(map, nx, ny))) and 6 or 0)
           if nd < (dist[nk] or math.huge) then
             dist[nk] = nd
             prev[nk] = { x = best.x, y = best.y, dir = dir }
@@ -883,6 +906,27 @@ function A.npcInfo(g, x, y)
   local sprite = npc.def and npc.def.sprite or "?"
   return { name = tostring(sprite):gsub("^SPRITE_", ""), sprite = sprite, x = npc.cellX, y = npc.cellY,
     trainer = npc.def and npc.def.trainer ~= nil or false }
+end
+
+function A.isCutTree(map, x, y)
+  local P2 = permissions()
+  return map:inBounds(x, y) and P2.isCutTree and P2.isCutTree(map:cellCollision(x, y)) or false
+end
+
+function A.isWhirlpool(map, x, y)
+  local P2 = permissions()
+  return map:inBounds(x, y) and P2.isWhirlpool and P2.isWhirlpool(map:cellCollision(x, y)) or false
+end
+
+-- The field moves a walk may use now (a party user, or hm_free's HM +
+-- badge through the fieldmove.eligibility hook): planPath / reachable opts.
+function A.fieldMoveOpts(g)
+  return {
+    surf = A.fieldMoveUser(g, "SURF") ~= nil,
+    waterfall = A.fieldMoveUser(g, "WATERFALL") ~= nil,
+    cut = A.fieldMoveUser(g, "CUT") ~= nil,
+    whirlpool = A.fieldMoveUser(g, "WHIRLPOOL") ~= nil,
+  }
 end
 
 function A.isWaterfall(map, x, y)
@@ -905,6 +949,7 @@ function A.reachable(g, opts)
   ignoreNpcs = opts and opts.ignoreNpcs or false
   surfOk = opts and opts.surf or false
   waterfallOk = opts and opts.waterfall or false
+  cutOk, whirlOk = opts and opts.cut or false, opts and opts.whirlpool or false
   local q, head = { { sx, sy } }, 1
   out[sy * 4096 + sx] = true
   while head <= #q do

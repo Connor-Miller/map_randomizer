@@ -64,9 +64,18 @@ gaining EXP after an update. It only applies with `scaling` on.
   experience to the threshold, stats, HP delta, happiness), then the engine's
   own tail runs (`Game2:afterRareCandy`, learn-move prompt and evolution)
   once the party menu closes. With the cap off it behaves as vanilla.
-- **Not covered:** the Day Care's +1 EXP per step has no hook (it is applied
-  when you withdraw). A mon raised there can pass the cap, and it then gains
-  no more in battle.
+- **The Day Care (2026-11-29, "cap when withdraw").** Its +1 EXP per step
+  has no hook, and `Breeding.withdraw` rebuilds the mon at the level its
+  steps bought. With the cap on, a mon that comes back above the cap is put
+  at the cap. The Day Care screen (`Gen2DayCareMenu`) is the one place a
+  mon comes back, so the mod notes the party on `screen.pushed` and, on
+  `screen.popped`, caps any new non-egg party mon above the cap:
+  `LevelUp.setLevel` sets the level, the experience at that level's
+  threshold (CalcExpAtLevel), the stats from the cart's CalcMonStats over the
+  mon's own DVs and stat experience, and full HP (RetrieveBreedmon heals
+  anyway). The moves the Day Care taught are kept, and so is the fee (the
+  cart's, for the levels it grew). Capping at withdrawal rather than per step
+  needs no engine hook and leaves the step counter and eggs alone.
 
 ### The Super Candy
 
@@ -75,8 +84,10 @@ gaining EXP after an update. It only applies with `scaling` on.
   USE) with an `item_effects` record (`needsTarget = false`). Gen 2 routes an
   unknown field item to `Game2:usePartyItem`, which runs the record without a
   party pick.
-- **Effect.** The target is the cap, or with the cap off the next
-  opponent's ace. Every party mon below it rises one level at a time. Each
+- **Effect.** The target is the cap. With LEVEL CAP off the candy does
+  nothing and says "Turn on LEVEL CAP to use it" (user decision,
+  2026-11-29; it used to aim at the next opponent's ace). Every party mon
+  below the cap rises one level at a time. Each
   level is the Rare Candy above: the cart's level-up, then the engine's
   learn-move prompts and evolution animation. Levels are applied by party
   slot, because an evolution writes a new record into the slot.
@@ -108,7 +119,12 @@ gaining EXP after an update. It only applies with `scaling` on.
   - Rare Candy refuses at the cap and works below it;
   - the Super Candy raises Lv 5 and Lv 3 to 9 with one engine tail per
     level, follows a mid-way evolution, and is not handed out a second time;
-  - scaling off gives vanilla EXP and candy.
+  - scaling off gives vanilla EXP and candy;
+  - with the cap off the Super Candy raises nothing and asks for LEVEL CAP;
+  - the Day Care, through the engine's own `Breeding.deposit` /
+    `Breeding.withdraw`: a Cyndaquil grown to Lv 20 comes back at the cap
+    (9) with Lv 9's experience and stats and the moves it was given, a party
+    mon already there is untouched, and with the cap off the levels stand.
 - **Seen in game** (checkpoint `j12345d-33`, 5 badges):
   - the MODS manager on the start menu lists LEVEL SCALING and LEVEL CAP,
     and LEVEL CAP switches live; the bridge then reported cap 31;
@@ -117,3 +133,11 @@ gaining EXP after an update. It only applies with `scaling` on.
     Typhlosion (36) was untouched;
   - Typhlosion, at 36 over the cap of 31, beat a trainer and "gained 0 EXP.
     Points!".
+
+## Amendment (2026-11-29): where players see the cap
+
+- **Party screen.** It shows "LEVEL CAP nn" in its prompt box and "CAP" by
+  each Pokémon at the cap.
+- **The EXP line.** A capped Pokémon's "gained 0 EXP. Points!" is now
+  "<MON> is at the level cap (nn)", through `battle.exp_award`.
+- ADR 0015 has the details and limits.

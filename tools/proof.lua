@@ -1,7 +1,7 @@
 -- Dev-only: write the proof for a seed (ADR 0002): the region and door graph
 -- colored by sphere, plus the playthrough as JSON.
 --
---   luajit tools/proof.lua [seed] [--scope full|johto] [--vanilla] [--out DIR]
+--   luajit tools/proof.lua [seed] [--scope full|johto] [--vanilla] [--out DIR] [--needs-learner]
 --
 -- Writes to out/ (gitignored):
 --   proof-<seed>.dot   region graph (Graphviz): regions that hold a door, a
@@ -27,6 +27,7 @@ local Req = require("logic.req")
 local Strand = require("logic.strand")
 local Completion = require("logic.completion")
 
+local needsLearner
 local input, vanilla, outDir, scope = nil, nil, nil, "full"
 local i = 1
 while i <= #arg do
@@ -34,6 +35,7 @@ while i <= #arg do
   if a == "--vanilla" then vanilla = true
   elseif a == "--out" then i = i + 1; outDir = arg[i]
   elseif a == "--scope" then i = i + 1; scope = arg[i]
+  elseif a == "--needs-learner" then needsLearner = true
   elseif tonumber(a) then input = tonumber(a)
   else io.stderr:write("unknown argument " .. a .. "\n"); os.exit(2) end
   i = i + 1
@@ -45,6 +47,7 @@ os.execute(("mkdir -p '%s'"):format(outDir))
 if scope ~= "full" and scope ~= "johto" then io.stderr:write("--scope must be full or johto\n"); os.exit(2) end
 local wd = Cache.worldData()
 wd.scope = scope
+wd.hmFree = not needsLearner
 local world = Seed.world(Cache.load("maps"), Cache.load("tilesets"), wd)
 local derived, layout, result
 if vanilla then

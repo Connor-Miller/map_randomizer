@@ -30,17 +30,23 @@ local function context()
   local ex = inp.exports
   local scope = (ex and ex.scope) or inp.savedScope or "full"
   if scope ~= "johto" then scope = "full" end
+  -- hm_free (ADR 0014): the save's value, as the mod publishes it; under it
+  -- the logic drops the learner requirement of the seven HM field moves
+  -- (the HM and the badge stay), so the planner must build the same world
+  local hmFree = ex and ex.hmFree == true or false
   local Seed = logicReq("logic.seed")
-  local world = worlds[scope]
+  local wkey = scope .. (hmFree and ":hm_free" or "")
+  local world = worlds[wkey]
   if not world then
-    world = Seed.world(inp.maps, inp.tilesets, { pokemon = inp.pokemon, encounters = inp.encounters, scope = scope })
-    worlds[scope] = world
+    world = Seed.world(inp.maps, inp.tilesets, { pokemon = inp.pokemon, encounters = inp.encounters, scope = scope,
+      hmFree = hmFree })
+    worlds[wkey] = world
   end
   local layout, source
   if ex and ex.status == "ready" and type(ex.layout) == "table" and next(ex.layout) and ex.scope == scope then
     layout, source = ex.layout, "mod exports"
   elseif inp.savedSeed then
-    local key = scope .. ":" .. inp.savedSeed
+    local key = wkey .. ":" .. inp.savedSeed
     if not layouts[key] then
       local _, lay = Seed.beatable(world, inp.savedSeed)
       layouts[key] = lay
@@ -518,7 +524,9 @@ local function fieldMoveHelp(world, names)
       local parts = {}
       if not inv[fm.item] then parts[#parts + 1] = "you don't have " .. fm.item end
       if fm.badge and not A.flag(g, "ENGINE_" .. fm.badge .. "BADGE") then parts[#parts + 1] = "needs the " .. fm.badge .. " badge" end
-      if #knows == 0 then
+      -- hm_free: the HM and the badge are all an HM field move needs
+      local freed = world.hmFree == true and tostring(fm.item):match("^HM_") ~= nil
+      if #knows == 0 and not freed then
         if #could > 0 then parts[#parts + 1] = "nobody knows " .. fm.move .. ": teach " .. fm.item .. " to " .. table.concat(could, " or ")
         else
           local txt = "no party Pokemon can learn " .. fm.move

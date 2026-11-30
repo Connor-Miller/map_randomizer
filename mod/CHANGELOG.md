@@ -68,8 +68,56 @@
   an item ball. Classified at runtime from the object's own script
   (`logic/interest.lua`), cleared once done; `exports.markers` lists the
   current map's (ADR 0013).
+- `hm_free` option, FIELD MOVES: BADGE ONLY (default) / NEEDS LEARNER. With
+  it on, the HM and its badge are enough for CUT, FLY, SURF, STRENGTH, FLASH,
+  WHIRLPOOL and WATERFALL, facing the obstacle (`fieldmove.eligibility`) or
+  from any mon's party menu (`ui.party.submenu`: rows before STATS when they
+  fit the cart's eight, else one FIELD MOVE row that opens them as a second
+  list with CANCEL); the logic drops
+  `HM_USER_<MOVE>` for them. Stored per save and in `savedLayout`, like the
+  scope; `exports.hmFree`; `tools/seed.lua --needs-learner` (ADR 0014).
+- An older build's stored layout is re-checked under today's logic:
+  `exports.layoutCheck`, and `exports.layoutWarning` plus a GOALS page when
+  it can strand (ADR 0007 amendment).
+
+- RETURN WING: a key item in every save, used from the PACK. It is the
+  engine's Teleport to the next whiteout's landing (the last safe Center, on
+  its exit mat). It doesn't heal, isn't used up, and works indoors too. It
+  refuses, saying why, in battle, during a scene, before any safe Center, at
+  that Center already, in the league's rooms, the Battle Tower or the Fast
+  Ship, and during the Bug-Catching Contest. `exports.returnItem` (ADR 0015).
+- Dead-end hint: a box along the bottom of the screen where no way leads back
+  on foot ("RETURN WING or lose a battle → <area>"). In a gym whose win would
+  start the Rocket takeover and cut the player off, it warns before the
+  battle. `exports.deadEnd` (ADR 0015).
+- Door log: every shuffled door taken is kept per save. GOALS now opens a
+  screen with a GOALS page and a DOORS page (found/total, grouped by area,
+  each pair listed from both sides, scrollable). `exports.doorLog`
+  (ADR 0015).
+- Level cap on screen: LEVEL CAP and CAP marks on the party screen; "<MON>
+  is at the level cap (nn)" instead of "gained 0 EXP" (ADR 0012 amendment).
+- NPC markers: gifts and battles started by a scene or coord event (the
+  Burned Tower rival, the Route 32 Miracle Seed, Mr. Pokémon's egg) are
+  marked over the NPC the scene uses, or on the trigger cell. Bubbles at the
+  top edge go beside the head, and markers follow the TILT projection
+  (ADR 0013 amendment).
 
 ### Changed
+- Pass rates: the shuffle keeps its frontier open (while 3 or fewer open
+  doors are usable, the next island must offer another usable door or a new
+  grant), and trap doors stay vanilla: the Lighthouse, Rocket Base and Tin
+  Tower keep their own stairs (`catalog.fixedGroups`), plus Route 27's falls
+  door, five Goldenrod takeover pockets, the Underground's locked door and
+  two Ruins ledge pockets. Seeds 1–200: johto 4.1% → 39.5%, full 4.4% →
+  52.5%; a seed takes 0.15–0.23 s after the world is built. Layouts for a
+  given seed differ from earlier builds. `LOGIC_VERSION` 2026-11-29.11
+  (ADR 0006 amendment).
+- With LEVEL CAP on, a mon taken back from the Day Care above the cap comes
+  back at the cap: experience and stats for that level, full HP, its moves
+  kept (ADR 0012).
+- SUPER CANDY works only with LEVEL CAP on. With the cap off it does nothing
+  and says "Turn on LEVEL CAP to use it" (it used to aim at the next
+  opponent's ace).
 - Object gates from `tools/audit.lua --groups`: Route 30's battle demo
   (until the egg), Azalea's second Rocket (until the well), Blackthorn's gramps
   (Dragon's Den, until Clair) and super nerd (gym, until the Radio Tower),
@@ -81,6 +129,14 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- A map edit from an earlier session no longer survives CONTINUE, a
+  checkpoint load or NEW GAME (gen1recomp#3172): on `save.loading` and
+  `save.created` the mod writes the cart's own blocks and object cells back
+  into the shared map tables (`mod/pristine.lua`, `exports.restoredMaps`),
+  so opened shutters close and Elm stands at his own cell until the loaded
+  save's flags say otherwise.
+- A stored pairing of a door this build keeps vanilla is applied in the
+  logic too (`Logic.adjacency`), as the warp hook already did.
 - Markers: story NPCs are matched to key areas by their home cells. Elm's
   intro moves his object row, which had handed ELM_EGG to the Cyndaquil ball
   (`story` instead of `gift`).

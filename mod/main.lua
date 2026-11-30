@@ -29,6 +29,10 @@ return function(mod)
     -- Kanto and everything after the Elite Four vanilla and out of the pool
     { key = "scope", label = "SCOPE", type = "choice", default = "full",
       choices = { { "FULL GAME", "full" }, { "JOHTO", "johto" } } },
+    -- ADR 0014: a field move needs only the HM and its badge (hmfree.lua);
+    -- stored with the save like scope, since the logic depends on it
+    { key = "hm_free", label = "FIELD MOVES", type = "choice", default = "on",
+      choices = { { "BADGE ONLY", "on" }, { "NEEDS LEARNER", "off" } } },
     -- ADR 0008: wild and trainer levels follow the badges held (read live)
     { key = "scaling", label = "LEVEL SCALING", type = "choice", default = "on",
       choices = { { "ON", "on" }, { "OFF", "off" } } },
@@ -50,6 +54,8 @@ return function(mod)
 
   -- ---- NPC markers (ADR 0013): everything lives in markers.lua ----
   modRequire("markers")(mod, exports)
+  -- ---- FIELD MOVES: BADGE ONLY (ADR 0014): hmfree.lua, reads exports.hmFree ----
+  modRequire("hmfree")(mod, exports)
   -- ---- end NPC markers ----
 
   -- Completion (logic/completion.lua): the scope's list for the bridge, and a
@@ -104,6 +110,11 @@ return function(mod)
       text = ("GOALS %d/%d\nJOHTO %d/%d\fKANTO %d/%d\nLEAGUE %d/%d"):format(r.done, r.total,
         by.johto[1], by.johto[2], by.kanto[1], by.kanto[2], by.league[1], by.league[2])
     end
+    -- an older build's layout that today's logic finds can strand (ADR 0007)
+    local check = exports.layoutCheck
+    if check and (check.strandings > 0 or not check.beatable) then
+      text = text .. "\fOLD LAYOUT: IT MAY\nSTRAND YOU. SAVE\fOFTEN, OR START\nA NEW SEED."
+    end
     if r.complete then return text .. "\fRUN COMPLETE!" end
     return text .. "\fNEXT: " .. next1:upper()
   end
@@ -116,12 +127,15 @@ return function(mod)
     if ok then pendingProgress = false end
     return ok, err
   end
+  local qol = {} -- ui/qol.lua (ADR 0015) fills it at the end of this file
   if mod:supports("hooks", "ui.start_menu.items") then
     mod.hooks:wrap("ui.start_menu.items", function(next, game, items)
       items = next(game, items)
       items[#items + 1] = {
         label = "GOALS",
-        onSelect = function()
+        onSelect = function(g)
+          -- the GOALS / DOORS screen; the message window if it can't open
+          if qol.openGoals and qol.openGoals(g or game, progressText) then return end
           pendingProgress = true
           showProgress()
         end,
@@ -139,23 +153,26 @@ return function(mod)
   -- layout they are taken from the options (seed 0 = a fresh random seed) and
   -- stored in the save together; from then on the stored pair wins, so
   -- changing either option mid-playthrough never reshuffles an existing save.
-  -- A save from before scopes stored only a seed: it is a "full" save.
+  -- A save from before scopes stored only a seed: it is a "full" save. A
+  -- save from before hm_free (ADR 0014) was built needing learners: off.
   local function wantedConfig()
     local saved = tonumber(mod.save:get("inputSeed"))
     if saved then
       local scope = mod.save:get("scope")
       if scope ~= "johto" then scope = "full" end
-      return saved, scope
+      return saved, scope, mod.save:get("hmFree") == true
     end
     local opt = math.floor(tonumber(mod.options:get("seed")) or 0)
     local scope = mod.options:get("scope") == "johto" and "johto" or "full"
+    local hmFree = mod.options:get("hm_free") ~= "off"
     if opt == 0 then
       opt = math.floor((os.time() * 2654435761 + os.clock() * 1000003) % 4294967296)
       if opt == 0 then opt = 1 end
     end
     mod.save:set("inputSeed", opt)
     mod.save:set("scope", scope)
-    return opt, scope
+    mod.save:set("hmFree", hmFree)
+    return opt, scope, hmFree
   end
 
   -- remember the native tables; the world for a scope is built on demand
@@ -193,30 +210,35 @@ return function(mod)
     end
     state.data = { maps = pristine, tilesets = tilesets, pokemon = data.pokemon, encounters = data.gen2Encounters,
       moves = data.moves }
+    -- and put the cart's blocks and object cells back before every save
+    -- loads (pristine.lua, gen1recomp#3172)
+    state.snapshot = modRequire("pristine").capture(maps)
     exports.dataSource = source
     return true
   end
 
-  local function worldFor(scope)
-    local world = state.worlds[scope]
+  local function worldKey(scope, hmFree) return scope .. (hmFree and ":hm_free" or "") end
+  local function worldFor(scope, hmFree)
+    local world = state.worlds[worldKey(scope, hmFree)]
     if world then return world end
     if not state.data or state.failed then return nil end
     local Seed = modRequire("logic.seed")
     local d = state.data
-    local ok, built = pcall(Seed.world, d.maps, d.tilesets, { pokemon = d.pokemon, encounters = d.encounters, scope = scope })
+    local ok, built = pcall(Seed.world, d.maps, d.tilesets, { pokemon = d.pokemon, encounters = d.encounters, scope = scope,
+      hmFree = hmFree })
     if not ok then
       state.failed = tostring(built)
       exports.status = "error: " .. state.failed
       mod.log:error("world build failed: %s", state.failed)
       return nil
     end
-    state.worlds[scope] = built
+    state.worlds[worldKey(scope, hmFree)] = built
     return built
   end
 
   -- A save's layout is built once and stored with it (ADR 0007), so a mod
   -- update can never reshuffle an existing playthrough. Stored under
-  -- `savedLayout` = { seed, derived, scope, logicVersion, layout }, one
+  -- `savedLayout` = { seed, derived, scope, hmFree, logicVersion, layout }, one
   -- direction per pair (A -> B with A < B; at most 375 entries).
   local function storedLayout()
     local saved = mod.save:get("savedLayout")
@@ -233,6 +255,7 @@ return function(mod)
     exports.seed = derived
     exports.inputSeed = input
     exports.scope = scope
+    exports.hmFree = world.hmFree == true
     exports.layoutSource = source
     local plain = {}
     for a, b in pairs(layout) do plain[a] = b end
@@ -246,14 +269,18 @@ return function(mod)
   -- anti-strand proof shows walk home without blacking out
   -- (logic/strand.lua, safeCenters). A stored layout gets them from its own
   -- sweep, so they always match the layout in play.
+  -- Returns the stored layout's own sweep and strand check, when it ran one.
   local function publishSafeCenters(world, layout, proof)
     local list = proof and proof.strand and proof.strand.safeCenters
+    local checked
     if not list then
       local ok, got = pcall(function()
         local r = modRequire("logic.logic").run(world, layout)
-        return modRequire("logic.strand").check(world, r).safeCenters
+        r.strand = modRequire("logic.strand").check(world, r)
+        return r
       end)
-      if ok then list = got else mod.log:warn("safe Centers not computed: %s", tostring(got)) end
+      if ok then list, checked = got.strand.safeCenters, got
+      else mod.log:warn("safe Centers not computed: %s", tostring(got)) end
     end
     state.safeCenters = {}
     exports.safeCenters = {}
@@ -261,17 +288,19 @@ return function(mod)
       state.safeCenters[id] = true
       exports.safeCenters[i] = id
     end
+    return checked
   end
 
   local function buildLayout()
-    local input, scope = wantedConfig()
+    local input, scope, hmFree = wantedConfig()
     local saved = storedLayout()
     if saved then
       input, scope = tonumber(saved.seed) or input, saved.scope == "johto" and "johto" or "full"
+      hmFree = saved.hmFree == true
     end
-    local key = scope .. ":" .. input
-    if state.layout and state.key == key then return state.layout, state.worlds[scope] end
-    local world = worldFor(scope)
+    local key = worldKey(scope, hmFree) .. ":" .. input
+    if state.layout and state.key == key then return state.layout, state.worlds[worldKey(scope, hmFree)] end
+    local world = worldFor(scope, hmFree)
     if not world then return nil end
     -- a stored layout is used as it is, if every id is still a door here
     if saved then
@@ -283,8 +312,24 @@ return function(mod)
         local layout = bothWays(saved.layout)
         state.layout, state.key = layout, key
         publish(world, input, scope, saved.derived, layout, "save", nil, nil)
-        publishSafeCenters(world, layout, nil)
+        local checked = publishSafeCenters(world, layout, nil)
         exports.logicVersion = saved.logicVersion
+        -- a layout another build proved is re-checked under this build's
+        -- logic (it is still the one in play); strandings are reported, not
+        -- fixed, since reshuffling would move every door of a playthrough
+        local Seed = modRequire("logic.seed")
+        exports.layoutCheck = nil
+        if saved.logicVersion ~= Seed.LOGIC_VERSION and checked then
+          local n = #(checked.strand.failures or {})
+          exports.layoutCheck = { logicVersion = Seed.LOGIC_VERSION, from = saved.logicVersion,
+            beatable = checked.beatable == true, strandings = n }
+          if n > 0 or not checked.beatable then
+            exports.layoutWarning = ("this layout is from build %s; today's logic finds %s"):format(
+              tostring(saved.logicVersion), checked.beatable and (n .. " place(s) it can strand you") or "it unbeatable")
+            mod.log:warn("%s (first: %s)", exports.layoutWarning,
+              n > 0 and modRequire("logic.strand").describe(world, checked.strand.failures[1]) or tostring(checked.reason))
+          end
+        end
         mod.log:info("seed %d (%s): stored layout from build %s", input, scope, tostring(saved.logicVersion))
         return layout, world
       end
@@ -302,7 +347,7 @@ return function(mod)
     state.layout, state.key = layout, key
     local oneWay = {}
     for a, b in pairs(layout) do if a < b then oneWay[a] = b end end
-    mod.save:set("savedLayout", { seed = input, derived = derived, scope = scope,
+    mod.save:set("savedLayout", { seed = input, derived = derived, scope = scope, hmFree = hmFree,
       logicVersion = Seed.LOGIC_VERSION, layout = oneWay })
     publish(world, input, scope, derived, layout, "built", Seed.summary(world, proof), proof.attempts)
     publishSafeCenters(world, layout, proof)
@@ -335,8 +380,15 @@ return function(mod)
       if not ok then mod.log:warn("layout after %s failed: %s", why, tostring(err)) end
     end
   end
+  local function restoreMaps(why)
+    if not state.snapshot then return end
+    local b, o = modRequire("pristine").restore(state.snapshot)
+    exports.restoredMaps = { blocks = b, objects = o, on = why }
+    if b + o > 0 then mod.log:info("%s: put back %d map blocks and %d objects the last session moved", why, b, o) end
+  end
+  mod.events:on("save.loading", function() restoreMaps("save.loading") end)
   mod.events:on("save.loaded", function() adoptSave("save.loaded"); syncCompleted() end)
-  mod.events:on("save.created", function() adoptSave("save.created"); syncCompleted() end)
+  mod.events:on("save.created", function() restoreMaps("save.created"); adoptSave("save.created"); syncCompleted() end)
   -- a flag was set: record any completion item that now holds. A script
   -- write (setevent at the end of a league battle) is the only way these
   -- flags change, and every one comes through here (gen2 Events:set).
@@ -482,6 +534,36 @@ return function(mod)
     end, amount)
   end)
 
+  -- Day Care withdrawals: Breeding.withdraw has no hook and rebuilds the mon
+  -- at whatever level its steps bought. The Day Care screen
+  -- (Gen2DayCareMenu) is the one place a mon comes back, so the party is
+  -- noted when it opens, and a new party mon above the cap when it closes
+  -- is put at the cap (LevelUp.setLevel: experience, stats, full HP; its
+  -- moves stay). The fee is the cart's, for the levels it grew.
+  local dayCareParty
+  mod.events:on("screen.pushed", function(payload)
+    local st = payload and payload.state
+    if not (type(st) == "table" and st.screenId == "Gen2DayCareMenu") then return end
+    dayCareParty = {}
+    for _, mon in ipairs((st.save and st.save.party) or {}) do dayCareParty[mon] = true end
+  end)
+  mod.events:on("screen.popped", function(payload)
+    local st = payload and payload.state
+    if not (dayCareParty and type(st) == "table" and st.screenId == "Gen2DayCareMenu") then return end
+    local before = dayCareParty
+    dayCareParty = nil
+    guarded("day care cap", function()
+      local cap = capOn() and levelCap()
+      if not cap then return end
+      for _, mon in ipairs((st.save and st.save.party) or {}) do
+        if not before[mon] and not mon.isEgg and (mon.level or 0) > cap then
+          LevelUp.setLevel(mon, speciesTable(), cap)
+          exports.dayCareCapped = { species = mon.species, level = cap }
+        end
+      end
+    end)
+  end)
+
   -- The engine's level-up tail after a candy level (Game2:afterRareCandy:
   -- learn the level's moves with the forget prompt, then the evolution
   -- check), run once the menu that used the item has closed.
@@ -553,9 +635,16 @@ return function(mod)
   if items and itemEffects and type(items.register) == "function" then
     local okE, errE = pcall(itemEffects.register, itemEffects, "SUPER_RARE_CANDY", { field = true, battle = false,
       needsTarget = false, use = function(ctx)
-        local target = nextAce()
+        -- only with the cap on (ADR 0012): the target is the cap
+        if not scalingOn() then
+          return "kept", { "It won't work\nwith LEVEL SCALING\fturned off." }
+        end
+        if not capOn() then
+          return "kept", { "Turn on LEVEL CAP\nto use it." }
+        end
+        local target = levelCap()
         if not target then
-          return "kept", { scalingOn() and "There's no one\nleft to train for." or "It won't work\nwith LEVEL SCALING\fturned off." }
+          return "kept", { "There's no one\nleft to train for." }
         end
         local party = ctx and ctx.save and ctx.save.party or {}
         local queue, raised = {}, 0
@@ -568,7 +657,7 @@ return function(mod)
           end
         end
         if raised == 0 then
-          return "kept", { ("Your team is\nalready at Lv %d.\f(%s)"):format(target, capOn() and "LEVEL CAP" or "NEXT ACE") }
+          return "kept", { ("Your team is\nalready at Lv %d.\f(LEVEL CAP)"):format(target) }
         end
         pendingLevels, pendingGame, pendingScreen = queue, ctx.game, nil
         return "kept", { ("%d #MON will\ngrow to Lv %d!"):format(raised, target) }
@@ -754,4 +843,13 @@ return function(mod)
     end
     return next(destMapId, x, y, ctx)
   end)
+
+  -- ---- player QoL (ADR 0015): RETURN WING, dead-end hint, door log, cap UI;
+  -- everything lives in ui/qol.lua ----
+  modRequire("ui.qol")(mod, exports, qol, {
+    layout = buildLayout, data = function() return state.data end,
+    safeCenters = function() return state.safeCenters end,
+    levelCap = levelCap, capOn = capOn, monName = monName,
+  })
+  -- ---- end player QoL ----
 end

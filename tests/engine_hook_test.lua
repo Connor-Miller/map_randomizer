@@ -88,6 +88,31 @@ for _, p in ipairs(catalogForTest.patches) do
 end
 Runtime.call("warp.destination", warped, first.destMap, 0, 0, { warp = first, maps = maps, data = data })
 for i, b in pairs(savedBlocks) do maps.GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES.blocks[i] = b end
+
+-- and for the player (gen1recomp#3172): open the shutters and move Elm the
+-- way a session does, then CONTINUE. save.loading (Game2:continueGame emits
+-- it before the new World reads any map) puts the cart's blocks and object
+-- cells back, so the loaded save's flags decide again.
+do
+  local room = maps.GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES
+  local before = {}
+  for i, b in ipairs(room.blocks) do before[i] = b end
+  for _, p in ipairs(catalogForTest.patches) do
+    if p.id:find("^ug_shutter") then room.blocks[math.floor(p.y / 2) * room.width + math.floor(p.x / 2) + 1] = p.block end
+  end
+  local elm = maps.ELMS_LAB.objects[1]
+  local ex, ey = elm.x, elm.y
+  elm.x, elm.y = 3, 4
+  Runtime.emit("save.loading", { raw = {} })
+  local same = true
+  for i, b in ipairs(before) do if room.blocks[i] ~= b then same = false end end
+  local r = exports.restoredMaps or {}
+  check(same and elm.x == ex and elm.y == ey and (r.blocks or 0) > 0 and r.objects == 1,
+    ("CONTINUE after a session opened the shutters: the cart's blocks and Elm's cell are back (%s blocks, %s objects)")
+      :format(tostring(r.blocks), tostring(r.objects)))
+  Runtime.emit("save.loading", { raw = {} })
+  check((exports.restoredMaps or {}).blocks == 0, "a second load finds nothing to put back")
+end
 check(exports and exports.status == "ready", "exports.status is ready after mods.loaded (" .. tostring(exports and exports.status) .. ")")
 check(exports and exports.inputSeed == SEED, "exports.inputSeed is the option seed")
 check(exports and exports.scope == "full", "exports.scope is full by default")
@@ -98,7 +123,9 @@ check(exports and exports.summary and exports.summary.strandings == 0, "exports.
 -- the same layout offline
 package.path = REPO .. "/mod/?.lua;" .. package.path
 local Seed = require("logic.seed")
-local world = Seed.world(maps, data.gen2Tilesets, { pokemon = data.pokemon, encounters = data.gen2Encounters })
+-- hm_free is on by default (ADR 0014), and the layout is built under it
+local world = Seed.world(maps, data.gen2Tilesets, { pokemon = data.pokemon, encounters = data.gen2Encounters,
+  hmFree = true })
 local derived, layout = Seed.beatable(world, SEED)
 check(exports and exports.seed == derived, ("offline and in-mod derived seeds agree (%s vs %s)"):format(tostring(derived), tostring(exports and exports.seed)))
 local same = true
@@ -211,6 +238,123 @@ Runtime.emit("save.created", { save = {} })
 check(loader3.modSave.map_randomizer and loader3.modSave.map_randomizer.savedLayout
   and loader3.modSave.map_randomizer.savedLayout.seed == SEED and ex3.layoutSource == "built",
   "save.created: a new game stores its layout in its own save")
+
+-- FIELD MOVES: BADGE ONLY (ADR 0014, hmfree.lua): the engine's own
+-- CheckPartyMove and Try*OW, through the real hook dispatch
+do
+  local FieldMoves = require("src.world.gen2.FieldMoves")
+  local Mon = require("src.battle.gen2.Mon")
+  local mon = Mon.new(data, "SENTRET", 10, {})
+  local party = { mon }
+  local bag = { inventory = { HM_CUT = 1, HM_SURF = 1 }, player = { badges = { HIVE = true } } }
+  check(ex3.hmFree == true and loader3.modSave.map_randomizer.savedLayout.hmFree == true,
+    "a new game stores hm_free with its layout (on by default)")
+  check(FieldMoves.partyMoveUser(party, "CUT", { save = bag }) == mon, "hm_free: HM01 in the bag, no learner: CUT has a user")
+  check(FieldMoves.partyMoveUser(party, "WATERFALL", { save = bag }) == nil, "hm_free: no HM07 in the bag: no WATERFALL user")
+  check(FieldMoves.partyMoveUser(party, "ROCK_SMASH", { save = { inventory = { TM_ROCK_SMASH = 1 } } }) == nil,
+    "hm_free: ROCK SMASH (a TM) still needs a learner")
+  local cut = FieldMoves.tryCutOW({ party = party, save = bag })
+  check(cut.ok == true and cut.mon == mon, "hm_free: facing a tree with HM01 and the HIVEBADGE: CUT asks")
+  local noBadge = FieldMoves.tryCutOW({ party = party, save = { inventory = { HM_CUT = 1 }, player = { badges = {} } } })
+  check(noBadge.ok == false, "hm_free: without the HIVEBADGE the engine still refuses")
+  -- the party menu, on the engine's own gen2 PartyMenu (its ROM labels
+  -- stubbed): GetMonSubmenuItems' box holds 8 rows, so no row may be lost
+  local PartyMenu = require("src.ui.gen2.PartyMenu")
+  local function partyMenu(save)
+    local game = { save = save, data = data }
+    local menu = setmetatable({ game = game, party = { mon }, index = 1, moves = Cache.load("moves"),
+      screenId = "Gen2PartyMenu" }, PartyMenu)
+    menu.rom = function(_, label) return label end
+    game.stack = { top = function() return menu end }
+    menu:openSubmenu()
+    return menu
+  end
+  local function rowIds(menu)
+    local ids = {}
+    for _, row in ipairs(menu.submenu and menu.submenu.items or {}) do
+      ids[#ids + 1] = tostring(row.id) .. (row.fieldMove and "*" or "")
+    end
+    return table.concat(ids, ",")
+  end
+  local function press(menu, id)
+    for i, row in ipairs(menu.submenu.items) do if row.id == id then menu.submenu.index = i end end
+    menu:updateSubmenu({ wasPressed = function(_, key) return key == "a" end })
+  end
+  -- two HMs fit beside the cart's rows: added before STATS (FLY waits for
+  -- the STORMBADGE)
+  local few = partyMenu({ inventory = { HM_SURF = 1, HM_CUT = 1, HM_FLY = 1 },
+    player = { badges = { FOG = true, HIVE = true } } })
+  check(rowIds(few) == "CUT*,SURF*,STATS,SWITCH,MOVE,ITEM,CANCEL",
+    "hm_free: two HMs held with badges are added before STATS, CANCEL kept (" .. rowIds(few) .. ")")
+  -- all seven: one FIELD MOVE row, which reopens the submenu as the list
+  local all = { inventory = {}, player = { badges = {} } }
+  for _, hm in ipairs({ "CUT", "FLY", "SURF", "STRENGTH", "FLASH", "WATERFALL", "WHIRLPOOL" }) do
+    all.inventory["HM_" .. hm] = 1
+  end
+  for _, b in ipairs({ "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL", "GLACIER", "RISING" }) do all.player.badges[b] = true end
+  local full = partyMenu(all)
+  check(rowIds(full) == "MAP_RANDOMIZER_FIELD_MOVE,STATS,SWITCH,MOVE,ITEM,CANCEL",
+    "hm_free: seven HMs do not fit, so one FIELD MOVE row (" .. rowIds(full) .. ")")
+  press(full, "MAP_RANDOMIZER_FIELD_MOVE")
+  check(rowIds(full) == "CUT*,FLY*,SURF*,STRENGTH*,FLASH*,WATERFALL*,WHIRLPOOL*,CANCEL",
+    "hm_free: FIELD MOVE opens all seven as the engine's field-move rows, and CANCEL (" .. rowIds(full) .. ")")
+  press(full, "CANCEL")
+  check(full.submenu == nil, "hm_free: CANCEL closes the list")
+  full:openSubmenu()
+  check(rowIds(full) == "MAP_RANDOMIZER_FIELD_MOVE,STATS,SWITCH,MOVE,ITEM,CANCEL", "and the next submenu is the short one again")
+  -- the bridge worker's case: CUT, SURF, STRENGTH, FLASH (and WATERFALL)
+  local five = partyMenu({ inventory = { HM_CUT = 1, HM_SURF = 1, HM_STRENGTH = 1, HM_FLASH = 1, HM_WATERFALL = 1 },
+    player = { badges = { ZEPHYR = true, HIVE = true, PLAIN = true, FOG = true, RISING = true } } })
+  press(five, "MAP_RANDOMIZER_FIELD_MOVE")
+  check(rowIds(five) == "CUT*,SURF*,STRENGTH*,FLASH*,WATERFALL*,CANCEL",
+    "hm_free: five HMs: none dropped, WATERFALL and CANCEL there (" .. rowIds(five) .. ")")
+  local battleRows = Runtime.call("ui.party.submenu", function(_, items) return items end, { save = all, data = data },
+    { { id = "SWITCH" }, { id = "STATS" }, { id = "CANCEL" } }, mon, { battle = true })
+  check(#battleRows == 3, "hm_free: the battle party menu is left alone")
+  -- off: a save built needing learners keeps the cart's rule
+  loader3.modSave = { map_randomizer = { inputSeed = SEED, scope = "full", hmFree = false } }
+  loader3.modOptions.map_randomizer = { seed = SEED, scope = "full", hm_free = "on" }
+  Runtime.emit("save.loaded", { save = {} })
+  check(ex3.hmFree == false and FieldMoves.partyMoveUser(party, "CUT", { save = bag }) == nil,
+    "a save stored with hm_free off keeps needing a learner, whatever the option says")
+  check(loader3.modSave.map_randomizer.savedLayout.hmFree == false, "and its layout is stored with hmFree = false")
+end
+
+-- older saves (ADR 0007): a stored pairing wins even for a door this build
+-- keeps vanilla (Blackthorn Gym's stairs, fixed since .10)
+do
+  local d6, l6 = Seed.beatable(world, SEED + 6)
+  local one6 = {}
+  for a, b in pairs(l6) do if a < b then one6[a] = b end end
+  -- pair the gym's 1F stairs (#3) with a door elsewhere, the way an older
+  -- build could have; drop that door's own pair
+  local other = "ROUTE_30#1"
+  for a, b in pairs(one6) do if a == other or b == other then one6[a] = nil end end
+  one6["BLACKTHORN_GYM_1F#3"] = other
+  loader3.modSave = { map_randomizer = { inputSeed = SEED + 6, scope = "full", hmFree = true,
+    savedLayout = { seed = SEED + 6, derived = d6, scope = "full", hmFree = true, logicVersion = "2026-11-29.9", layout = one6 } } }
+  Runtime.emit("save.loaded", { save = {} })
+  -- (loader3 runs on its own fresh map tables)
+  local stairs = maps3.BLACKTHORN_GYM_1F.warps[3]
+  local target = world.doors.byId[other]
+  local mS, xS, yS = Runtime.call("warp.destination", warped, stairs.destMap, 0, 0, { warp = stairs, maps = maps3, data = data3 })
+  check(ex3.layoutSource == "save" and mS == target.map and xS == target.arrivalX and yS == target.arrivalY,
+    ("an older save's pairing of a now-fixed door is kept: Blackthorn Gym stairs -> %s (%s %s,%s)")
+      :format(other, tostring(mS), tostring(xS), tostring(yS)))
+  -- and it is re-checked under this build's logic: a warning when it strands
+  check(type(ex3.layoutCheck) == "table" and ex3.layoutCheck.logicVersion == Seed.LOGIC_VERSION,
+    "a layout from another build is re-checked under this one (" .. tostring(ex3.layoutCheck and ex3.layoutCheck.strandings) .. " strandings)")
+  check((ex3.layoutCheck.strandings or 0) == 0 or type(ex3.layoutWarning) == "string",
+    "strandings found in an old layout give exports.layoutWarning (" .. tostring(ex3.layoutWarning) .. ")")
+  -- a layout from this very build is not re-checked
+  local one7 = {}
+  for a, b in pairs(l6) do if a < b then one7[a] = b end end
+  loader3.modSave = { map_randomizer = { inputSeed = SEED + 6, scope = "full", hmFree = true,
+    savedLayout = { seed = SEED + 6, derived = d6, scope = "full", hmFree = true, logicVersion = Seed.LOGIC_VERSION, layout = one7 } } }
+  Runtime.emit("save.loaded", { save = {} })
+  check(ex3.layoutSource == "save" and ex3.layoutCheck == nil and ex3.layoutWarning == nil,
+    "a layout from this build is trusted as proved")
+end
 
 if Loader.endSession then pcall(Loader.endSession) end
 print(failures == 0 and "engine_hook_test: all passed" or ("engine_hook_test: " .. failures .. " failed"))

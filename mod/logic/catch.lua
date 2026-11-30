@@ -17,6 +17,11 @@
 --   fish   water regions and the land regions beside them, per rod
 --          (OLD_ROD / GOOD_ROD / SUPER_ROD), from the map's fish group
 -- Each grants MON:<species> for every species in its table.
+--
+-- opts.hmFree (the hm_free option, ADR 0014): the seven HM field moves need
+-- only the HM and the badge (the mod lets any party mon use them), so
+-- <NAME> drops HM_USER_<MOVE>. HM_USER_<MOVE> is still derived (drivers and
+-- learnerSources read it), and ROCK_SMASH, a TM, still needs a learner.
 
 local req = ...
 if type(req) ~= "function" then req = require end
@@ -63,8 +68,13 @@ end
 -- Returns { sources = { key-area records }, derived = { name -> req },
 --           learners = { MOVE -> sorted species list } }
 -- skipMaps: maps out of scope (no source there)
-function Catch.build(maps, info, nodeOf, data, catalog, skipMaps)
+-- the field moves hm_free frees (FLASH is not modelled in the logic)
+Catch.HM_FREE = { CUT = true, FLY = true, SURF = true, STRENGTH = true, FLASH = true, WHIRLPOOL = true,
+  WATERFALL = true }
+
+function Catch.build(maps, info, nodeOf, data, catalog, skipMaps, opts)
   skipMaps = skipMaps or {}
+  local hmFree = opts and opts.hmFree == true
   local pokemon = assert(data and data.pokemon, "catch: species data (pokemon) is missing")
   local encounters = assert(data and data.encounters, "catch: encounter data is missing")
   local family = families(pokemon)
@@ -176,7 +186,8 @@ function Catch.build(maps, info, nodeOf, data, catalog, skipMaps)
     if starterOk then any[#any + 1] = "STARTER" end
     if #options > 0 then any[#any + 1] = { "CAN_CATCH", { any = options } } end
     derived["HM_USER_" .. fm.move] = #any > 0 and { any = any } or "NEVER"
-    local need = { fm.item, "HM_USER_" .. fm.move }
+    local need = { fm.item }
+    if not (hmFree and Catch.HM_FREE[fm.move]) then need[#need + 1] = "HM_USER_" .. fm.move end
     if fm.badge then need[#need + 1] = fm.badge end
     derived[name] = need
   end

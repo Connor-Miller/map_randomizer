@@ -27,6 +27,9 @@ local modRequire = ...
 return function(mod, exports)
   local Interest = modRequire("logic.interest")
   local Catalog = modRequire("logic.catalog")
+  local Scenes = modRequire("ui.scenes")
+  local Tilt = modRequire("ui.tilt")
+  local Forced = modRequire("logic.forced")
 
   local state = {
     data = nil, names = nil, memo = {}, byMap = {},
@@ -83,6 +86,10 @@ return function(mod, exports)
       mod.log:warn("markers: %s not classified: %s", tostring(mapId), tostring(classified))
       return nil
     end
+    -- scene scripts and coord events that start a gift or a battle
+    local okS, scenes = pcall(Scenes.classify, mapId, def, scripts, { names = state.names, memo = state.memo })
+    classified.scenes = okS and scenes or {}
+    if not okS then mod.log:warn("markers: %s scenes not classified: %s", tostring(mapId), tostring(scenes)) end
     state.byMap[mapId] = { count = n, classified = classified }
     return classified
   end
@@ -114,6 +121,16 @@ return function(mod, exports)
     }
   end
 
+  local guardCache
+  local function guardKeys()
+    if guardCache ~= nil then return guardCache or nil end
+    local maps = state.data and state.data.gen2Maps
+    if not maps then return nil end
+    local ok, keys = pcall(Forced.guardKeys, maps, Catalog.sceneGuards or {})
+    guardCache = ok and keys or false
+    return guardCache or nil
+  end
+
   local function evaluate(world)
     state.dirty = false
     local mapId = world.map and world.map.id
@@ -142,7 +159,45 @@ return function(mod, exports)
         end
       end
     end
-    state.marks = marks
+    -- scene gifts and battles: over the object the scene acts on, else on
+    -- the coord event's cell (ADR 0013 amendment)
+    local cells = {}
+    if classified and classified.scenes and enabled() then
+      local check = checker(world)
+      local scene = (type(world.mapScenes) == "table" and world.mapScenes[mapId]) or 0
+      local guards = guardKeys()
+      local present = {}
+      for _, npc in ipairs(world.npcs or {}) do
+        local idx = npc.def and npc.def.index
+        if idx and (npc.mapId == nil or npc.mapId == mapId) and not npc.hiddenByMovement then present[idx] = npc end
+      end
+      for _, e in ipairs(classified.scenes) do
+        local g = guards and guards[e.key]
+        local held = g and Forced.guardHolds(g, function(name) return mod.world:getFlag(name) == true end)
+        local ok, kind, label = pcall(Scenes.evaluate, e, check, scene)
+        if ok and kind and not held then
+          local npc = e.object and present[e.object]
+          if npc then
+            local old = marks[e.object]
+            if not old or Interest.PRIORITY[kind] < Interest.PRIORITY[old.kind] then
+              marks[e.object] = { kind = kind, label = label, scene = true }
+              if not old then
+                list[#list + 1] = { x = npc.cellX or npc.def.x, y = npc.cellY or npc.def.y,
+                  kind = kind, label = label, object = e.object, scene = true }
+              else
+                for _, m in ipairs(list) do
+                  if m.object == e.object then m.kind, m.label, m.scene = kind, label, true end
+                end
+              end
+            end
+          elseif e.x and e.y then
+            cells[#cells + 1] = { x = e.x, y = e.y, kind = kind, label = label }
+            list[#list + 1] = { x = e.x, y = e.y, kind = kind, label = label, scene = true, cell = true }
+          end
+        end
+      end
+    end
+    state.marks, state.cells = marks, cells
     exports.markers, exports.markersMap = list, mapId
   end
 
@@ -227,6 +282,33 @@ return function(mod, exports)
     return false
   end
 
+  -- TILT: the bubble rides with its sprite onto the foot's projection
+  -- (ui/tilt.lua mirrors the engine's Tilt; the live level is game.options)
+  local function tiltAngle(game, world)
+    local o = game and game.options
+    local a = Tilt.angle(o and o.tilt)
+    if a > 0 and world.tiltMesh then
+      local ok, mesh = pcall(world.tiltMesh, world)
+      if not (ok and mesh) then return 0 end
+    end
+    return a
+  end
+
+  -- one bubble whose tail points at (cx, bottom), the sprite's head; a sprite
+  -- whose head is at the top edge gets it beside its head instead of off
+  -- screen. A sprite wholly above the window gets none.
+  local function place(G, kind, cx, bottom, s, w, h)
+    if bottom + 16 * s <= 0 then return end
+    if bottom - 8 * s < 0 then
+      bottom = bottom + 9 * s
+      cx = (cx + 13 * s > w) and cx - 12 * s or cx + 12 * s
+      if bottom - 8 * s < 0 then bottom = 8 * s end
+    end
+    if cx > -8 * s and cx < w + 8 * s and bottom > 0 and bottom - 8 * s < h then
+      drawBubble(G, kind, cx, bottom, s)
+    end
+  end
+
   local function draw(game, viewport)
     if not enabled() then
       if exports.markers[1] then exports.markers = {} end
@@ -240,7 +322,8 @@ return function(mod, exports)
     end
     if state.dirty or state.wasHidden or state.mapId ~= world.map.id then evaluate(world) end
     state.wasHidden = false
-    if not next(state.marks) then return end
+    local cells = state.cells or {}
+    if not next(state.marks) and not cells[1] then return end
     local cam = world.camera
     local okScale, s = pcall(world.zoomScale, world)
     if not (cam and okScale and type(s) == "number" and s > 0) then return end
@@ -248,19 +331,27 @@ return function(mod, exports)
     if not G then return end
     local w = viewport and viewport.width or G.getWidth()
     local h = viewport and viewport.height or G.getHeight()
+    local d = (G.getDPIScale and tonumber(G.getDPIScale())) or 1
+    local a = tiltAngle(game, world)
     local bob = (math.floor(((love.timer and love.timer.getTime()) or 0) * 2) % 2 == 0) and 0 or s
+    -- (px, py): the thing's top-left in map pixels, a 16x16 cell
+    local function mark(kind, px, py)
+      local cx = (px + 8 - cam.x) * s
+      -- overworld sprites draw 4px above their cell (SpriteRenderer's lift)
+      local bottom = (py - 4 - cam.y) * s - bob
+      if a > 0 then
+        local dx, dy, onGround = Tilt.shift(a, cx, (py + 16 - cam.y) * s, w, h, d, 32 * s * d)
+        if not onGround then return end
+        cx, bottom = cx + dx, bottom + dy
+      end
+      place(G, kind, cx, bottom, s, w, h)
+    end
     for _, npc in ipairs(world.npcs or {}) do
       local idx = npc.def and npc.def.index
       local m = idx and state.marks[idx]
-      if m and not npc.hiddenByMovement and npc.px and npc.py then
-        local cx = (npc.px + 8 - cam.x) * s
-        -- overworld sprites draw 4px above their cell (SpriteRenderer's lift)
-        local bottom = (npc.py - 4 - cam.y) * s - bob
-        if cx > -8 * s and cx < w + 8 * s and bottom > 0 and bottom - 8 * s < h then
-          drawBubble(G, m.kind, cx, bottom, s)
-        end
-      end
+      if m and not npc.hiddenByMovement and npc.px and npc.py then mark(m.kind, npc.px, npc.py) end
     end
+    for _, c in ipairs(cells) do mark(c.kind, c.x * 16, c.y * 16 + 4) end
     G.setColor(1, 1, 1, 1)
   end
 

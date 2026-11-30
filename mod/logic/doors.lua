@@ -59,6 +59,15 @@ function Doors.build(maps, tilesets, opts)
   local excludedMaps = opts.excludedMaps or {}
   local scripted = opts.scripted or {}
   local fixedDoors = opts.fixedDoors or {}
+  -- fixedGroups: map-id prefix -> reason; a door whose map and destination
+  -- both start with the prefix stays vanilla
+  local fixedGroups = opts.fixedGroups or {}
+  local function sameGroup(a, b)
+    for prefix in pairs(fixedGroups) do
+      if a:sub(1, #prefix) == prefix and b:sub(1, #prefix) == prefix then return true end
+    end
+    return false
+  end
   local outOfScope = opts.outOfScope or {}
   local list, byId, byTile = {}, {}, {}
   local ids = sortedIds(maps)
@@ -148,6 +157,8 @@ function Doors.build(maps, tilesets, opts)
       reason = "excluded"
     elseif door.scripted or (p and p.scripted) or fixedDoors[door.id] or (p and fixedDoors[p.id]) then
       reason = "scripted"
+    elseif door.destMap and sameGroup(door.map, door.destMap) then
+      reason = "group"
     elseif not p then
       reason = "no_partner"
     elseif door.pit or p.pit or not door.fires or not p.fires then
