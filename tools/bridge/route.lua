@@ -1418,12 +1418,68 @@ function R.catchFinder(opts)
   local byId = {}
   for _, k in ipairs(world.keyAreas) do byId[k.id] = k end
   local usable = function(e) return Req.eval(e.req, strict) end
+  -- the encounter odds, from the game's own tables (data.gen2Encounters):
+  -- grass has a rate and a seven-slot table per time of day (slot odds 30,
+  -- 30, 20, 10, 5, 4, 1 %), water one rate and three slots (60, 30, 10 %)
+  local enc = A.routeInputs(g).encounters or {}
+  local GRASS = { 30, 30, 20, 10, 5, 4, 1 }
+  local WATER = { 60, 30, 10 }
+  local function oddsOf(r)
+    local method, m = r.method, r.map
+    local species = r.species
+    if type(species) == "table" then species = nil end
+    local function slotsPct(slots, chances)
+      local pct, lo, hi = 0, nil, nil
+      for i, sl in ipairs(slots or {}) do
+        if not species or sl.species == species then
+          pct = pct + (chances[i] or 0)
+          lo = math.min(lo or sl.level, sl.level)
+          hi = math.max(hi or sl.level, sl.level)
+        end
+      end
+      return pct, lo, hi
+    end
+    if method == "grass" and enc.grass and enc.grass[m] then
+      local row = enc.grass[m]
+      local by = {}
+      for tod, slots in pairs(row.slots or {}) do
+        local pct, lo, hi = slotsPct(slots, GRASS)
+        local rate = row.rates and row.rates[tod]
+        by[tostring(tod)] = { slot_pct = pct, rate = rate or json.null,
+          rate_pct = rate and math.floor(rate * 1000 / 256 + 0.5) / 10 or json.null,
+          levels = lo and { lo, hi } or json.null }
+      end
+      return by
+    elseif method == "water" and enc.water and enc.water[m] then
+      local row = enc.water[m]
+      local pct, lo, hi = slotsPct(row.slots, WATER)
+      return { any = { slot_pct = pct, rate = row.rate or json.null,
+        rate_pct = row.rate and math.floor(row.rate * 1000 / 256 + 0.5) / 10 or json.null,
+        levels = lo and { lo, hi } or json.null } }
+    end
+    return nil
+  end
+  for _, r in ipairs(rows) do
+    local odds = oddsOf(r)
+    if odds then r.odds = odds end
+    local k0 = byId[r.source]
+    local n0 = k0 and k0.nodes and k0.nodes[1]
+    local nd = n0 and world.nodes[n0]
+    if nd and nd.x and nd.y and not (nd.x == 0 and nd.y == 0) then r.at = { x = nd.x, y = nd.y } end
+  end
   for _, r in ipairs(rows) do
     local k = byId[r.source]
     local goals = {}
     for _, n in ipairs((k and k.nodes) or {}) do goals[n] = true end
     local path = next(goals) and search(world, adj, start, goals, usable, {}) or nil
-    if path and (k.req == nil or Req.eval(k.req, strict)) then
+    -- reachable = you can walk there now; catching there may still need
+    -- something (k.req: CAN_CATCH = Poke Balls, a rod for fishing): needs
+    if k and k.req and not Req.eval(k.req, strict) then
+      local nd2, seen2 = {}, {}
+      for _, nm in ipairs(Req.names(k.req)) do if not strict[nm] and not seen2[nm] then seen2[nm] = true; nd2[#nd2 + 1] = nm end end
+      r.needs = nd2
+    end
+    if path then
       r.reachable, r.hops = true, #path
     else
       r.reachable = false
@@ -1433,9 +1489,6 @@ function R.catchFinder(opts)
         if e.req ~= nil and not Req.eval(e.req, strict) then
           for _, nm in ipairs(Req.names(e.req)) do if not strict[nm] and not seen[nm] then seen[nm] = true; missing[#missing + 1] = nm end end
         end
-      end
-      if k and k.req and not Req.eval(k.req, strict) then
-        for _, nm in ipairs(Req.names(k.req)) do if not strict[nm] and not seen[nm] then seen[nm] = true; missing[#missing + 1] = nm end end
       end
       r.missing = missing
     end
@@ -1452,7 +1505,25 @@ function R.catchFinder(opts)
   local out = { from = { map = map, x = px, y = py }, sources = shown, count = #rows, reachable_count = reachableCount }
   if opts.learner then out.learner, out.starter_family_learns = tostring(opts.learner):upper(), starter end
   if opts.catch then out.catch = tostring(opts.catch):upper() end
-  out.note = "times of day are not split: a source lists every species in its table; travel_to({map}) then walk the grass / water (grind walks encounter cells)"
+  -- this map's encounter cells you can walk to now, nearest first
+  -- (A.encounterCells: grass, a cave or dungeon floor, water with SURF)
+  if opts.wild_here or opts.catch then
+    local fm = A.fieldMoveOpts(g)
+    local reach = A.reachable(g, { surf = fm.surf })
+    local cells = {}
+    for _, c in ipairs(A.encounterCells(g, { water = fm.surf })) do
+      if reach[c.y * 4096 + c.x] then
+        cells[#cells + 1] = { x = c.x, y = c.y, d = math.abs(c.x - px) + math.abs(c.y - py),
+          water = A.isWater(A.map(g), c.x, c.y) or nil }
+      end
+    end
+    table.sort(cells, function(a, b) return a.d < b.d end)
+    local near = {}
+    for i = 1, math.min(8, #cells) do near[i] = { x = cells[i].x, y = cells[i].y, water = cells[i].water } end
+    out.cells_here = near
+    out.cells_here_count = #cells
+  end
+  out.note = "odds: per time of day (morn/day/nite) for grass, slot_pct = the species' share of encounters, rate / rate_pct = the map's encounter rate (out of 256 per step); needs = what catching there still takes (CAN_CATCH = Poke Balls, a rod); at = a cell in the source's region; cells_here = encounter cells on this map you can walk to"
   return out
 end
 

@@ -35,7 +35,9 @@
 // hop, Waterfall learners). hmfree (a NEW game with hm_free on: the FIELD
 // MOVE row and its HM list through the real UI, Surf and Cut with no
 // learner, the door log). wing (RETURN WING and dead_end in the sealed
-// Mahogany Gym).
+// Mahogany Gym). Round 12 (f4242-*): immune (no_effective_move against the
+// Mt. Moon rival's Gastly), catchrun (wild_here cells, a catch closes the
+// Pokedex entry, run at "Use next POKeMON?"), wingused (used/consumed).
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -80,13 +82,15 @@ try {
   // segments that need mod options launch the game with them (launch_game
   // options: this launch only, put back on stop_game); the rest run on the
   // identity's stored options
-  let current = "{}";
-  async function withOptions(options: R): Promise<void> {
-    const key = JSON.stringify(options);
+  let current = JSON.stringify([{}, {}]);
+  // extra: other launch_game args for this launch only (scope, seed: a NEW
+  // game on that seed; put back on stop_game like options)
+  async function withOptions(options: R, extra: R = {}): Promise<void> {
+    const key = JSON.stringify([options, extra]);
     if (key === current) return;
     const s = await call("stop_game");
-    log("relaunch", { options, restored: s.options_restored });
-    const l = await call("launch_game", { ...base, options });
+    log("relaunch", { options, extra, restored: s.options_restored });
+    const l = await call("launch_game", { ...base, ...extra, options });
     pid = l.pid as number;
     current = key;
   }
@@ -185,10 +189,18 @@ try {
       }
     }
     assert.ok(target, "no target 2+ shuffled doors away without trainers on the way");
-    const t = await call("travel_to", { map: target, on_encounter: "run" });
-    log("travel_to", { ok: t.ok, reason: t.reason, map: t.map, hops_done: t.hops_done });
+    // a trainer may still walk into the way (spinners, walkers): fight and go on
+    let t = await call("travel_to", { map: target, on_encounter: "run" });
+    const hops: R[] = [...(t.hops_done as R[])];
+    for (let i = 0; i < 3 && (t.reason === "trainer" || t.reason === "battle"); i++) {
+      await call("fight", { repeat: true, lethal_risk: false, on_faint: "next" });
+      await call("advance_dialogue");
+      t = await call("travel_to", { map: target, on_encounter: "run" });
+      hops.push(...(t.hops_done as R[]));
+    }
+    log("travel_to", { ok: t.ok, reason: t.reason, map: t.map, hops_done: hops });
     assert.equal(t.ok, true);
-    const doors = (t.hops_done as R[]).filter((h) => h.kind === "door");
+    const doors = hops.filter((h) => h.kind === "door");
     assert.ok(doors.length >= 2, "crossed at least two shuffled doors");
   }
 
@@ -356,8 +368,10 @@ try {
     assert.ok((f.text as string[]).some((t) => t.includes("wants to battle")));
     await call("debug_party", { slot: 1, pp: [0] });
     const fb = await call("fight", { move: "TACKLE" });
-    log("0 PP fallback", { chose: fb.chose });
-    assert.ok((fb.chose as R).fallback);
+    log("0 PP fallback", { chose: fb.chose, stopped: fb.stopped, note: fb.note });
+    // TACKLE dry: the fallback is the default pick; with LEER the only move
+    // left (no damage), that is no_effective_move rather than a wasted turn
+    assert.ok((fb.chose as R | undefined)?.fallback || (fb.stopped === "no_effective_move" && String(fb.note).includes("LEER")));
     await call("debug_party", { slot: 1, pp: 0, hp: 23 });
     const st = await call("fight", {});
     log("all 0 PP", { chose: st.chose, text: st.text });
@@ -498,14 +512,18 @@ try {
     await call("travel_to", { map: "GOLDENROD_DEPT_STORE_6F" });
     // the machines (8-11,1) are read from y=2, where the Lass walks 9..11:
     // retry until the player stands under one rather than facing her
-    let under = false;
-    for (let i = 0; i < 6 && !under; i++) {
+    // (and the Lass can step between the press and the read: retry the whole
+    // approach until the machine's menu is up)
+    let m: R = {};
+    for (let i = 0; i < 8 && m.reason !== "choice"; i++) {
       const w = await call("walk_to", { x: 9 + (i % 3), y: 2 });
-      under = w.reason === "arrived" && w.y === 2;
+      if (!(w.reason === "arrived" && w.y === 2)) continue;
+      await call("press", { buttons: ["up"], wait_frames: 8 });
+      const st = await call("get_state");
+      if (st.facing !== "up" || st.y !== 2) continue;
+      await call("press", { buttons: ["a"] });                       // the vending machine above
+      m = await call("advance_dialogue");
     }
-    assert.ok(under, "stood under a vending machine");
-    await call("press", { buttons: ["up", "a"] });                  // the vending machine above
-    const m = await call("advance_dialogue");
     log("vending machine menu", { reason: m.reason, menu: m.menu });
     assert.equal(m.reason, "choice");
     const a = await call("advance_dialogue", { answers: ["SODA POP", "CANCEL"] });
@@ -900,6 +918,105 @@ try {
     log("return_home at the Center", { ok: again.ok, reason: again.reason, text: again.text });
     assert.equal(again.reason, "refused");
     assert.ok((again.text as string[]).length > 0, "the refusal's own text is in the reply");
+  }
+
+  // round 12: full-scope seed 4242 checkpoints (f4242-*, loaded only) -------
+
+  if (want("immune")) {
+    await withOptions({});
+    await call("checkpoint_load", { name: "f4242-02-totodile-mtmoon-block" });  // Totodile: Scratch, Rage, Leer
+    await call("debug_party", { slot: 1, hp: 99 });                             // test setup: the save has it at 12 HP
+    let t: R = {};
+    for (let i = 0; i < 4; i++) {
+      t = await call("travel_to", { map: "MOUNT_MOON", on_encounter: "run" });
+      if (t.reason !== "interrupted") break;
+      await call("advance_dialogue");
+    }
+    await call("battle_continue");
+    const f = await call("fight", { repeat: true, lethal_risk: false });
+    log("default fight into the rival's Gastly", { stopped: f.stopped_by ?? f.stopped, note: f.note });
+    // the rival's team is not the same every launch (Sneasel + Gastly, or a
+    // lone Chikorita): the check needs the Gastly
+    if ((f.stopped_by ?? f.stopped) === "ended" && !JSON.stringify(f.turns ?? []).includes("GASTLY")) {
+      log("skipped", "the rival brought no Gastly this launch");
+    } else {
+      assert.equal(f.stopped_by ?? f.stopped, "no_effective_move");
+      assert.ok(String(f.note).includes("immune") && String(f.note).includes("STRUGGLE"));
+    }
+  }
+
+  if (want("catchrun")) {
+    await withOptions({});
+    await call("checkpoint_load", { name: "f4242-17-zephyrbadge" });           // Meganium, Geodude
+    await call("debug_give", { items: { POKE_BALL: 20 } });                    // test setup
+    await call("debug_party", { slot: 1, hp: 999 });
+    await call("debug_teleport", { map: "ROUTE_29", x: 48, y: 12 });
+    const here = await call("route_to", { wild_here: true });
+    log("wild here", { cells: (here.cells_here as R[]).slice(0, 2), odds: (here.sources as R[])[0]?.odds });
+    assert.ok((here.cells_here as R[]).length > 0);
+    async function meet(): Promise<boolean> {
+      for (let i = 0; i < 30; i++) {
+        for (const x of [44, 52]) if ((await call("walk_to", { x, y: 12 })).reason === "battle") return true;
+      }
+      return false;
+    }
+    assert.ok(await meet(), "a wild battle");
+    let b: R = {};
+    for (let i = 0; i < 12; i++) {
+      b = await call("use_item", { item: "POKE_BALL" });
+      if (b.stopped !== "action") break;
+    }
+    const st = await call("get_state");
+    log("after the catch", { outcome: b.outcome, screen: st.screen, party: st.party_brief });
+    assert.equal(b.outcome, "caught");
+    assert.equal(st.screen, null, "the Pokedex entry and the nickname prompt are closed");
+    // a faint in a wild battle, then run at "Use next POKeMON?"
+    await call("debug_party", { slot: 1, hp: 1 });
+    assert.ok(await meet(), "another wild battle");
+    let f: R = {};
+    for (let i = 0; i < 6; i++) {
+      f = await call("fight", { move: "REFLECT" });
+      if (f.stopped !== "action") break;
+    }
+    assert.equal(f.stopped, "fainted");
+    const r = await call("run");
+    log("run at use next", { stopped: r.stopped, outcome: r.outcome, chose: r.chose });
+    assert.equal((r.chose as R).at, "use_next_mon");
+  }
+
+  if (want("wingused")) {
+    await withOptions({});
+    await call("checkpoint_load", { name: "j4242s-24-glacierbadge" });
+    const h = await call("return_home");
+    log("return_home used", { used: h.used, consumed: h.consumed });
+    assert.equal(h.used, 1);
+    assert.equal(h.consumed, 0);
+  }
+
+  // Snorlax's 2x2 footprint (logic 08afb7c) on a NEW full-scope game, seed 4242
+  if (want("snorlax")) {
+    await withOptions({}, { scope: "full", seed: 4242 });
+    for (const [name, args] of [["walk_to", { x: 7, y: 0 }], ["walk_to", { x: 8, y: 4 }], ["advance_dialogue", {}],
+      ["press", { buttons: ["a"], wait_frames: 30 }], ["press", { buttons: ["a"], wait_frames: 30 }],
+      ["advance_dialogue", { answers: ["no", "yes", "yes"] }], ["take_warp", { x: 7, y: 7 }], ["take_warp", { x: 6, y: 3 }],
+      ["advance_dialogue", { answers: ["yes"] }], ["talk_to", { x: 6, y: 3, answers: ["yes", "no"] }]] as const) {
+      await call(name, args as R);
+    }
+    await call("debug_teleport", { map: "VERMILION_CITY", x: 38, y: 9 });       // test setup: east of Snorlax
+    const w = await call("walk_to", { x: 20, y: 9 });                          // west Vermilion, past him
+    log("walk past Snorlax", { reason: w.reason, blocked_by: (w.blocked_by_npc as R)?.name });
+    assert.equal(w.reason, "no_path");
+    const r = await call("route_to", { map: "VERMILION_CITY", x: 20, y: 9 });
+    const first = (r.steps as R[] ?? [])[0];
+    log("route_to west Vermilion", { ok: r.ok, hops: r.hops, first, missing: r.missing });
+    // the planner never walks through the 2x2: either another way round
+    // (leaving this side first) or it says what is missing
+    assert.ok(r.ok === false || (first && first.map === "VERMILION_CITY" && first.to !== "VERMILION_CITY"));
+    await call("step", { frames: 30 });
+    const st = await call("get_state");
+    log("dead_end east of Snorlax", st.dead_end);
+    assert.equal((st.dead_end as R).stuck, false, "Route 11 is still a way out");
+    await withOptions({});
   }
 
   const stopped = await call("stop_game");

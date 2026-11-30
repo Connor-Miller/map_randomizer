@@ -327,7 +327,9 @@ export function createServer(session = new Session()): McpServer {
     "stopped (action = your next turn; ended = the battle is over, see outcome win/lose/run/caught/fled; switch_offer = " +
     "with shift=true the trainer's \"Will you change POKéMON?\" is up: switch(slot) answers it; fainted = your " +
     "Pokemon fainted and the game asks for the next one: switch(slot); move_unavailable = the named move is not on the " +
-    "Pokemon that is out now, see note; time_budget = out of wall-clock time, call again) and outcome.";
+    "Pokemon that is out now, see note; no_effective_move = with no move named, nothing with PP can damage this enemy " +
+    "(immune to all of it): note names the immunity, the status moves left and how far STRUGGLE is; trapped; " +
+    "time_budget = out of wall-clock time, call again) and outcome.";
 
   server.registerTool("fight", {
     title: "Battle: use a move",
@@ -353,7 +355,7 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("run", {
     title: "Battle: run away",
-    description: "Run from a wild battle (each failure costs a turn). attempts retries until it works or attempts run out. Trapped (Wrap, Bind, Mean Look) it doesn't try: stopped trapped." + battleNote,
+    description: "Run from a wild battle (each failure costs a turn). attempts retries until it works or attempts run out. At the wild \"Use next POKéMON?\" after a faint it answers NO, which is the game's own run (chose.at use_next_mon; a failed one opens the forced party list). Trapped (Wrap, Bind, Mean Look) it doesn't try: stopped trapped. A catch's new Pokedex entry is paged through by every battle command." + battleNote,
     inputSchema: { attempts: z.number().int().min(1).max(20).optional().describe("Default 1."), ...battleArgs },
   }, (args) => guard(async () => ok(await session.request("run", args, 240_000))));
 
@@ -368,7 +370,8 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Use a bag item. In battle it is this turn's action: a ball is thrown, a potion goes to target (party slot, default " +
       "the first healthy). Outside battle a potion-like item (or a key item such as the mod's level-cap candy) is used " +
-      "on target (default slot 1); levels lists level changes and level_cap the cap. Field items (ESCAPE_ROPE, REPEL, " +
+      "on target (default slot 1); levels lists level changes and level_cap the cap; used = 1 when it took effect " +
+      "(a key item such as the RETURN WING too), consumed = how many left the bag. Field items (ESCAPE_ROPE, REPEL, " +
       "BICYCLE, SQUIRTBOTTLE, ITEMFINDER, rods) go through the PACK's field arm; a refusal says why (reason refused, note: " +
       "e.g. an Escape Rope only works in a cave or dungeon). Level-up prompts on the way (\"delete an older move?\", the " +
       "forget list, an evolution) are played through per learn." + battleNote,
@@ -499,9 +502,9 @@ export function createServer(session = new Session()): McpServer {
       trainers_left: z.boolean().optional()
         .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Each one listed is checked with route_to's own plan; those it would refuse go to blocked with missing. Trainers give most of the EXP under level scaling."),
       limit: z.number().int().min(1).max(500).optional().describe("With trainers_left (default 40) or a catch query (default 20): how many to list."),
-      catch: z.string().optional().describe("Instead of a route: where to catch this species (the logic's encounter sources: map, method grass/water/fish ROD), nearest first, with hops and missing."),
+      catch: z.string().optional().describe("Instead of a route: where to catch this species (the logic's encounter sources: map, method grass/water/fish ROD), nearest first, with hops, at (a cell there), odds (per time of day for grass: slot_pct, rate_pct, levels; water: any) and needs (CAN_CATCH = Poke Balls, a rod), plus cells_here: encounter cells on this map you can walk to."),
       learner: z.string().optional().describe("Instead of a route: where to catch a species whose family learns this move (\"WATERFALL\"), from the logic's Catch.learnerSources; starter_family_learns says if the starter line does."),
-      wild_here: z.boolean().optional().describe("Instead of a route: the encounter sources on this map, with their species."),
+      wild_here: z.boolean().optional().describe("Instead of a route: the encounter sources on this map with their species and odds, and cells_here: the nearest encounter cells (grass, cave floor, water with SURF) you can walk to."),
     },
   }, (args) => guard(async () => ok(await session.request("route_to", { ...args, brief: args.brief ?? true }, 60_000))));
 

@@ -738,6 +738,11 @@ function P.battleLoop(opts)
           A.top(g).index = yes and 1 or 2
         end
         tap("a", 2, 3)
+      elseif w == "screen" and detail == "src.ui.gen2.PokedexMenu" and A.top(g).newEntry then
+        -- a catch's new Pokedex entry (BattleState:openDexEntry): two pages,
+        -- each closed by A or B (new_pokedex_entry.asm), then a fade
+        note("[new Pokedex entry]")
+        tap("a", 2, 8)
       elseif w == "pack" or w == "screen" then
         return w, log, battle, wild
       else
@@ -842,7 +847,7 @@ function moveIndex(st, want, noFallback)
       or (g.data and g.data.type_chart and g.data.type_chart.matchups)
     local vol = me and b.volatile and b:volatile(me) or {}
     local SKIP = { EFFECT_SELFDESTRUCT = true, EFFECT_OHKO = true }
-    local fallback
+    local immune, statusMoves, anyPp = {}, {}, false
     for i, mv in ipairs(moves) do
       local def = g.data and g.data.moves and g.data.moves[mv.id]
       local usable = (mv.pp or 0) > 0 and vol.disabled ~= mv.id
@@ -864,6 +869,7 @@ function moveIndex(st, want, noFallback)
         local score = 0
         if power > 0 and def.type then
           local mult = Damage and rows and Damage.typeMultiplier(def.type, enemyTypes, rows) or 10
+          if mult == 0 then immune[#immune + 1] = mv.id end
           score = power * mult / 10
           for _, t in ipairs(myTypes) do if t == def.type then score = score * 1.5 break end end
           local acc = def.accuracy
@@ -871,11 +877,21 @@ function moveIndex(st, want, noFallback)
           if e ~= "EFFECT_ALWAYS_HIT" and acc and acc > 0 then score = score * math.min(acc, 100) / 100 end
         end
         if score > bestScore then best, bestScore = i, score end
-        -- nothing damaging works: a harmless move rather than a self-KO
-        if not fallback and not SKIP[e] then fallback = i end
+        if (def.power or 0) == 0 and not SKIP[e] then statusMoves[#statusMoves + 1] = mv.id end
+        anyPp = true
       end
     end
-    return best or fallback or 1
+    if best then return best end
+    if not anyPp then return 1 end  -- every move dry: fightOnce submits STRUGGLE
+    -- no move with PP can hurt this enemy (Normal moves into a Ghost):
+    -- don't swing anyway; say why, and what is left
+    local total = 0
+    for _, mv in ipairs(moves) do total = total + (mv.pp or 0) end
+    reject("no_effective_move", ("no move with PP can damage %s (%s)%s%s; STRUGGLE comes only once every move "
+      .. "is at 0 PP (%d PP left)"):format(tostring(enemy and enemy.species), table.concat(enemyTypes, "/"),
+      #immune > 0 and (": it is immune to " .. table.concat(immune, ", ")) or "",
+      #statusMoves > 0 and ("; status moves left: " .. table.concat(statusMoves, ", ")) or "",
+      total))
   end
   local n = tonumber(want)
   if n then
@@ -947,6 +963,11 @@ local function act(req, doIt)
       -- the named move is not on the Pokemon now out (a faint brought in
       -- another): keep this turn's text and say so
       return battleResult("move_unavailable", log, battle, wild, { acted = false, note = e.message })
+    end
+    if type(e) == "table" and e.bridge and e.code == "no_effective_move" then
+      -- the default move found nothing that can hurt the enemy: nothing
+      -- chosen, the menu is as it was (switch, run, an item, or name a move)
+      return battleResult("no_effective_move", log, battle, wild, { acted = false, note = e.message })
     end
     if type(e) == "table" and e.bridge and e.code == "trapped" then
       -- Wrap / Bind / Mean Look: no switch, no run (Battle:switchLocked);
@@ -1099,6 +1120,21 @@ end
 -- RUN until it works or attempts run out (each failure costs a turn).
 function P.runAway(opts)
   opts = opts or {}
+  -- at the wild "Use next POKEMON?" after a faint, NO is the run
+  -- (BattleState:answerUseNextMon(false) -> Battle:tryRun, core.asm:2614);
+  -- a failed one says "Can't escape!" and opens the forced party list
+  local st0 = A.battleState(game())
+  if st0 then
+    local w, detail = A.battleWaiting(game(), st0)
+    if w == "yes_no" and detail == "use_next_mon" then
+      A.battleSetYesNo(st0, false)
+      tap("a", 2, 3)
+      local stop, log, battle, wild = P.battleLoop({ on_faint = "stop", max_frames = opts.max_frames })
+      return battleResult(stop, log, battle, wild, { acted = true,
+        chose = { action = "run", at = "use_next_mon",
+          escaped = stop == "ended" } })
+    end
+  end
   local attempts = opts.attempts or 1
   local all = {}
   local last
@@ -1388,7 +1424,11 @@ function C.use_item(req)
         P.settle(300, 10)
       end
       out = P.brief()
-      out.item, out.used, out.ok, out.text = item, before - A.inventoryCount(game(), item), true, text
+      -- used: the item took effect (1); consumed: how many left the bag
+      -- (0 for a key item such as the Bicycle)
+      out.item, out.ok, out.text = item, true, text
+      out.consumed = before - A.inventoryCount(game(), item)
+      out.used = 1
       out.effect = type(res) == "string" and res or json.null
       if A.mapId(game()) ~= map0 then out.from_map = map0 end
       return out
@@ -1429,7 +1469,9 @@ function C.use_item(req)
   for _, p in ipairs(more) do text[#text + 1] = p end
   P.settle(120, 6)
   local out = P.brief()
-  out.item, out.used = item, before - A.inventoryCount(game(), item)
+  out.item = item
+  out.consumed = before - A.inventoryCount(game(), item)
+  out.used = out.consumed
   if why2 ~= "done" then
     out.stopped = why2
     for k, v in pairs(info2 or {}) do out[k] = v end
@@ -1456,9 +1498,14 @@ function C.use_item(req)
   P.settle(200, 10)
   if A.mapId(game()) ~= mapBefore then
     out = P.brief()
-    out.item, out.used, out.text, out.ok = item, before - A.inventoryCount(game(), item), text, true
+    -- a key item that moved you (the RETURN WING): used, nothing consumed
+    out.item, out.text, out.ok = item, text, true
+    out.consumed = before - A.inventoryCount(game(), item)
+    out.used = 1
     out.from_map = mapBefore
     out.party = A.partyBrief(game())
+  elseif #changed > 0 and out.used == 0 then
+    out.used = 1  -- a key item that levelled the party (the Super Candy)
   elseif out.used == 0 and #changed == 0 then
     out.ok = false
     if #text > 0 then
@@ -1736,11 +1783,24 @@ function C.heal(req)
     for _, p in ipairs(more.pages or {}) do r.pages[#r.pages + 1] = p end
     r.reason = more.reason
   end
-  local party = (game().save and game().save.party) or {}
-  local healed = #party > 0
-  for _, mon in ipairs(party) do
-    if not mon.isEgg and (mon.hp or 0) < (mon.maxHp or 0) then healed = false end
+  local function allHealed()
+    local party = (game().save and game().save.party) or {}
+    local ok = #party > 0
+    for _, mon in ipairs(party) do
+      if not mon.isEgg and (mon.hp or 0) < (mon.maxHp or 0) then ok = false end
+    end
+    return ok
   end
+  if not allHealed() and r.reason ~= "done" then
+    -- something got in the way of the talk (a poison message, a call on the
+    -- last step): clear it and try the heal point once more
+    if A.busy(game()) then P.advanceDialogue({ max_presses = 20 }) end
+    P.settle(120, 8)
+    local r2 = P.talkTo(nurse.x, nurse.y, { answers = { "yes", "yes" }, max_presses = 30, allow_one_way = true })
+    for _, p in ipairs(r2.pages or {}) do r.pages = r.pages or {}; r.pages[#r.pages + 1] = p end
+    r.reason, r.retried = r2.reason, true
+  end
+  local healed = allHealed()
   r.healed = healed
   r.party_before, r.party = before, A.partyBrief(game())
   if trip then r.travel = { hops = #(trip.hops_done or {}), map = trip.map, used_on_the_way = cured } end
@@ -2249,7 +2309,8 @@ function C.grind(req)
         on_faint = "next" })
       local entry = { species = enemy and enemy.species, level = enemy and enemy.level, wild = wild == true,
         turns = #(r.turns or {}), outcome = r.outcome }
-      if r.stopped == "action" and wild then
+      if (r.stopped == "action" or r.stopped == "no_effective_move") and wild then
+        -- low on HP, or nothing that can hurt it (a Ghost against Normal moves)
         local run = P.runAway({ attempts = 5 })
         entry.outcome = run.outcome == "run" and "ran (low HP)" or run.outcome
       end

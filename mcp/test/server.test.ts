@@ -485,3 +485,17 @@ test("MCP phase 2b: return_home, door_log, state fields described", async () => 
   assert.ok(desc("route_to").includes("return_home"));
   await client.close();
 });
+
+test("MCP round 12: no_effective_move, run at use-next, catch odds described", async () => {
+  const client = await mcpClient();
+  const { tools } = await client.listTools();
+  const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
+  assert.ok(desc("fight").includes("no_effective_move"));
+  assert.ok(desc("run").includes("use_next_mon"));
+  assert.ok(desc("use_item").includes("consumed"));
+  const props = (tools.find((t) => t.name === "route_to")!.inputSchema as { properties: Record<string, { description?: string }> }).properties;
+  assert.ok(String(props.catch!.description).includes("rate_pct") && String(props.wild_here!.description).includes("cells_here"));
+  await client.callTool({ name: "run", arguments: {} });
+  assert.equal(seen.at(-1)!.cmd, "run");
+  await client.close();
+});
