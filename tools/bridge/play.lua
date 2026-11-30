@@ -751,7 +751,11 @@ function P.battleLoop(opts)
       elseif w == "screen" and detail == "src.ui.gen2.PokedexMenu" and A.top(g).newEntry then
         -- a catch's new Pokedex entry (BattleState:openDexEntry): two pages,
         -- each closed by A or B (new_pokedex_entry.asm), then a fade
-        note("[new Pokedex entry]")
+        local top = A.top(g)
+        if not top.__bridgeNoted then
+          top.__bridgeNoted = true
+          note("[new Pokedex entry]")
+        end
         tap("a", 2, 8)
       elseif w == "pack" or w == "screen" then
         return w, log, battle, wild
@@ -1363,7 +1367,8 @@ function P.playThroughLevelUps(learn)
   -- learn: nil / "no" (keep the four moves at every prompt), a slot 1-4 (the
   -- FIRST prompt only), a list of answers used in order (slot or "no"), or a
   -- table { MOVE = slot | "no" } keyed by the move being learned. When a
-  -- list or table has no answer for a prompt, it stops there (choice).
+  -- list runs out it stops there (choice); a move the table doesn't name is
+  -- declined.
   local list, byMove
   if type(learn) == "number" then list = { learn }
   elseif type(learn) == "table" and (learn[1] ~= nil or learn.__list) then list = learn  -- consumed in place
@@ -1386,7 +1391,12 @@ function P.playThroughLevelUps(learn)
     if byMove then
       local key = tostring(learning or ""):upper():gsub("[^%w]", "")
       local v = byMove[key]
-      if v == nil then return nil end
+      -- a move the table doesn't name gets the default answer (keep the
+      -- four moves), said in the text
+      if v == nil then
+        pages[#pages + 1] = ("[learn: %s is not in the table, so it was declined]"):format(tostring(learning or "the move"))
+        return "no"
+      end
       return v
     end
     if list then return table.remove(list, 1) end
@@ -1500,7 +1510,9 @@ function C.use_item(req)
   if A.inventoryCount(g, item) <= 0 then
     reject("bad_request", "the bag has no " .. item)
   end
-  if A.battleState(g) or A.battleStarting(g) then
+  -- a trainer that has spotted you: its walk-up and intro are read out by
+  -- act (needBattle), then the item is used on the first turn
+  if A.battleState(g) or A.battleStarting(g) or (A.busy(g) and spottedBy(g)) then
     return act(req, function(st)
       A.battleUseItem(st, item)
       for _ = 1, 20 do

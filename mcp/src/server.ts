@@ -640,7 +640,7 @@ export function createServer(session = new Session()): McpServer {
         z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4),
         z.array(z.union([z.enum(["no"]), z.number().int().min(1).max(4)])),
         z.record(z.string(), z.union([z.enum(["no"]), z.number().int().min(1).max(4)])),
-      ]).optional().describe("\"no\" (default: keep the four moves at every prompt); a slot 1-4 answers the FIRST prompt only; a list answers prompts in order; {MOVE: slot or \"no\"} answers by the move being learned. A prompt with no answer left stops the call (stopped choice)."),
+      ]).optional().describe("\"no\" (default: keep the four moves at every prompt); a slot 1-4 answers the FIRST prompt only; a list answers prompts in order; {MOVE: slot or \"no\"} answers by the move being learned, and a move it doesn't name is declined. A list that runs out stops the call (stopped choice)."),
     },
   }, (args) => guard(async () => ok(await session.request("level_to_cap", args, 600_000))));
 
