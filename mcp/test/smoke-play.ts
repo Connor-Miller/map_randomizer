@@ -206,11 +206,20 @@ try {
 
   if (want("poison")) {
     // poison-aware walking (debug_party sets up the poisoned, low-HP lead)
-    await call("checkpoint_load", { name: "j12345c-01-starter" });
-    await call("debug_teleport", { map: "ROUTE_29", x: 40, y: 8 });
-    await call("debug_party", { slot: 1, hp: 8, status: "poison" });
-    const w = await call("walk_to", { x: 8, y: 8, on_encounter: "run" });
-    log("poisoned walk", { reason: w.reason, hp_low: w.hp_low, party: w.party });
+    // A wild battle can stop the walk first: the run guard won't risk a failed
+    // escape when the next hit could faint the lone, poisoned lead. That stop is
+    // correct (reason "battle" with run.stopped "lethal_risk"); retry from the
+    // checkpoint for a walk without one.
+    let w: R = {};
+    for (let i = 0; i < 4; i++) {
+      await call("checkpoint_load", { name: "j12345c-01-starter" });
+      await call("debug_teleport", { map: "ROUTE_29", x: 40, y: 8 });
+      await call("debug_party", { slot: 1, hp: 8, status: "poison" });
+      w = await call("walk_to", { x: 8, y: 8, on_encounter: "run" });
+      log("poisoned walk", { reason: w.reason, hp_low: w.hp_low, party: w.party, run: (w.run as R)?.stopped, note: w.note });
+      if (w.reason !== "battle") break;
+      assert.equal((w.run as R)?.stopped, "lethal_risk", "a walk's wild battle stops only for the lethal guard");
+    }
     assert.equal(w.reason, "hp_low");
     const nearest = await call("route_to", { nearest: "POKECENTER" });
     log("route_to nearest", { target: nearest.target, hops: nearest.hops, to: nearest.to_map });
