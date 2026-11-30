@@ -78,6 +78,17 @@ function A.map(g)
   return w and w.map or nil
 end
 
+-- A hidden item (bg_event BGEVENT_ITEM, 7) at (x, y) on this map: found by
+-- facing its cell and pressing A, never by standing on it.
+function A.hiddenItemAt(g, x, y)
+  local map = A.map(g)
+  local def = map and map.def
+  for _, ev in ipairs((def and def.bgEvents) or {}) do
+    if ev.kind == 7 and ev.x == x and ev.y == y then return ev end
+  end
+  return nil
+end
+
 function A.pos(g)
   local p = g and g.world and g.world.player
   if not p then return nil, nil end

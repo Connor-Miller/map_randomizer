@@ -664,9 +664,39 @@ end
 -- objects are visible: Route43Gate.asm's shakedown scene). travel_to pays it
 -- (the scene is read out and the money change reported).
 local TOLLS = { ROUTE_43_GATE = { cost = 1000, sprite = "SPRITE_ROCKET", who = "the Rockets in the Route 43 Gate" } }
-local function tollOn(world, mapId)
+-- The ways the player can face on arriving through a plan step: a carpet is
+-- pressed toward its edge, a warp tile is stepped onto from a floor cell
+-- beside it, a connection keeps the walking direction, and a door that
+-- forces a step down off the arrival tile turns you down. nil = unknown.
+local function arrivalFacings(world, st)
+  local ex = st.exit ~= json.null and st.exit or nil
+  if not ex or ex.talk then return nil end
+  local C = logicReq("logic.collision")
+  local out = {}
+  local arr = st.arrival ~= json.null and st.arrival or nil
+  local dinfo = world.info[st.to_map]
+  if arr and dinfo and C.forcesStepDown(dinfo.collAt(arr.x, arr.y)) then return { down = true } end
+  if st.kind == "connection" then
+    if ex.dir then out[ex.dir] = true return out end
+    return nil
+  end
+  if ex.mat and ex.mat ~= json.null then out[ex.mat] = true return out end
+  local info = world.info[st.from_map]
+  if not info then return nil end
+  for _, dir in ipairs(C.DIRS) do
+    local d = C.DELTA[dir]
+    local c = info.collAt(ex.x - d[1], ex.y - d[2])
+    if (C.isLand(c) or C.isWater(c)) and not C.isWarp(c) then out[dir] = true end
+  end
+  return next(out) and out or nil
+end
+local function tollOn(world, mapId, st)
   local t = TOLLS[mapId]
   if not t then return nil end
+  -- Route43Gate's shakedown (Route43GateRocketTakeoverScript) reads
+  -- VAR_FACING: only a player facing up or down on arrival is stopped
+  local faces = st and arrivalFacings(world, st)
+  if faces and not faces.up and not faces.down then return nil end
   local g = P.game()
   local present = false
   for _, obj in ipairs((world.maps[mapId] and world.maps[mapId].objects) or {}) do
@@ -920,6 +950,39 @@ function R.plan(target, opts)
   local startCan = false
   for _, n in ipairs(start) do if hdist[n] then startCan = true end end
   if not startCan and has.STARTER then
+    -- grants you can still pick up from here count (Burned Tower B1F: the
+    -- beasts' scene opens the ladder up), so add every key area within
+    -- reach whose requirement holds, until nothing new is granted
+    local has2 = {}
+    for k, v in pairs(has) do has2[k] = v end
+    local order = {}
+    for _, name in ipairs(world.derivedOrder or {}) do if not name:match("^HM_USER_") then order[#order + 1] = name end end
+    local grew = false
+    for _ = 1, 12 do
+      local seen = Logic.sweep(world, adj, has2, start)
+      local added = false
+      for _, ka in ipairs(world.keyAreas or {}) do
+        if Req.eval(ka.req, has2) then
+          for _, n in ipairs(ka.nodes or {}) do
+            if seen[n] then
+              for _, gname in ipairs(ka.grants or {}) do
+                if not has2[gname] then has2[gname] = true; added = true end
+              end
+              break
+            end
+          end
+        end
+      end
+      if not added then break end
+      grew = true
+      Req.derive(has2, world.derived, order)
+    end
+    if grew then
+      local hdist2 = healReach(world, adj, function(e) return Req.eval(e.req, has2) end)
+      for _, n in ipairs(start) do if hdist2[n] then startCan = true end end
+    end
+  end
+  if not startCan and has.STARTER then
     warns[#warns + 1] = "already cut off: no heal point is reachable from here without blacking out"
   end
   local function oneWay(e)
@@ -986,7 +1049,7 @@ function R.plan(target, opts)
   for _, st in ipairs(steps) do
     local f = forcedOn(world, st.to_map)
     if #f > 0 then st.forced = f end
-    local toll = tollOn(world, st.to_map)
+    local toll = tollOn(world, st.to_map, st)
     if toll then
       st.toll = toll
       warns[#warns + 1] = toll.text
@@ -1137,6 +1200,9 @@ puzzleFor = function(r)
     known = ok and type(list) == "table" and #list > 0
   end
   local npc = r.blocked_by_npc
+  -- a person in the way (Eusine on Burned Tower B1F) is not a puzzle, even
+  -- on a map with boulders: the walk's own reason says who
+  if npc and npc.sprite ~= "SPRITE_BOULDER" then return nil end
   if r.goal then
     local goal = R.puzzleGoal(P.game(), r.goal)
     if goal.x ~= r.goal.x or goal.y ~= r.goal.y then r = setmetatable({ goal = goal }, { __index = r }) end
@@ -1173,6 +1239,7 @@ function R.travel(target, opts)
   -- repeated (route_to always gives the full list); a checkpoint_load resets
   local warns, seenWarn, scenes, sceneCount = {}, R.shownWarns, {}, {}
   local tollsPaid = {}
+  local talks, talkedTo = {}, {}
   local money0 = A.money(P.game())
   local function stop(reason, extra)
     local r = P.brief()
@@ -1184,8 +1251,29 @@ function R.travel(target, opts)
     if #warns > 0 then r.warn = warns end
     if #scenes > 0 then r.scenes = scenes end
     if #tollsPaid > 0 then r.tolls_paid = tollsPaid end
+    if #talks > 0 then r.talked = talks end
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
+  end
+  -- a person the logic lists as a talk blocker (catalog.talkBlockers:
+  -- Eusine below Burned Tower B1F's only way to the ladder) stands in the
+  -- walk's way: talk to him once (he leaves), then go on. true = talked.
+  local function talkBlocker(w)
+    local npc = w and type(w.blocked_by_npc) == "table" and w.blocked_by_npc or nil
+    if not npc then return false end
+    local Manual = P.logic.require("logic.manual", true)
+    if not (Manual and Manual.talkBlockers) then return false end
+    local ok, list = pcall(Manual.talkBlockers, world0(), A.mapId(P.game()))
+    for _, b in ipairs(ok and list or {}) do
+      if b.x == npc.x and b.y == npc.y and not talkedTo[b.id] and not (b.gone and A.flag(P.game(), b.gone)) then
+        talkedTo[b.id] = true
+        local t = P.talkTo(b.x, b.y, { on_encounter = walkOpts.on_encounter, hp_guard = walkOpts.hp_guard })
+        talks[#talks + 1] = { id = b.id, label = b.label, pages = t.pages or {}, reason = t.reason }
+        P.settle(240, 8)
+        return t.talked_to ~= nil and not A.busy(P.game())
+      end
+    end
+    return false
   end
   -- A coord_event scene that took over (Route 32's "Wait up!"): read it out
   -- when it asks nothing, and carry on. Returns true to continue.
@@ -1289,9 +1377,20 @@ function R.travel(target, opts)
     end
     local step = plan.steps[1]
     if not step then
+      if plan.final and A.hiddenItemAt(P.game(), plan.final.x, plan.final.y) then
+        -- a hidden item (Cerulean Gym's Machine Part): face it and press A
+        local t = P.talkTo(plan.final.x, plan.final.y, { on_encounter = walkOpts.on_encounter,
+          max_frames = walkOpts.max_frames, hp_guard = walkOpts.hp_guard })
+        if t.talked_to then
+          return stop("arrived", { hidden_item = { x = plan.final.x, y = plan.final.y, found = t.ok,
+            pages = t.pages or {}, from = t.talked_to.from } })
+        end
+        return stop(t.reason or "hop_failed", { walk = t })
+      end
       if plan.final then
         local w = P.walkTo(plan.final.x, plan.final.y, walkOpts)
         if w.reason == "arrived" or w.reason == "facing_goal" then return stop("arrived", { walk = w }) end
+        if talkBlocker(w) then goto continue end
         local manual = puzzleFor(w)
         if manual then return stop("manual_step", { manual = manual, walk = w }) end
         return stop(w.reason, { walk = w })
@@ -1341,6 +1440,7 @@ function R.travel(target, opts)
       -- the hop did not happen: say why (the walk's own reason), not just that
       local cause = r.reason or "hop_failed"
       if cause == "arrived" or cause == "facing_goal" then cause = "hop_failed" end
+      if talkBlocker(r) then goto continue end
       local manual = puzzleFor(r)
       if manual and not opts.ignore_puzzles then
         return stop("manual_step", { manual = manual, step = compact(step), walk = r })
@@ -1624,6 +1724,23 @@ function R.trainersLeft(opts)
             local info = A.trainerInfo(g, t.class, t.member)
             local pv = P.logic.trainerPreview(info)
             out[#out + 1] = { map = mapId, x = obj.x, y = obj.y, name = info and info.name or json.null,
+              levels = pv.levels, vanilla_levels = pv.vanilla_levels, hops = math.floor(best + 0.5) }
+          end
+        end
+        -- Red is a script, not a trainer object (SilverCaveRoom3.asm:
+        -- loadtrainer RED, RED1); he stands there until beaten
+        if not t and obj.sprite == "SPRITE_RED" and mapId == "SILVER_CAVE_ROOM_3" and A.objectVisible(g, obj.eventFlag) then
+          local best
+          for _, n in ipairs(world.nodesAt(mapId, obj.x, obj.y)) do
+            if dist[n] and (not best or dist[n] < best) then best = dist[n] end
+          end
+          local tdata = g.data and (g.data.trainers or g.data.gen2Trainers)
+          local cls = tdata and tdata.classes and tdata.classes.RED
+          local info = best and cls and cls.index and A.trainerInfo(g, cls.index, 1)
+          if info then
+            local pv = P.logic.trainerPreview(info)
+            out[#out + 1] = { map = mapId, x = obj.x, y = obj.y,
+              name = (tostring(info.name or "RED"):gsub("<PK><MN>", "PKMN")),
               levels = pv.levels, vanilla_levels = pv.vanilla_levels, hops = math.floor(best + 0.5) }
           end
         end

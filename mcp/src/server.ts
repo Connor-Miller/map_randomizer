@@ -500,7 +500,7 @@ export function createServer(session = new Session()): McpServer {
       brief: z.boolean().optional().describe("true (default here): one short line per hop { map, door, to, exit, arrival, warn }. false: full step detail."),
       marker: z.string().optional().describe("Like nearest MARKER, only markers of this kind."),
       trainers_left: z.boolean().optional()
-        .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Each one listed is checked with route_to's own plan; those it would refuse go to blocked with missing. Trainers give most of the EXP under level scaling."),
+        .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Each one listed is checked with route_to's own plan; those it would refuse go to blocked with missing. Red is listed too once he stands in Silver Cave. Trainers give most of the EXP under level scaling."),
       limit: z.number().int().min(1).max(500).optional().describe("With trainers_left (default 40) or a catch query (default 20): how many to list."),
       catch: z.string().optional().describe("Instead of a route: where to catch this species (the logic's encounter sources: map, method grass/water/fish ROD), nearest first, with hops, at (a cell there), odds (per time of day for grass: slot_pct, rate_pct, levels; water: any) and needs (CAN_CATCH = Poke Balls, a rod), plus cells_here: encounter cells on this map you can walk to."),
       learner: z.string().optional().describe("Instead of a route: where to catch a species whose family learns this move (\"WATERFALL\"), from the logic's Catch.learnerSources; starter_family_learns says if the starter line does."),
@@ -517,7 +517,9 @@ export function createServer(session = new Session()): McpServer {
       "cause: battle, trainer, interrupted (a script or text), timeout, blocked, no_path, hp_low (a poisoned Pokemon is about " +
       "to faint: heal first), manual_step (a puzzle must be solved first, also one needed further on past a one-way hop: manual.how says how, e.g. solve_puzzle({x, y}) for " +
       "boulders), needs, unexpected_map, no_route, choice (a scene asks something), scene_loop (a scene keeps sending you " +
-      "back: a story step is missing), time_budget. It leaves a pocket room (a Pokemon Center 2F) by its stairs first. " +
+      "back: a story step is missing), time_budget. It leaves a pocket room (a Pokemon Center 2F) by its stairs first. A person the logic says leaves when talked to (Eusine on " +
+      "Burned Tower B1F) is talked to (talked); a text on the way like \"REPEL's effect wore off.\" is read (walk messages); " +
+      "a hidden item as the goal (MACHINE_PART) is picked up by facing it (hidden_item). " +
       "warn lists one-way drops that put the nearest heal much further away or out of reach; scenes lists the scenes read out on the way.",
     inputSchema: {
       ...routeTarget,

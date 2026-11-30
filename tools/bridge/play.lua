@@ -104,7 +104,7 @@ function P.walkTo(gx, gy, opts)
   local sx, sy = A.pos(g)
   local steps, refusals = 0, 0
   local lastX, lastY, stuck, blocker = nil, nil, 0, nil
-  local encounters, calls = {}, {}
+  local encounters, calls, messages = {}, {}, {}
   local money0 = A.money(g)
   local function result(ok, reason, extra)
     local r = P.brief()
@@ -114,6 +114,7 @@ function P.walkTo(gx, gy, opts)
     r.steps, r.frames = steps, frame() - start
     if #encounters > 0 then r.encounters = encounters end
     if #calls > 0 then r.calls = calls end
+    if #messages > 0 then r.messages = messages end
     local m1 = A.money(game())
     if money0 and m1 and m1 ~= money0 then r.money_change = m1 - money0 end
     for k, v in pairs(extra or {}) do r[k] = v end
@@ -129,6 +130,14 @@ function P.walkTo(gx, gy, opts)
       local d = P.advanceDialogue({ max_presses = 40 })
       calls[#calls + 1] = { caller = call.caller, pages = d.pages }
       P.settle(120, 6)
+      if not A.busy(game()) then return true end
+    end
+    -- a step's own message ("REPEL's effect wore off."): read it, walk on
+    local d = not battleComing(g) and A.dialogue(g)
+    if d and tostring(d.page or table.concat(d.lines or {}, " ")):lower():find("effect wore off", 1, true) then
+      local r = P.advanceDialogue({ max_presses = 6 })
+      for _, pg in ipairs(r.pages or {}) do messages[#messages + 1] = pg end
+      P.settle(60, 6)
       if not A.busy(game()) then return true end
     end
     if battleComing(g) then
