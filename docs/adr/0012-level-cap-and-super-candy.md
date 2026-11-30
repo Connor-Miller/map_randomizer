@@ -80,6 +80,12 @@ gaining EXP after an update. It only applies with `scaling` on.
   level is the Rare Candy above: the cart's level-up, then the engine's
   learn-move prompts and evolution animation. Levels are applied by party
   slot, because an evolution writes a new record into the slot.
+- **Fainted mons revive (kept on purpose, 2026-11-29).** As in the cart's
+  RareCandyEffect, a level-up adds the HP gain, so a fainted mon below the
+  target comes back with that HP. Since the candy is never used up and the
+  cap rises after each league member, it can stand in for Revives between
+  rooms; the user chose to keep the original Rare Candy quirk rather than
+  skip fainted mons.
 - **Kept, not used up.** It reports how many mons will grow. If nothing
   applies (scaling off, nothing left to train for, or the team is already
   there), it says so and does nothing.
