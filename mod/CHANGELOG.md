@@ -1,6 +1,13 @@
 # Changelog
 
-## [0.1.0] - unreleased
+## [0.1.1] - 2026-11-30
+
+### Fixed
+- A PACK item menu row the game has no label for (Gen1WildUI's Modern Bag
+  adds PIN / UNPIN) no longer crashes the game; it shows under its own name
+  (`packlabel.lua`). Seen on Android when opening the Super Candy's menu.
+
+## [0.1.0] - 2026-11-30 (v0.1.0-test1)
 
 ### Added
 - Scaffold: manifest (api 3, gen2) and a pass-through `warp.destination` hook.

@@ -58,6 +58,8 @@ return function(mod)
   modRequire("hmfree")(mod, exports)
   -- ---- the Radio Tower takeover at 7 badges, any order (ADR 0016): takeover.lua ----
   modRequire("takeover").install(mod, exports)
+  -- ---- a PACK menu row with no label (another mod's PIN) shows its id: packlabel.lua ----
+  modRequire("packlabel")(mod)
   -- ---- end NPC markers ----
 
   -- Completion (logic/completion.lua): the scope's list for the bridge, and a

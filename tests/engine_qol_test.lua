@@ -217,5 +217,15 @@ do
 end
 
 if Loader.endSession then pcall(Loader.endSession) end
+-- ---- a PACK menu row with no label (packlabel.lua) ---------------------------
+-- Gen1WildUI's Modern Bag appends PIN to every item's menu; the engine's
+-- submenuLabel raises for an id outside the cart's packSubmenu table.
+local PackMenu = require("src.ui.gen2.PackMenu")
+local menuScreen = { game = { data = { gen2EventTables = { packSubmenu = { "USE", "GIVE", "TOSS", "SEL", "QUIT" } } } } }
+check(PackMenu.submenuLabel(menuScreen, "use") == "USE", "PACK menu: the cart's row keeps its label")
+local okPin, pinLabel = pcall(PackMenu.submenuLabel, menuScreen, "PIN")
+check(okPin and pinLabel == "PIN", "PACK menu: another mod's PIN row shows as PIN instead of crashing ("
+  .. tostring(pinLabel) .. ")")
+
 print(failures == 0 and "engine_qol_test: all passed" or ("engine_qol_test: %d failure(s)"):format(failures))
 os.exit(failures == 0 and 0 or 1)
