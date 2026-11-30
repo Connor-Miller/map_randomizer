@@ -159,7 +159,7 @@ local function liveHas(world, assume, strict)
     if known[fm.move] then has["HM_USER_" .. fm.move] = true end
   end
   for _, name in ipairs(type(assume) == "table" and assume or {}) do has[tostring(name)] = true end
-  local pending = {}
+  local pending, candidates = {}, {}
   local steps, Manual = manualSteps(world)
   for _, step in ipairs(steps) do
     -- the logic's own "is it done?" when it has one (Manual.solved)
@@ -169,17 +169,30 @@ local function liveHas(world, assume, strict)
         for _, gname in ipairs(step.grants or {}) do has[gname] = true end
       end
     end
-    for _, gname in ipairs(step.grants or {}) do
-      if not has[gname] then
-        if not strict then has[gname] = true end
-        pending[gname] = step
-      end
-    end
+    candidates[#candidates + 1] = step
   end
   local Req = logicReq("logic.req")
   local order = {}
   for _, name in ipairs(world.derivedOrder) do
     if not name:match("^HM_USER_") then order[#order + 1] = name end
+  end
+  Req.derive(has, world.derived, order)
+  -- a pending manual step is passable for planning only when what it needs
+  -- is held now (the key area's req: STRENGTH for Ice Path's boulders);
+  -- otherwise its grants stay missing, so a route through it reports the
+  -- requirement instead of walking into a pocket to a manual_step
+  local reqOf = {}
+  for _, k in ipairs(world.keyAreas) do reqOf[k.id] = k.req end
+  for _, step in ipairs(candidates) do
+    local req = reqOf[step.id]
+    if req == nil or Req.eval(req, has) then
+      for _, gname in ipairs(step.grants or {}) do
+        if not has[gname] then
+          if not strict then has[gname] = true end
+          pending[gname] = step
+        end
+      end
+    end
   end
   Req.derive(has, world.derived, order)
   local Req0 = Req
@@ -277,7 +290,8 @@ local function search(world, adj, start, goals, usable, opts)
           local nd = d + (KIND_COST[e.kind] or 1) + ((world.wildNodes[e.to] and e.kind ~= "walk") and wildCost or 0)
           if nd < (dist[e.to] or math.huge) then
             dist[e.to] = nd
-            prev[e.to] = { from = n, edge = { from = n, to = e.to, req = e.req, kind = e.kind, note = e.note } }
+            prev[e.to] = { from = n, edge = { from = n, to = e.to, req = e.req, kind = e.kind, note = e.note,
+              at = e.at, land = e.land } }
             heapPush(h, { nd, e.to })
           end
         end
@@ -448,7 +462,20 @@ local function buildSteps(world, layout, path, has, startX, startY, pending)
         end
       else
         step.note = e.note or json.null
-        step.exit = { x = a.x, y = a.y }
+        -- a script hop starts at its own cell (the person to talk to: the
+        -- Indigo teleport guy at (1,9)) and lands where the script puts you
+        -- (Logic.adjacency drops at/land, so look the edge up in the catalog)
+        local at, land = e.at, e.land
+        if not at and e.note then
+          for _, se in ipairs(world.catalog.scriptEdges or {}) do
+            if se.id == e.note then
+              if se.from and se.from.map == a.map then at, land = se.from, se.to
+              elseif se.twoWay and se.to and se.to.map == a.map then at, land = se.to, se.from end
+            end
+          end
+        end
+        step.exit = at and { x = at.x, y = at.y, talk = true } or { x = a.x, y = a.y }
+        if land then step.arrival = { x = land.x, y = land.y } end
       end
       local ex = step.exit ~= json.null and step.exit or nil
       step.trainers = trainersOnWalk(world, a.map, curX, curY, ex and ex.x, ex and ex.y)
@@ -493,7 +520,23 @@ local function fieldMoveHelp(world, names)
       if fm.badge and not A.flag(g, "ENGINE_" .. fm.badge .. "BADGE") then parts[#parts + 1] = "needs the " .. fm.badge .. " badge" end
       if #knows == 0 then
         if #could > 0 then parts[#parts + 1] = "nobody knows " .. fm.move .. ": teach " .. fm.item .. " to " .. table.concat(could, " or ")
-        else parts[#parts + 1] = "no party Pokemon can learn " .. fm.move end
+        else
+          local txt = "no party Pokemon can learn " .. fm.move
+          -- where to catch one (logic/catch.lua Catch.learnerSources)
+          local Catch = P.logic.require("logic.catch", true)
+          if Catch and Catch.learnerSources then
+            local ok, res = pcall(Catch.learnerSources, world, fm.move)
+            if ok and res and res.sources and #res.sources > 0 then
+              local some = {}
+              for i = 1, math.min(3, #res.sources) do
+                local src = res.sources[i]
+                some[#some + 1] = ("%s (%s, %s)"):format(src.species, src.method, src.map)
+              end
+              txt = txt .. ": catch one, e.g. " .. table.concat(some, ", ") .. " (route_to({learner=\"" .. fm.move .. "\"}) lists them all)"
+            end
+          end
+          parts[#parts + 1] = txt
+        end
       end
       out[name] = #parts > 0 and table.concat(parts, "; ") or "ready"
     end
@@ -658,6 +701,11 @@ local function tollOn(world, mapId)
     if obj.sprite == t.sprite and A.objectVisible(g, obj.eventFlag) then present = true end
   end
   if not present then return nil end
+  -- Route43Gate's shakedown is a scene script: armed at scene 0, and the
+  -- payment sets it to 1 (the noop scene); no charge while it is not armed
+  local scenes = g.world and g.world.mapScenes
+  local scene = type(scenes) == "table" and scenes[mapId] or nil
+  if scene ~= nil and scene ~= 0 then return nil end
   local money = A.money(g) or 0
   local pay = math.min(t.cost, money)
   return { map = mapId, cost = t.cost, money = money, affordable = money >= t.cost,
@@ -746,43 +794,68 @@ function R.plan(target, opts)
   local avoidMap = {}
   for _, m in ipairs(type(opts.avoid) == "table" and opts.avoid or {}) do avoidMap[tostring(m)] = true end
   local function allowed(e) return not avoidMap[world.nodes[e.to].map] end
-  local out_skipped
+  local out_skipped, out_noreturn, out_respawn_returns
   local path, reached = search(world, adj, start, goals, function(e) return allowed(e) and Req.eval(e.req, has) end, opts)
   -- the nearest heal point: prefer one the route to which never takes a
   -- one-way step you cannot come back from (a ledge into a pocket with a
   -- Center in it, Mt. Mortar 1F -> Cianwood PC), when there is one
+  -- "can you come back" is judged on what you can do NOW: pending puzzles
+  -- (not yet solved) don't count as a way back
+  local strictHas = liveHas(world, opts.assume, true)
   if path and (target.nearest == "POKECENTER" or target.nearest == "HEAL") then
-    local usableNow = function(e) return allowed(e) and Req.eval(e.req, has) end
-    local function strands(pth)
-      for _, e in ipairs(pth) do
-        local back = false
-        for _, b in ipairs(adj[e.to] or {}) do if b.to == e.from and usableNow(b) then back = true end end
-        if not back and not forwardReach(adj, { e.to }, usableNow)[e.from] then return true end
-      end
+    -- the heal you can come BACK from: from the heal point, can you walk to
+    -- where you are now (with what you hold now)? A Center past a one-way
+    -- drop (Victory Road's, from Blackthorn Gym 2F) heals you somewhere you
+    -- can't return from. Take the nearest one you can come back from; if
+    -- there is none, keep the nearest and say so.
+    local usableNow = function(e) return allowed(e) and Req.eval(e.req, strictHas) end
+    -- "back" = back to where you stand (a node of it): the Cianwood PC
+    -- pocket reaches the bottom of Mt. Mortar 1F, but not the part above the
+    -- drop you came from
+    local startSet = {}
+    for _, n in ipairs(start) do startSet[n] = true end
+    local function comesBack(node)
+      local seen = forwardReach(adj, { node }, usableNow)
+      for n in pairs(startSet) do if seen[n] then return true end end
       return false
     end
-    if strands(path) then
+    if not comesBack(reached) then
       local goals2, skipped = {}, {}
       for k, v in pairs(goals) do goals2[k] = v end
       local cur, curReached = path, reached
-      for _ = 1, 12 do
-        if not strands(cur) then break end
+      local found = false
+      for _ = 1, 16 do
         goals2[curReached] = nil
         skipped[#skipped + 1] = world.nodes[curReached] and world.nodes[curReached].map or "?"
-        if not next(goals2) then cur = nil break end
-        cur, curReached = search(world, adj, start, goals2, usableNow, opts)
+        if not next(goals2) then break end
+        cur, curReached = search(world, adj, start, goals2, function(e) return allowed(e) and Req.eval(e.req, has) end, opts)
         if not cur then break end
+        if comesBack(curReached) then found = true break end
       end
-      if cur and not strands(cur) then
+      if found then
         path, reached = cur, curReached
         out_skipped = skipped
+      else
+        out_noreturn = true
+        -- does a whiteout bring you back instead?
+        local rn = respawnNodes(world)
+        if #rn > 0 then
+          local seen = forwardReach(adj, rn, usableNow)
+          for n in pairs(startSet) do if seen[n] then out_respawn_returns = true break end end
+        end
       end
     end
   end
   local out = { target = label, scope = scope, layout = source, from = { map = map, x = px, y = py } }
   if out_skipped and #out_skipped > 0 then
     out.skipped_heal = out_skipped
-    out.note_heal = "nearer heal points skipped: the way to them takes a one-way step with no way back"
+    out.note_heal = "nearer heal points skipped: from them there is no way back to here"
+  end
+  if out_noreturn then
+    out.no_return = true
+    out.note_heal = "no heal point lets you come back here (" .. tostring(map) .. ") afterwards: this one is the nearest"
+      .. (out_respawn_returns and "; a whiteout's respawn does lead back (black_out)" or "")
+    out.respawn_returns = out_respawn_returns or false
   end
   if keyArea then
     out.key_area = { id = keyArea.id, map = keyArea.map, x = keyArea.x or json.null, y = keyArea.y or json.null,
@@ -807,18 +880,23 @@ function R.plan(target, opts)
         local how = P.blackoutFeasible and P.blackoutFeasible() or nil
         -- or wild Pokemon elsewhere in the pocket (black_out works on the map
         -- you stand on: walk there first)
-        local wildMap
+        local wildMap, wildHops
         if not how then
-          for n in pairs(here) do
-            if world.wildNodes[n] and world.nodes[n] and world.nodes[n].map ~= map then
-              wildMap = world.nodes[n].map
-              break
-            end
+          -- the NEAREST wild area you can walk to now (no pending puzzles,
+          -- nothing assumed), not just any node the plan's graph touches
+          local strict = liveHas(world, nil, true)
+          local goalsW = {}
+          for n in pairs(world.wildNodes) do
+            if world.nodes[n] and world.nodes[n].map ~= map then goalsW[n] = true end
           end
-          if wildMap then how = "wild" end
+          local wpath, wnode = search(world, adj, start, goalsW, function(e) return allowed(e) and Req.eval(e.req, strict) end, opts)
+          if wpath and wnode then
+            wildMap, wildHops = world.nodes[wnode].map, #wpath
+            how = "wild"
+          end
         end
         out.respawn = nr
-        if wildMap then out.blackout_map = wildMap end
+        if wildMap then out.blackout_map, out.blackout_hops = wildMap, wildHops end
         if how then
           out.hint = "blackout_only"
           out.note = ("no way from here with what you hold, but after a whiteout (respawn: %s) the route is %d hops. "
@@ -860,7 +938,7 @@ function R.plan(target, opts)
   local warns = {}
   local startCan = false
   for _, n in ipairs(start) do if hdist[n] then startCan = true end end
-  if not startCan then
+  if not startCan and has.STARTER then
     warns[#warns + 1] = "already cut off: no heal point is reachable from here without blacking out"
   end
   local function oneWay(e)
@@ -876,7 +954,10 @@ function R.plan(target, opts)
   local function noWayBack(e)
     if not oneWay(e) then return false end
     local seen = backMemo[e.to]
-    if not seen then seen = forwardReach(adj, { e.to }, usable); backMemo[e.to] = seen end
+    if not seen then
+      seen = forwardReach(adj, { e.to }, function(e2) return Req.eval(e2.req, strictHas) end)
+      backMemo[e.to] = seen
+    end
     return not seen[e.from]
   end
   local respawnLabel
@@ -888,6 +969,7 @@ function R.plan(target, opts)
     return respawnLabel
   end
   local idx = 1
+  local groupIdx, groupCount = {}, {}
   for _, e in ipairs(path) do
     local da, db = hdist[e.from], hdist[e.to]
     local w
@@ -904,10 +986,21 @@ function R.plan(target, opts)
       local a, b = world.nodes[e.from], world.nodes[e.to]
       w = ("one-way %s on %s to (%d,%d) %s: %s"):format(e.kind == "walk" and "drop" or e.kind, a.map,
         b.x, b.y, b.map, w)
-      warns[#warns + 1] = w
+      -- one warning per map and kind: a floor of ledges (Tin Tower 5F) is one
+      -- pocket, not eight
+      local gk = a.map .. "|" .. e.kind
+      if groupIdx[gk] then
+        groupCount[gk] = groupCount[gk] + 1
+      else
+        warns[#warns + 1] = w
+        groupIdx[gk], groupCount[gk] = #warns, 0
+      end
       if steps[idx] then steps[idx].cut_off = w end
     end
     if e.kind ~= "walk" then idx = idx + 1 end
+  end
+  for gk, n in pairs(groupCount) do
+    if n > 0 then warns[groupIdx[gk]] = warns[groupIdx[gk]] .. (" (and %d more like it on this map)"):format(n) end
   end
   for _, st in ipairs(steps) do
     local f = forcedOn(world, st.to_map)
@@ -916,6 +1009,46 @@ function R.plan(target, opts)
     if toll then
       st.toll = toll
       warns[#warns + 1] = toll.text
+    end
+  end
+  -- a key area whose grants change the world on the way out (Pryce's badge
+  -- is the 7th: TAKEOVER puts Rockets in Goldenrod's way): from where you
+  -- win it, can you still get back to where you set out? If not, say so
+  if keyArea and keyArea.grants and reached then
+    local has2 = {}
+    for k, v in pairs(has) do has2[k] = v end
+    local newly = {}
+    for _, gname in ipairs(keyArea.grants) do has2[gname] = true end
+    local order = {}
+    for _, name in ipairs(world.derivedOrder or {}) do if not name:match("^HM_USER_") then order[#order + 1] = name end end
+    Req.derive(has2, world.derived, order)
+    for k in pairs(has2) do if not has[k] then newly[#newly + 1] = k end end
+    table.sort(newly)
+    if #newly > 0 then
+      local before = forwardReach(adj, { reached }, function(e) return Req.eval(e.req, has) end)
+      local after = forwardReach(adj, { reached }, function(e) return Req.eval(e.req, has2) end)
+      local backBefore, backAfter = false, false
+      for _, n in ipairs(start) do
+        if before[n] then backBefore = true end
+        if after[n] then backAfter = true end
+      end
+      local nb, na = 0, 0
+      for _ in pairs(before) do nb = nb + 1 end
+      for _ in pairs(after) do na = na + 1 end
+      -- cut off: no way back to where you set out, or most of the world
+      -- you could reach from there is gone (Pryce: the takeover seals the
+      -- Mahogany Gym pocket even when you start inside it)
+      local shrank = nb > 0 and na < nb / 2
+      if (backBefore and not backAfter) or shrank then
+        local _, nr = respawnNodes(world)
+        local w = ("winning %s grants %s, which changes the world: afterwards %s, and leaving needs a whiteout "
+          .. "(next respawn: %s)"):format(tostring(keyArea.id), table.concat(newly, ", "),
+          (backBefore and not backAfter) and ("there is no way back from " .. tostring(keyArea.map) .. " to " .. tostring(map))
+            or ("only %d of the %d areas you could reach from there still can be"):format(na, nb),
+          nr and tostring(nr.map) or "unknown")
+        warns[#warns + 1] = w
+        out.after_win = { grants = newly, cut_off = true, reach_before = nb, reach_after = na }
+      end
     end
   end
   if #warns > 0 then out.warn = warns end
@@ -1033,11 +1166,16 @@ local function compact(step)
     arrival = step.arrival or json.null, req = step.req, manual = step.manual }
 end
 
+R.shownWarns = {}
+function R.resetWarns() R.shownWarns = {} end
+
 function R.travel(target, opts)
   opts = opts or {}
   local done = {}
   local walkOpts = { on_encounter = opts.on_encounter, hp_guard = opts.hp_guard }
-  local warns, seenWarn, scenes, sceneCount = {}, {}, {}, {}
+  -- warnings already shown by an earlier travel_to this session are not
+  -- repeated (route_to always gives the full list); a checkpoint_load resets
+  local warns, seenWarn, scenes, sceneCount = {}, R.shownWarns, {}, {}
   local tollsPaid = {}
   local money0 = A.money(P.game())
   local function stop(reason, extra)
@@ -1126,20 +1264,29 @@ function R.travel(target, opts)
     -- a puzzle still to do further along (the Blackthorn boulders, needed
     -- on 1F after the 2F holes): stop on its map, or before a one-way hop,
     -- rather than walking into a pocket
-    local ahead
-    for _, st in ipairs(plan.steps or {}) do
-      if not ahead and st.manual then ahead = st.manual end
-      for _, n in ipairs(st.needs_before or {}) do if not ahead and n.manual then ahead = n.manual end end
+    -- (stop on its map, or at the LAST one-way hop before it: earlier
+    -- one-way hops on the way there are part of getting to it)
+    local ahead, aheadIdx
+    local stepsList = plan.steps or {}
+    for i, st in ipairs(stepsList) do
+      if not ahead and st.manual then ahead, aheadIdx = st.manual, i end
+      for _, n in ipairs(st.needs_before or {}) do if not ahead and n.manual then ahead, aheadIdx = n.manual, i end end
     end
-    for _, n in ipairs(plan.final_needs or {}) do if not ahead and n.manual then ahead = n.manual end end
-    local first = plan.steps and plan.steps[1]
-    if ahead and not opts.ignore_puzzles and (ahead.map == A.mapId(P.game()) or (first and first.cut_off)) then
+    for _, n in ipairs(plan.final_needs or {}) do if not ahead and n.manual then ahead, aheadIdx = n.manual, #stepsList + 1 end end
+    local first = stepsList[1]
+    local lastOneWay
+    if ahead then
+      for i = 1, (aheadIdx or 1) - 1 do if stepsList[i].cut_off then lastOneWay = i end end
+    end
+    if ahead and not opts.ignore_puzzles and (ahead.map == A.mapId(P.game()) or (first and first.cut_off and lastOneWay == 1)) then
       return stop("manual_step", { manual = ahead, step = first and compact(first) or json.null,
         note = "the route needs " .. tostring(ahead.label) .. " first: " .. tostring(ahead.how)
           .. "; then call travel_to again" })
     end
     for _, n in ipairs(plan.final_needs or {}) do
-      if not n.held and n.manual and not opts.ignore_puzzles then
+      -- (a puzzle needed on the final walk stops only once the hops are
+      -- done; before that, the `ahead` rule above decides)
+      if not n.held and n.manual and not opts.ignore_puzzles and #(plan.steps or {}) == 0 then
         return stop("manual_step", { manual = n.manual, need = n })
       end
       if not n.held and not n.manual then return stop("needs", { need = n, help = fieldMoveHelp(world0(), { n.need }) }) end
@@ -1174,6 +1321,12 @@ function R.travel(target, opts)
       r = P.takeWarp(step.exit.x, step.exit.y, walkOpts)
     elseif step.kind == "elevator" then
       r = P.rideElevator(step.to_map)
+    elseif step.kind == "script" and step.exit ~= json.null and step.exit.talk then
+      -- talk to whoever runs the ride (the Indigo teleport guy), say yes,
+      -- and let the script carry you
+      r = P.talkTo(step.exit.x, step.exit.y, { answers = { "yes", "yes" }, max_presses = 40 })
+      P.settle(600, 12)
+      if A.busy(P.game()) then P.advanceDialogue({ max_presses = 30 }); P.settle(400, 12) end
     else
       return stop("manual_step", { step = compact(step),
         note = "this hop is an elevator or a script ride; do it by hand, then call travel_to again" })
@@ -1231,6 +1384,91 @@ function R.boulderHoles(map)
       if b.hole then out[b.x .. "," .. b.y] = { x = b.hole.x, y = b.hole.y, done = b.done } end
     end
   end
+  return out
+end
+
+-- Where to catch something, from the logic's own encounter sources (the
+-- optional key areas Catch.build makes: GRASS:<map>, WATER:<map>,
+-- FISH_<ROD>:<map>, each with `species` and region nodes):
+--   { catch = SPECIES }   every source of that species
+--   { learner = MOVE }    every source of a species whose family learns the
+--                         move (Catch.learnerSources: "where can I catch a
+--                         Waterfall user"), plus whether the starter's does
+--   { wild_here = true }  the sources on this map
+-- Each comes with the door hops to it with what you hold now (strict: no
+-- pending puzzles), or reachable = false and what is missing.
+function R.catchFinder(opts)
+  local world, layout = context()
+  local Logic, Req = logicReq("logic.logic"), logicReq("logic.req")
+  local g = P.game()
+  local map, px, py = A.mapId(g), A.pos(g)
+  local start = startNodes(world, map, px, py)
+  local strict = liveHas(world, opts.assume, true)
+  local adj = Logic.adjacency(world, layout)
+  local rows = {}
+  local starter
+  if opts.learner then
+    local Catch = P.logic.require("logic.catch", true)
+    if not (Catch and Catch.learnerSources) then reject("unsupported", "this logic has no Catch.learnerSources") end
+    local ok, res = pcall(Catch.learnerSources, world, tostring(opts.learner):upper())
+    if not ok then reject("internal", tostring(res)) end
+    starter = res.starter
+    for _, src in ipairs(res.sources or {}) do rows[#rows + 1] = { species = src.species, map = src.map, method = src.method, source = src.source } end
+  else
+    local want = opts.catch and tostring(opts.catch):upper() or nil
+    for _, k in ipairs(world.keyAreas) do
+      if k.species and tostring(k.id):find(":") then
+        local kind, m = tostring(k.id):match("^([%w_]+):(.+)$")
+        local method = kind == "GRASS" and "grass" or kind == "WATER" and "water"
+          or (kind and kind:find("^FISH_") and ("fish " .. kind:sub(6))) or kind
+        if opts.wild_here and m == map then
+          rows[#rows + 1] = { map = m, method = method, source = k.id, species = k.species }
+        elseif want then
+          for _, sp in ipairs(k.species) do
+            if sp == want then rows[#rows + 1] = { species = sp, map = m, method = method, source = k.id } end
+          end
+        end
+      end
+    end
+  end
+  local byId = {}
+  for _, k in ipairs(world.keyAreas) do byId[k.id] = k end
+  local usable = function(e) return Req.eval(e.req, strict) end
+  for _, r in ipairs(rows) do
+    local k = byId[r.source]
+    local goals = {}
+    for _, n in ipairs((k and k.nodes) or {}) do goals[n] = true end
+    local path = next(goals) and search(world, adj, start, goals, usable, {}) or nil
+    if path and (k.req == nil or Req.eval(k.req, strict)) then
+      r.reachable, r.hops = true, #path
+    else
+      r.reachable = false
+      local relaxed = next(goals) and search(world, adj, start, goals, function() return true end, {}) or nil
+      local missing, seen = {}, {}
+      for _, e in ipairs(relaxed or {}) do
+        if e.req ~= nil and not Req.eval(e.req, strict) then
+          for _, nm in ipairs(Req.names(e.req)) do if not strict[nm] and not seen[nm] then seen[nm] = true; missing[#missing + 1] = nm end end
+        end
+      end
+      if k and k.req and not Req.eval(k.req, strict) then
+        for _, nm in ipairs(Req.names(k.req)) do if not strict[nm] and not seen[nm] then seen[nm] = true; missing[#missing + 1] = nm end end
+      end
+      r.missing = missing
+    end
+  end
+  table.sort(rows, function(a, b)
+    if a.reachable ~= b.reachable then return a.reachable end
+    return (a.hops or math.huge) < (b.hops or math.huge)
+  end)
+  local limit = opts.limit or 20
+  local shown = {}
+  for i = 1, math.min(limit, #rows) do shown[i] = rows[i] end
+  local reachableCount = 0
+  for _, r in ipairs(rows) do if r.reachable then reachableCount = reachableCount + 1 end end
+  local out = { from = { map = map, x = px, y = py }, sources = shown, count = #rows, reachable_count = reachableCount }
+  if opts.learner then out.learner, out.starter_family_learns = tostring(opts.learner):upper(), starter end
+  if opts.catch then out.catch = tostring(opts.catch):upper() end
+  out.note = "times of day are not split: a source lists every species in its table; travel_to({map}) then walk the grass / water (grind walks encounter cells)"
   return out
 end
 

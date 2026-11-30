@@ -756,6 +756,7 @@ end
 
 local ignoreNpcs = false
 local surfOk = false
+local waterfallOk = false
 local function passable(g, map, x, y, gx, gy)
   if x == gx and y == gy then return map:inBounds(x, y) end
   if not walkable(g, map, x, y) then
@@ -774,6 +775,17 @@ local function slideRest(g, map, x, y, dir, gx, gy, noHop)
   local P = permissions()
   local d = DELTA[dir]
   local collOf = function(cx, cy) return map:cellCollision(cx, cy) end
+  -- WATERFALL (HM07, RISINGBADGE): from the water at a waterfall's foot,
+  -- facing up, the climb (World:runWaterfall) carries the player up the
+  -- whole column to the first cell above it that is not a waterfall
+  if waterfallOk and dir == "up" and map:inBounds(x, y - 1) and P.isWaterfall
+      and P.isWaterfall(map:cellCollision(x, y - 1)) and (A.isWater(map, x, y) or A.surfing(g)) then
+    local ty = y - 1
+    while map:inBounds(x, ty) and P.isWaterfall(map:cellCollision(x, ty)) do ty = ty - 1 end
+    if map:inBounds(x, ty) and (A.isWater(map, x, ty) or passable(g, map, x, ty, gx, gy)) then
+      return x, ty, (y - ty) + 2
+    end
+  end
   local cx, cy = x + d[1], y + d[2]
   if not P.stepPermitted(collOf, x, y, dir) or not passable(g, map, cx, cy, gx, gy) then
     local hop = not noHop and map:inBounds(x, y) and P.ledgeFacings(map:cellCollision(x, y))
@@ -799,9 +811,9 @@ end
 function A.moveFrom(g, x, y, dir, opts)
   local map = A.map(g)
   if not map then return nil end
-  ignoreNpcs, surfOk = true, opts and opts.surf or false
+  ignoreNpcs, surfOk, waterfallOk = true, opts and opts.surf or false, opts and opts.waterfall or false
   local nx, ny = slideRest(g, map, x, y, dir, opts and opts.gx or -1, opts and opts.gy or -1)
-  ignoreNpcs, surfOk = false, false
+  ignoreNpcs, surfOk, waterfallOk = false, false, false
   return nx, ny
 end
 
@@ -818,6 +830,7 @@ function A.planPath(g, gx, gy, opts)
   -- opts.ignoreNpcs: plan as if nobody stood anywhere (to name a blocker)
   ignoreNpcs = opts and opts.ignoreNpcs or false
   surfOk = opts and opts.surf or false
+  waterfallOk = opts and opts.waterfall or false
   local surfing = A.surfing(g)
   local map = A.map(g)
   local sx, sy = A.pos(g)
@@ -872,6 +885,11 @@ function A.npcInfo(g, x, y)
     trainer = npc.def and npc.def.trainer ~= nil or false }
 end
 
+function A.isWaterfall(map, x, y)
+  local P2 = permissions()
+  return map:inBounds(x, y) and P2.isWaterfall and P2.isWaterfall(map:cellCollision(x, y)) or false
+end
+
 function A.isWater(map, x, y)
   local P2 = permissions()
   return map:inBounds(x, y) and P2.isWater(map:cellCollision(x, y)) or false
@@ -886,6 +904,7 @@ function A.reachable(g, opts)
   if not (map and sx) then return out end
   ignoreNpcs = opts and opts.ignoreNpcs or false
   surfOk = opts and opts.surf or false
+  waterfallOk = opts and opts.waterfall or false
   local q, head = { { sx, sy } }, 1
   out[sy * 4096 + sx] = true
   while head <= #q do
@@ -1014,6 +1033,7 @@ function A.debugMap(g)
       if x == px and y == py then ch = "@"
       elseif npc then ch = (npc.def and npc.def.sprite == "SPRITE_BOULDER") and "B" or "N"
       elseif A.isWarpTile(map, x, y) then ch = "W"
+      elseif P2.isWaterfall and P2.isWaterfall(c) then ch = "|"
       elseif P2.isWater(c) then ch = "~"
       elseif P2.isWalkable(c) then ch = "."
       elseif c == 0x07 then ch = "#"

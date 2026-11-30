@@ -473,7 +473,7 @@ return function(game)
   end
 
   -- Dev aid: the current map as text rows, one char a cell: @ you, . floor,
-  -- ~ water, # wall, W warp, B boulder, N person, ? anything else
+  -- ~ water, | waterfall, # wall, W warp, B boulder, N person, ? anything else
   -- (a ledge, a counter), with the collision byte of each "?" in `other`.
   function C.debug_map()
     return A.debugMap(game)

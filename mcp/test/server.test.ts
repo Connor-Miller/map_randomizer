@@ -413,3 +413,24 @@ test("MCP round 9: level_to_cap learn lists and maps, debug_rng, descriptions", 
   assert.ok(move.includes("Selfdestruct") && move.includes("immune"));
   await client.close();
 });
+
+test("MCP round 10: catch / learner / wild_here, heal anyway, solve_puzzle on_encounter, descriptions", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "route_to", arguments: { learner: "WATERFALL", limit: 5 } });
+  assert.deepEqual([seen.at(-1)!.learner, seen.at(-1)!.limit], ["WATERFALL", 5]);
+  await client.callTool({ name: "route_to", arguments: { catch: "POLIWAG" } });
+  assert.equal(seen.at(-1)!.catch, "POLIWAG");
+  await client.callTool({ name: "route_to", arguments: { wild_here: true } });
+  assert.equal(seen.at(-1)!.wild_here, true);
+  await client.callTool({ name: "heal", arguments: { go: true, anyway: true } });
+  assert.deepEqual([seen.at(-1)!.go, seen.at(-1)!.anyway], [true, true]);
+  await client.callTool({ name: "solve_puzzle", arguments: { on_encounter: "run" } });
+  assert.equal(seen.at(-1)!.on_encounter, "run");
+  const { tools } = await client.listTools();
+  const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
+  assert.ok(desc("walk_to").includes("WATERFALL"));
+  assert.ok(desc("switch").includes("trapped") && desc("run").includes("trapped"));
+  assert.ok(desc("route_to").includes("after_win"));
+  assert.ok(desc("black_out").includes("not_yet"));
+  await client.close();
+});

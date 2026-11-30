@@ -149,7 +149,8 @@ function P.walkTo(gx, gy, opts)
           end
           return true
         end
-        return false, result(false, "battle", { battle = A.battle(game()), run = r })
+        return false, result(false, r.stopped == "trapped" and "trapped" or "battle",
+          { battle = A.battle(game()), run = r, note = r.stopped == "trapped" and r.note or nil })
       end
       return false, result(false, "battle", { battle = A.battle(game()) })
     end
@@ -210,7 +211,7 @@ function P.walkTo(gx, gy, opts)
       -- them when there is a way
       for k in pairs(A.coordCells(g)) do avoid[k] = true end
       local path = A.planPath(g, gx, gy, { avoid = avoid, noHop = opts.no_hop,
-        surf = A.fieldMoveUser(g, "SURF") ~= nil })
+        surf = A.fieldMoveUser(g, "SURF") ~= nil, waterfall = A.fieldMoveUser(g, "WATERFALL") ~= nil })
       if not path then
         -- a sliding floor: the logic's ice planner knows the stop cells
         local ok, dirs = pcall(function() return P.route().iceRoute(map0, { x = px, y = py }, { x = gx, y = gy }) end)
@@ -294,6 +295,33 @@ function P.npcOnWay(gx, gy)
     x, y = x + d[1], y + d[2]
   end
   return nil
+end
+
+-- A goal someone stands on (a leader, a nurse) on a floor where you can't
+-- step into it to face it (ice: a slide only stops at its rest cells): walk
+-- to a free cell next to it instead, nearest first, and face the goal.
+local walkCell = P.walkTo
+function P.walkTo(gx, gy, opts)
+  local r = walkCell(gx, gy, opts)
+  if r.reason ~= "no_path" then return r end
+  local g = game()
+  local occupied = A.npcAt(g, gx, gy) or not A.floor(g, gx, gy)
+  if not occupied then return r end
+  local best, bestLen, bestDir
+  for dir, d in pairs(A.DELTA) do
+    local nx, ny = gx - d[1], gy - d[2]   -- stand here, face `dir`
+    if A.floor(g, nx, ny) and not A.npcAt(g, nx, ny) then
+      local path = A.planPath(g, nx, ny, { surf = A.fieldMoveUser(g, "SURF") ~= nil,
+        waterfall = A.fieldMoveUser(g, "WATERFALL") ~= nil })
+      if path and (not bestLen or #path < bestLen) then best, bestLen, bestDir = { nx, ny }, #path, dir end
+    end
+  end
+  if not best then return r end
+  local w = walkCell(best[1], best[2], opts)
+  if w.reason ~= "arrived" then return w end
+  P.face(bestDir)
+  w.ok, w.reason, w.goal, w.via = true, "facing_goal", { x = gx, y = gy }, { x = best[1], y = best[2] }
+  return w
 end
 
 function C.walk_to(req)
@@ -457,6 +485,22 @@ function P.advanceDialogue(opts)
         if A.top(game()) ~= top then break end
         wait(1)
       end
+    elseif A.forgetList(g) and #answers > 0 then
+      -- the forget-a-move list ("Which move should be forgotten?"): a row
+      -- number answer picks that move slot; "no" backs out (keeps them)
+      local fl = A.forgetList(g)
+      local ans = table.remove(answers, 1)
+      local row = tonumber(ans)
+      wait(2)
+      if row and (fl.list or {})[row] then
+        answered[#answered + 1] = { question = "forget which move", answer = (fl.list[row].id or row) }
+        fl:finish(row)
+      else
+        answered[#answered + 1] = { question = "forget which move", answer = "cancel" }
+        fl:finish(nil)
+      end
+      presses = presses + 1
+      wait(6)
     elseif A.scriptMenu(g) then
       -- a script's own menu (the Dragon Shrine quiz): answer from `answers`
       -- by row number or label text
@@ -865,6 +909,20 @@ local function act(req, doIt)
   -- a move list left open by a refused choice (0 PP, disabled): back out
   A.battleCancelMove(A.battleState(game()))
   local stop, log, battle, wild = toMenu(opts)
+  -- standing at the trainer's "Will you change POKEMON?" (stopped
+  -- switch_offer): an action other than switch means "no, carry on with
+  -- this", so decline the offer and go on to the action menu
+  if stop == "switch_offer" then
+    local st0 = A.battleState(game())
+    if st0 then A.battleSetYesNo(st0, false) end
+    tap("a", 2, 3)
+    local opts2 = {}
+    for k, v in pairs(opts) do opts2[k] = v end
+    opts2.shift = false
+    local s2, l2, b2, w2 = toMenu(opts2)
+    for _, line in ipairs(l2) do log[#log + 1] = line end
+    stop, battle, wild = s2, b2 or battle, w2 or wild
+  end
   if stop == "move" then
     A.battleCancelMove(A.battleState(game()))
     wait(2)
@@ -888,6 +946,11 @@ local function act(req, doIt)
       -- the named move is not on the Pokemon now out (a faint brought in
       -- another): keep this turn's text and say so
       return battleResult("move_unavailable", log, battle, wild, { acted = false, note = e.message })
+    end
+    if type(e) == "table" and e.bridge and e.code == "trapped" then
+      -- Wrap / Bind / Mean Look: no switch, no run (Battle:switchLocked);
+      -- nothing was chosen, the menu is as it was
+      return battleResult("trapped", log, battle, wild, { acted = false, note = e.message })
     end
     error(e, 0)
   end
@@ -1041,6 +1104,9 @@ function P.runAway(opts)
   for _ = 1, attempts do
     local r = act({ max_frames = opts.max_frames }, function(st)
       if not (st.battle and st.battle.wild) then reject("battle_refused", "you can't run from a trainer battle") end
+      if st.battle.switchLocked and st.battle:switchLocked() then
+        reject("trapped", "you are trapped (Wrap, Bind, Mean Look...): running would only say \"Can't escape!\"; fight until it ends")
+      end
       A.battleChooseMenu(st, "run")
       return { action = "run" }
     end)
@@ -1087,6 +1153,9 @@ function C.switch(req)
     end
   end
   return act(req, function(st)
+    if st.battle and st.battle.switchLocked and st.battle:switchLocked() then
+      reject("trapped", "your Pokemon can't be recalled (Wrap, Bind, Mean Look...): fight, or use an item")
+    end
     A.battleChooseMenu(st, "party")
     for _ = 1, 30 do
       if A.partyMenu(game()) then break end
@@ -1096,6 +1165,18 @@ function C.switch(req)
     if not menu then reject("battle_refused", "the party list did not open") end
     local ok, why = A.partyMenuChoose(menu, slot)
     if not ok then reject("battle_refused", why) end
+    -- a refusal ("can't be recalled", "already out") leaves the list up with
+    -- its message: close it and say so, never leave it open
+    wait(4)
+    local still = A.partyMenu(game())
+    if still then
+      for _ = 1, 6 do
+        local m = A.partyMenu(game())
+        if not m then break end
+        tap("b", 2, 6)
+      end
+      reject("battle_refused", "the switch was refused (the party list said no); the menu was closed")
+    end
     return { switch_to = slot }
   end)
 end
@@ -1126,7 +1207,8 @@ function P.playThroughLevelUps(learn)
   local pages = {}
   local function add(lst)
     for _, p in ipairs(lst or {}) do
-      pages[#pages + 1] = p
+      -- the question page comes back from both reads: keep it once
+      if pages[#pages] ~= p then pages[#pages + 1] = p end
       local m = tostring(p):match("trying to learn (.-)%.$") or tostring(p):match("trying to learn (.+)")
       if m then learning = m end
     end
@@ -1156,11 +1238,29 @@ function P.playThroughLevelUps(learn)
     if A.forgetList(g) then
       local fl = A.forgetList(g)
       wait(2)
+      -- a follow-up call with the forget list already open: its answer
+      -- for the move being learned
+      if not forgetSlot and given then
+        local a = answerFor()
+        forgetSlot = tonumber(a)
+      end
       if forgetSlot and (fl.list or {})[forgetSlot] then fl:finish(forgetSlot) else fl:finish(nil) end
       forgetSlot = nil
       wait(6)
     elseif name == "src.ui.gen2.EvolutionAnim" then
       local ph = top.phase
+      -- the animation draws its own lines: say what evolved
+      if top.nick and top.newName and not top.__bridgeNoted then
+        top.__bridgeNoted = true
+        pages[#pages + 1] = ("%s is evolving into %s"):format(tostring(top.nick), tostring(top.newName))
+      end
+      if ph == "congrats" and not top.__bridgeDone then
+        top.__bridgeDone = true
+        pages[#pages + 1] = ("%s evolved into %s!"):format(tostring(top.nick), tostring(top.newName))
+      elseif ph == "stopped" and not top.__bridgeDone then
+        top.__bridgeDone = true
+        pages[#pages + 1] = ("%s stopped evolving."):format(tostring(top.nick))
+      end
       if ph == "stopped" or ph == "congrats" or ph == "learn" then tap("a", 2, 4) else wait(4) end
     elseif A.partyMenu(g) then
       local m = A.partyMenu(g)
@@ -1543,6 +1643,17 @@ function C.heal(req)
     -- poison is about to faint someone on the way, spend a cure or a potion
     -- from the bag and go on; with none, go on regardless (standing still
     -- does not cure it either).
+    -- first: does healing strand you? (no heal point you can come back to
+    -- this map from) Stop and say so, unless anyway = true
+    local okp, plan0 = pcall(P.route().plan, { nearest = req.centers_only and "POKECENTER" or "HEAL" }, { brief = true })
+    if okp and plan0 and plan0.no_return and req.anyway ~= true then
+      local r = P.brief()
+      r.healed, r.ok, r.reason = false, false, "no_return"
+      r.note = tostring(plan0.note_heal) .. ". Call heal({go:true, anyway:true}) to go there regardless."
+      r.heal_point = plan0.to_map
+      r.respawn_returns = plan0.respawn_returns
+      return r
+    end
     local guard = 5
     for _ = 1, 8 do
       trip = P.route().travel({ nearest = req.centers_only and "POKECENTER" or "HEAL" }, {
@@ -1804,6 +1915,10 @@ function C.route_to(req)
   if req.trainers_left == true then
     return route().trainersLeft({ assume = req.assume, limit = req.limit and int(req.limit, 40, 1, 500, "limit") or nil,
       map = type(req.map) == "string" and req.map or nil })
+  end
+  if req.catch ~= nil or req.learner ~= nil or req.wild_here == true then
+    return route().catchFinder({ catch = req.catch, learner = req.learner, wild_here = req.wild_here == true,
+      assume = req.assume, limit = req.limit and int(req.limit, 20, 1, 500, "limit") or nil })
   end
   if req.nearest == "MARKER" or req.marker ~= nil then
     return P.nearestMarkers(type(req.marker) == "string" and req.marker or nil)
@@ -2160,19 +2275,23 @@ end
 -- wild battle, never attack (a harmless status move, else switch to another
 -- healthy Pokemon) until the whole party has fainted. The whiteout warps to
 -- the next respawn (state.respawn). A long job: call again on time_budget.
--- An unbeaten trainer on this map you can walk up to (a free cell next to
--- them), or nil.
+-- An unbeaten trainer on this map you can get to: a cell in their sight
+-- you can stop on (walk there and they come; on ice that is how Mahogany
+-- Gym's trainers are met), or a free cell next to them. The cells come from
+-- A.reachable, which slides across ice the way the player does. Returns
+-- trainer, { x, y }, how ("sight" / "talk"), or nil.
 local function reachableTrainer()
   local g = game()
+  local reach = A.reachable(g, { surf = A.fieldMoveUser(g, "SURF") ~= nil })
+  local function ok(x, y) return reach[y * 4096 + x] == true end
   for _, t in ipairs((A.trainers(g))) do
     if not t.beaten then
+      for _, c in ipairs(t.sight_cells or {}) do
+        if ok(c[1], c[2]) then return t, { x = c[1], y = c[2] }, "sight" end
+      end
       for _, d in pairs(A.DELTA) do
         local cx, cy = t.x + d[1], t.y + d[2]
-        if A.planPath(g, cx, cy, {}) then return t end
-      end
-      -- or step into its sight and let it come
-      for _, c in ipairs(t.sight_cells or {}) do
-        if A.planPath(g, c[1], c[2], {}) then return t end
+        if ok(cx, cy) then return t, { x = cx, y = cy }, "talk" end
       end
     end
   end
@@ -2206,7 +2325,7 @@ function C.black_out(req)
   end
   local toggle = false
   local map0 = A.mapId(game())
-  for _ = 1, 400 do
+  for _ = 1, 4000 do  -- the wall-clock budget is the real limit
     if P.timeUp() then return done("time_budget") end
     local g = game()
     if not A.battleState(g) and not A.battleStarting(g) then
@@ -2225,10 +2344,21 @@ function C.black_out(req)
         local d = P.advanceDialogue({ max_presses = 20 })
         if d.reason == "choice" or d.reason == "screen" then return done(d.reason, { dialogue = d.pages }) end
       elseif foe then
-        -- no wild Pokemon here: lose to the trainer instead
-        local t = reachableTrainer()
+        -- no wild Pokemon here: lose to the trainer instead (walk into their
+        -- sight, or up to them and talk)
+        local t, cell, how = reachableTrainer()
         if not t then return done("no_way_to_lose") end
-        P.talkTo(t.x, t.y, { max_presses = 30 })
+        local w = P.walkTo(cell.x, cell.y, { max_frames = 2000, hp_guard = 0, avoid_trainers = false })
+        if how == "talk" and not (A.battleState(game()) or A.battleStarting(game()) or A.busy(game())) then
+          local dx, dy = t.x - cell.x, t.y - cell.y
+          P.face(dx > 0 and "right" or dx < 0 and "left" or dy > 0 and "down" or "up")
+          tap("a", 2, 6)
+        end
+        for _ = 1, 240 do
+          if A.battleState(game()) or A.battleStarting(game()) or (A.busy(game()) and A.dialogue(game())) then break end
+          wait(1)
+        end
+        if A.busy(game()) and not A.battleState(game()) then P.advanceDialogue({ max_presses = 30 }) end
         P.awaitBattle(180)
         if not (A.battleState(game()) or A.battleStarting(game())) then
           return done("trainer_would_not_battle", { trainer = t.name })
@@ -2283,7 +2413,10 @@ function C.black_out(req)
       end
     end
   end
-  return done("gave_up")
+  -- 400 rounds of walking and battles without a whiteout (a very
+  -- over-levelled party against weak wilds): say so plainly; calling again
+  -- carries on from here
+  return done("not_yet", { note = "no whiteout yet after many battles; call black_out again to carry on" })
 end
 
 -- ------------------------------------------------------------------ elevators
@@ -2447,6 +2580,13 @@ end
 -- ------------------------------------------------------------------ checkpoints
 
 -- A phone call ringing is the usual reason a save is "busy": read it first.
+local baseLoad = C.checkpoint_load
+function C.checkpoint_load(req)
+  local r = baseLoad(req)
+  pcall(function() P.route().resetWarns() end)
+  return r
+end
+
 local baseSave = C.checkpoint_save
 -- The Hall of Fame (World:hallOfFame): HallOfFame.induct saves the game
 -- itself (SaveGameData, with spawnAfterChampion = SPAWN_LANCE) before the
@@ -2505,6 +2645,26 @@ function P.stepDir(dir)
   local map = A.map(g)
   local x, y = A.pos(g)
   local d = A.DELTA[dir]
+  -- at a waterfall's foot facing up: HM07 (WaterfallFunction asks "climb?"),
+  -- then the scripted climb carries the player to the top
+  if map and x and dir == "up" and A.isWaterfall(map, x, y - 1) and A.fieldMoveUser(g, "WATERFALL") then
+    P.face("up")
+    local ok = A.useFieldMove(game(), "WATERFALL")
+    if ok then
+      for _ = 1, 30 do
+        if A.busy(game()) then break end
+        wait(1)
+      end
+      P.advanceDialogue({ answers = { "yes" }, max_presses = 10 })
+      for _ = 1, 600 do
+        local g2 = game()
+        if not A.busy(g2) and not A.moving(g2) and not A.isWaterfall(A.map(g2), A.pos(g2)) then break end
+        wait(1)
+      end
+      P.settle(60, 6)
+      return "moved"
+    end
+  end
   if map and x and not A.surfing(g) and A.isWater(map, x + d[1], y + d[2]) then
     P.face(dir)
     local ok = A.useFieldMove(game(), "SURF")
@@ -2626,7 +2786,7 @@ end
 -- with real walks and STRENGTH pushes, each checked; re-solved on a surprise.
 -- target ({x, y}, optional): a "path" puzzle, solved when the player can
 -- walk to target; without it, a "hole" puzzle (flagged boulders into pits).
-function P.solveBoulders(target)
+function P.solveBoulders(target, onEncounter)
   local Sokoban = dofile(P.here .. "/sokoban.lua")
   local log, pushes, resolves = {}, 0, 0
   local surf = A.fieldMoveUser(game(), "SURF") ~= nil or A.surfing(game())
@@ -2776,10 +2936,10 @@ function P.solveBoulders(target)
         return r
       end
       calm()
-      local w = P.walkTo(push.x, push.y, { max_frames = 2000, avoid_trainers = false })
+      local w = P.walkTo(push.x, push.y, { max_frames = 2000, avoid_trainers = false, on_encounter = onEncounter })
       if w.reason == "interrupted" then
         calm()
-        w = P.walkTo(push.x, push.y, { max_frames = 2000, avoid_trainers = false })
+        w = P.walkTo(push.x, push.y, { max_frames = 2000, avoid_trainers = false, on_encounter = onEncounter })
       end
       local cx, cy = A.pos(game())
       -- arriving can put us in a trainer's sight (Cody at 4,1 beside 5,1)
@@ -2869,7 +3029,7 @@ function C.solve_puzzle(req)
       r.ok, r.solved, r.note = true, true, "already reachable"
       return r
     end
-    return P.solveBoulders({ x = tx, y = ty })
+    return P.solveBoulders({ x = tx, y = ty }, req.on_encounter)
   end
   if not A.puzzle(g) and A.mapId(g) == "BLACKTHORN_GYM_1F" then
     -- the boulders are upstairs: go up, solve, come back to the ladder
@@ -2882,7 +3042,7 @@ function C.solve_puzzle(req)
     for _, b in ipairs(A.boulders(g)) do
       if b.flag and b.flag ~= 0xFFFF and not A.eventById(g, b.flag) then pending = true end
     end
-    if pending then return P.solveBoulders() end
+    if pending then return P.solveBoulders(nil, req.on_encounter) end
   end
   if not A.puzzle(g) and #A.boulders(g) > 0 and A.mapId(g) ~= "GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES" then
     reject("bad_request", "boulders stand in the way here: pass x, y (the cell you need to reach) and solve_puzzle "

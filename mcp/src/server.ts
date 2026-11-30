@@ -210,7 +210,9 @@ export function createServer(session = new Session()): McpServer {
     title: "Walk to a cell",
     description:
       "Walk to (x, y) on the CURRENT map by pathfinding around walls, NPCs and ledges. Water is crossed by SURF when a " +
-      "party Pokemon knows it and you hold the FOG badge (the surf is started for you). " +
+      "party Pokemon knows it and you hold the FOG badge (the surf is started for you), and a waterfall is climbed with " +
+      "WATERFALL (RISING badge) the same way. A goal someone stands on, on a floor you can't step into it from (ice), is " +
+      "reached from a free cell next to it (reason facing_goal). " +
       "Results: ok=true with reason arrived; warped (the target was a door/stair and you went through: read the new map); " +
       "facing_goal (the target cell is occupied, e.g. an NPC or sign: you stand next to it facing it, so press a to talk). " +
       "ok=false with reason interrupted (a script, text box or battle took over: see busy_reason, then advance_dialogue), " +
@@ -267,6 +269,7 @@ export function createServer(session = new Session()): McpServer {
       go: z.boolean().optional().describe("Not at a heal point? Travel to the nearest one first (a Center nurse, Elm's lab healing machine or the Route 26 heal house; running from wild battles; poison is treated with a cure or potion from the bag on the way), then heal."),
       centers_only: z.boolean().optional().describe("With go: only Pokemon Centers."),
       on_encounter: z.enum(["stop", "run"]).optional().describe("With go: what to do with wild battles on the way. Default run."),
+      anyway: z.boolean().optional().describe("With go: go even when no heal point lets you come back to this map afterwards (otherwise it stops with reason no_return and says whether a whiteout's respawn leads back)."),
     },
   }, (args) => guard(async () => ok(await session.request("heal", args, 900_000))));
 
@@ -288,7 +291,7 @@ export function createServer(session = new Session()): McpServer {
     // some MCP clients refuse to validate against
     learn: z.union([z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4)]).optional()
       .describe("If a Pokemon wants to learn a 5th move: \"no\" (default) keeps the four, or the slot (1-4) to replace."),
-    shift: z.boolean().optional().describe("The trainer's \"Will you change POKéMON?\" as they send out the next Pokemon: false (default) answers no; true stops with stopped switch_offer (or sends next_mon) so you can pick."),
+    shift: z.boolean().optional().describe("The trainer's \"Will you change POKéMON?\" as they send out the next Pokemon: false (default) answers no; true stops with stopped switch_offer (or sends next_mon) so you can pick. At a switch_offer, switch(slot) accepts it and any other action (fight, use_item) declines it and goes ahead."),
     on_faint: z.enum(["stop", "next", "run"]).optional()
       .describe("Your Pokemon fainted: stop (default) returns stopped fainted at the switch prompt (answer with switch(slot)); next sends the first healthy one (or next_mon); run tries to flee a wild battle."),
     next_mon: z.number().int().min(1).max(6).optional().describe("Party slot to send in after a faint (default: first healthy)."),
@@ -325,13 +328,13 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("run", {
     title: "Battle: run away",
-    description: "Run from a wild battle (each failure costs a turn). attempts retries until it works or attempts run out." + battleNote,
+    description: "Run from a wild battle (each failure costs a turn). attempts retries until it works or attempts run out. Trapped (Wrap, Bind, Mean Look) it doesn't try: stopped trapped." + battleNote,
     inputSchema: { attempts: z.number().int().min(1).max(20).optional().describe("Default 1."), ...battleArgs },
   }, (args) => guard(async () => ok(await session.request("run", args, 240_000))));
 
   server.registerTool("switch", {
     title: "Battle: switch Pokemon",
-    description: "Send in the party Pokemon in slot (1-6) this turn, or, at the prompt after your Pokemon fainted (stopped fainted), as the next one." + battleNote,
+    description: "Send in the party Pokemon in slot (1-6) this turn; at the prompt after your Pokemon fainted (stopped fainted), as the next one; at a trainer's switch offer (stopped switch_offer), accepting it. Trapped (Wrap, Bind, Mean Look): stopped trapped, nothing chosen; a refused switch closes the party list." + battleNote,
     inputSchema: { slot: z.number().int().min(1).max(6), ...battleArgs },
   }, (args) => guard(async () => ok(await session.request("switch", args, 240_000))));
 
@@ -372,7 +375,10 @@ export function createServer(session = new Session()): McpServer {
       "presses that really changed a switch; reason switch_unreachable or emergency_switch_used says why it stopped. " +
       "If it is not open yet it talks to the panel at x, y (default 3, 2 in a Ruins of Alph chamber). Returns solved, the " +
       "inputs used and the text after. get_state.screen shows the board (grid, cursor, held) while it is open.",
-    inputSchema: { x: z.number().int().min(0).optional(), y: z.number().int().min(0).optional() },
+    inputSchema: {
+      x: z.number().int().min(0).optional(), y: z.number().int().min(0).optional(),
+      on_encounter: z.enum(["stop", "run"]).optional().describe("Boulders: run from wild battles on the walks between pushes (default stop: reason battle)."),
+    },
   }, (args) => guard(async () => ok(await session.request("solve_puzzle", args, 600_000))));
 
   server.registerTool("grind", {
@@ -452,6 +458,8 @@ export function createServer(session = new Session()): McpServer {
       "needs_before (in-map requirements like CUT or SURF). warn names one-way drops with no way back (leaving needs a " +
       "whiteout, with the next respawn) and tolls (the Route 43 Gate's 1000, whether you can pay). If no route exists with " +
       "what you hold, ok=false with missing (the requirements in the way) and the route that would work once you have them; " +
+      "after_win (and a warn) when winning a key area changes the world so you can't get back (Pryce's 7th badge starts " +
+      "the takeover). " +
       "hint blackout_only (with respawn) when a whiteout would put you on a working route and black_out can lose a battle " +
       "here, or hint stuck when there is nothing here to lose to (a softlock: reload a checkpoint). A puzzle the route " +
       "still needs (Blackthorn's boulders) is never shown as held.",
@@ -463,7 +471,10 @@ export function createServer(session = new Session()): McpServer {
       marker: z.string().optional().describe("Like nearest MARKER, only markers of this kind."),
       trainers_left: z.boolean().optional()
         .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Each one listed is checked with route_to's own plan; those it would refuse go to blocked with missing. Trainers give most of the EXP under level scaling."),
-      limit: z.number().int().min(1).max(500).optional().describe("With trainers_left: how many to list (default 40)."),
+      limit: z.number().int().min(1).max(500).optional().describe("With trainers_left (default 40) or a catch query (default 20): how many to list."),
+      catch: z.string().optional().describe("Instead of a route: where to catch this species (the logic's encounter sources: map, method grass/water/fish ROD), nearest first, with hops and missing."),
+      learner: z.string().optional().describe("Instead of a route: where to catch a species whose family learns this move (\"WATERFALL\"), from the logic's Catch.learnerSources; starter_family_learns says if the starter line does."),
+      wild_here: z.boolean().optional().describe("Instead of a route: the encounter sources on this map, with their species."),
     },
   }, (args) => guard(async () => ok(await session.request("route_to", { ...args, brief: args.brief ?? true }, 60_000))));
 
@@ -515,6 +526,7 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Read through the open text box: presses A whenever a page is waiting and holds A while text types. Stops at a " +
       "YES/NO box or a script menu it has no answer for (reason choice; menu lists the menu's rows), a battle (battle), " +
+      "the forget-a-move list answered by a row number in answers (\"yes\", 2: delete, then drop move 2), " +
       "another menu or screen (screen), or when the conversation is over (done). Returns every page of text it saw, in " +
       "order, and answered (each question and answer). Jingle pages, picture boxes, phone caller boxes and an Egg's " +
       "hatch animation are waited or pressed through. Safe defaults: \"Give a nickname?\" and phone-number questions " +
@@ -591,8 +603,9 @@ export function createServer(session = new Session()): McpServer {
       "with none, talk to an unbeaten trainer you can reach) and lose every battle without attacking (a damage-free status " +
       "move, else switching, else the weakest move) until the whole party faints and you land at the next respawn " +
       "(get_state.respawn). It costs money, like any whiteout. Slow with an over-levelled party: on reason time_budget, " +
-      "call again. Reasons: blacked_out (with landed), no_way_to_lose (nothing here to lose to: a softlock; route_to says " +
-      "hint stuck), trainer_would_not_battle, time_budget.",
+      "call again. Trainers on ice are reached by stepping into their sight. Reasons: blacked_out (with landed), " +
+      "no_way_to_lose (nothing here to lose to: route_to's blackout_map names the nearest wild area you can walk to, or " +
+      "hint stuck), trainer_would_not_battle, time_budget, not_yet (no whiteout after very many battles: call again).",
     inputSchema: {},
   }, () => guard(async () => ok(await session.request("black_out", {}, 900_000))));
 
