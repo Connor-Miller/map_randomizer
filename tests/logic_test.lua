@@ -205,9 +205,55 @@ do
   local none = Completion.evaluate(function() return false end)
   check(none.done == 0 and not none.complete, "nothing set, nothing done")
   local all = Completion.evaluate(function() return true end)
-  check(all.done == 22 and all.complete, "everything set, run complete")
+  check(all.done == 21 and not all.complete, "every flag set: 21 (Red counts only from the record)")
+  check(Completion.evaluate(function() return true end, "full", { RED = "event" }).complete,
+    "with Red recorded, run complete")
   local redOnly = Completion.evaluate(function(f) return f == "EVENT_RED_IN_MT_SILVER" end)
   check(redOnly.done == 0, "Red's flag alone (set at a new game) does not count before the Hall of Fame")
+
+  -- Red is an event item (full 4242): the Hall of Fame sets
+  -- EVENT_BEAT_ELITE_FOUR before it clears EVENT_RED_IN_MT_SILVER (set since
+  -- the new game), so both read set for a moment with Red never fought
+  local f = { EVENT_RED_IN_MT_SILVER = true }
+  local function g(n) return f[n] == true end
+  local was = { EVENT_RED_IN_MT_SILVER = true }
+  local rec = {}
+  -- HallOfFame.asm: setevent EVENT_BEAT_ELITE_FOUR ...
+  f.EVENT_BEAT_ELITE_FOUR = true
+  rec = Completion.record(rec, g)
+  local newlyH
+  rec, newlyH = Completion.transition(rec, g, was, "HALL_OF_FAME")
+  check(not rec.RED and #newlyH == 0, "Hall of Fame, both flags set for a moment: Red is not recorded")
+  check(not Completion.evaluate(g, "full", rec).items[22].done, "and does not count")
+  -- ... clearevent EVENT_RED_IN_MT_SILVER
+  f.EVENT_RED_IN_MT_SILVER = nil
+  was.EVENT_RED_IN_MT_SILVER = false
+  rec = Completion.record(rec, g)
+  check(not rec.RED, "after the Hall of Fame, Red stands in Silver Cave: not beaten")
+  -- a set elsewhere (a script, a debug write) is not Red's disappear
+  f.EVENT_RED_IN_MT_SILVER = true
+  local away = Completion.transition(rec, g, was, "INDIGO_PLATEAU_POKECENTER_1F")
+  check(not away.RED, "the flag set while not in Silver Cave Room 3 is not a Red win")
+  -- Red's `disappear` in Silver Cave Room 3
+  local won, newlyR = Completion.transition(rec, g, was, "SILVER_CAVE_ROOM_3")
+  check(won.RED == "event" and newlyR[1] == "RED", "Red's flag going clear -> set in his room: recorded")
+  check(Completion.evaluate(g, "full", won).items[22].done, "and counts")
+  -- a league rematch's Hall of Fame clears the flag again (Red is back for a
+  -- rematch); this build's record stays
+  f.EVENT_RED_IN_MT_SILVER = nil
+  local kept, droppedK = Completion.repair(won, g)
+  check(kept.RED == "event" and #droppedK == 0, "a record this build wrote survives a rematch's Hall of Fame")
+  -- repair: an older build's `true` that the flags contradict is dropped
+  local fixed, dropped = Completion.repair({ RED = true, LANCE = true }, g)
+  check(not fixed.RED and fixed.LANCE and dropped[1] == "RED",
+    "repair: an old RED record with EVENT_RED_IN_MT_SILVER clear after the Hall of Fame is dropped")
+  local fixed2 = Completion.repair({ RED = true }, function(n) return n == "EVENT_RED_IN_MT_SILVER" end)
+  check(not fixed2.RED, "repair: an old RED record without EVENT_BEAT_ELITE_FOUR is dropped")
+  local keep2 = Completion.repair({ RED = true }, function() return true end)
+  check(keep2.RED == true, "repair: an old RED record the flags agree with is kept")
+  -- the bridge passes exports.completed, a list of ids
+  check(Completion.evaluate(function() return false end, "johto", { "WILL", "LANCE" }).done == 2,
+    "evaluate reads a list of ids as the record (bridge get_progress)")
   for _, c in ipairs(Completion.spheres(vanillaResult)) do
     check(c.sphere ~= nil, "vanilla: " .. c.id .. " is possible in some sphere")
   end

@@ -78,10 +78,37 @@ return function(mod)
   -- Completion is sticky (completion.lua): the first time an item's flags
   -- hold, it goes into this save's record, so the league stays beaten after
   -- Indigo Plateau's Center clears its flags for a rematch.
-  local function syncCompleted()
+  -- Red is an event item (completion.lua): only the clear-to-set of his
+  -- flag in Silver Cave Room 3 records him (flag.changed below), and an
+  -- older build's record the flags contradict is dropped here.
+  local eventWas = {}
+  local function noteEventFlags()
+    if not mod.world then return end
+    for _, item in ipairs(Completion.items) do
+      if item.event then eventWas[item.flag] = liveFlag(item.flag) end
+    end
+  end
+  local function syncCompleted(transition)
     local stored = mod.save:get("completed")
-    local record, newly = Completion.record(type(stored) == "table" and stored or {}, liveFlag)
-    if #newly > 0 or type(stored) ~= "table" then mod.save:set("completed", record) end
+    local base = type(stored) == "table" and stored or {}
+    local record, newly = Completion.record(base, liveFlag)
+    local dropped = {}
+    if mod.world then
+      if transition then
+        local okHere, here = pcall(mod.world.current, mod.world)
+        local more
+        record, more = Completion.transition(record, liveFlag, eventWas,
+          okHere and type(here) == "table" and here.mapId or nil)
+        for _, id in ipairs(more) do newly[#newly + 1] = id end
+      end
+      record, dropped = Completion.repair(record, liveFlag)
+      if #dropped > 0 then
+        exports.completionRepaired = dropped
+        mod.log:info("completion: dropped %s, recorded by an older build (the flags say not beaten)",
+          table.concat(dropped, ", "))
+      end
+    end
+    if #newly > 0 or #dropped > 0 or type(stored) ~= "table" then mod.save:set("completed", record) end
     local list = {}
     for _, item in ipairs(Completion.items) do if record[item.id] then list[#list + 1] = item.id end end
     exports.completed = list
@@ -387,16 +414,20 @@ return function(mod)
     if b + o > 0 then mod.log:info("%s: put back %d map blocks and %d objects the last session moved", why, b, o) end
   end
   mod.events:on("save.loading", function() restoreMaps("save.loading") end)
-  mod.events:on("save.loaded", function() adoptSave("save.loaded"); syncCompleted() end)
-  mod.events:on("save.created", function() restoreMaps("save.created"); adoptSave("save.created"); syncCompleted() end)
+  mod.events:on("save.loaded", function() adoptSave("save.loaded"); eventWas = {}; noteEventFlags(); syncCompleted() end)
+  mod.events:on("save.created", function()
+    restoreMaps("save.created"); adoptSave("save.created"); eventWas = {}; noteEventFlags(); syncCompleted()
+  end)
   -- a flag was set: record any completion item that now holds. A script
   -- write (setevent at the end of a league battle) is the only way these
   -- flags change, and every one comes through here (gen2 Events:set).
   mod.events:on("flag.changed", function(payload)
-    if payload and payload.value == true and mod.world then
-      syncCompleted()
+    if not (payload and mod.world) then return end
+    if payload.value == true then
+      syncCompleted(true)
       if levelCapRefresh then levelCapRefresh() end
     end
+    noteEventFlags()
   end)
 
   -- Level scaling (logic/scaling.lua, ADR 0008). The option is read at every
@@ -698,6 +729,7 @@ return function(mod)
   mod.events:on("save.created", function(payload) giveCandy(payload and payload.save) end)
   mod.events:on("save.loaded", function(payload) giveCandy(payload and payload.save) end)
   mod.events:on("map.entered", function()
+    noteEventFlags()
     syncCompleted()
     levelCap()
   end)

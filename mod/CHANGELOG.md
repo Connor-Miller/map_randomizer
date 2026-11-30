@@ -129,6 +129,14 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Red counts only when he is beaten: the Hall of Fame sets
+  EVENT_BEAT_ELITE_FOUR before it clears EVENT_RED_IN_MT_SILVER (set since
+  the new game), and the sticky record took RED there, which removed the cap
+  and stopped the Super Candy (full 4242). RED is now recorded only when his
+  flag goes from clear to set in Silver Cave Room 3; an older build's RED
+  record the flags contradict is dropped on load (ADR 0006 amendment).
+- `Completion.evaluate` reads a record given as a list of ids too, so the
+  bridge's progress keeps the league after an Indigo Plateau heal.
 - Big objects block their 2x2 footprint (`catalog.bigMovements`,
   WillObjectIntersectBigObject): Vermilion's Snorlax gates (34,8)-(35,9),
   not only (34,8). Full 4242 had shipped a one-way pocket through (35,9)

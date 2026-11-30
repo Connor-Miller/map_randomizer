@@ -10,8 +10,22 @@
 -- Red has no EVENT_BEAT_RED: SilverCaveRoom3.asm's Red script ends with
 -- `disappear SILVERCAVEROOM3_RED`, which sets that object's flag,
 -- EVENT_RED_IN_MT_SILVER. InitializeEventsScript sets it at the start and
--- HallOfFame.asm clears it, so "Red beaten" is EVENT_RED_IN_MT_SILVER set
--- after the Hall of Fame: `flag` plus `after`.
+-- HallOfFame.asm clears it, but only AFTER it sets EVENT_BEAT_ELITE_FOUR, so
+-- "both set" also holds inside the Hall of Fame, before Red was ever there
+-- (full 4242: the sticky record took RED there, the cap went away and the
+-- Super Candy refused). So RED is an `event` item: it is never read off the
+-- flags as they stand (evaluate, record), only recorded on the transition
+-- itself, the `flag` going from clear to set while `after` is set and the
+-- player stands on `map` (Completion.transition). Of the 22 flags it is the
+-- only one InitializeEventsScript sets (checked against initial_events).
+--
+-- Completion.repair drops a RED record an older build wrote (stored as
+-- `true`) when the flags contradict it: Red beaten means EVENT_BEAT_ELITE_FOUR
+-- (never cleared) and EVENT_RED_IN_MT_SILVER (set by his `disappear`) both
+-- set; after the Hall of Fame, EVENT_RED_IN_MT_SILVER clear means Red is
+-- standing in Silver Cave. Records this build writes are "event" and are
+-- never dropped: a league rematch's Hall of Fame clears the flag again and
+-- brings Red back for a rematch, and Red stays beaten once.
 --
 -- Scopes (ADR 0007): "full" (default) is all 22. "johto" is the 13 battles of
 -- a run that ends at the league: the 8 Johto leaders, the Elite Four and
@@ -28,8 +42,16 @@
 --     is done when its flags hold now OR it is in the record. Without it the
 --     result is the live flags alone, as before.
 --   Completion.record(stored, getFlag)  -> stored', newly: adds every item
---     whose flags hold now (any scope) to a copy of `stored`; `newly` lists
---     the ids added
+--     whose flags hold now (any scope, event items excepted) to a copy of
+--     `stored`; `newly` lists the ids added
+--   Completion.transition(stored, getFlag, was, mapId) -> stored', newly:
+--     `was` maps flag names to their value before the change; an event item
+--     whose flag went from clear to set, with `after` set and the player on
+--     its `map`, is added as "event"
+--   Completion.repair(stored, getFlag) -> stored', dropped: drops an older
+--     build's event-item record (`true`) the flags contradict
+--   `stored` may be a set { [id] = true|"event" } or a list of ids
+--   (exports.completed).
 --
 -- Sticky because the league's flags do not stay set: entering Indigo
 -- Plateau's Pokemon Center 1F (IndigoPlateauPokecenter1FPrepareElite4Callback,
@@ -67,6 +89,7 @@ Completion.items = {
   { id = "KAREN", johto = true, label = "Karen", region = "league", flag = "EVENT_BEAT_ELITE_4_KAREN", script = "KarensRoom.asm", keyArea = "ELITE_FOUR" },
   { id = "LANCE", johto = true, label = "Champion Lance", region = "league", flag = "EVENT_BEAT_CHAMPION_LANCE", script = "LancesRoom.asm", keyArea = "ELITE_FOUR" },
   { id = "RED", label = "Red", region = "league", flag = "EVENT_RED_IN_MT_SILVER", after = "EVENT_BEAT_ELITE_FOUR",
+    event = true, map = "SILVER_CAVE_ROOM_3",
     script = "SilverCaveRoom3.asm (disappear SILVERCAVEROOM3_RED)", keyArea = "RED" },
 }
 
@@ -97,14 +120,53 @@ end
 -- getFlag(name) -> boolean. Returns { done, total, complete, scope,
 -- items = { { id, label, region, done } } }.
 local function live(getFlag, item)
+  if item.event then return false end
   local ok = getFlag(item.flag) == true
   if ok and item.after then ok = getFlag(item.after) == true end
   return ok
 end
 
+-- a set { id = value } from a set or a list of ids
+local function asSet(stored)
+  local out = {}
+  if type(stored) ~= "table" then return out end
+  for k, v in pairs(stored) do
+    if type(k) == "number" and type(v) == "string" then out[v] = true
+    elseif type(k) == "string" and v then out[k] = v end
+  end
+  return out
+end
+Completion.asSet = asSet
+
+function Completion.transition(stored, getFlag, was, mapId)
+  local out, newly = asSet(stored), {}
+  for _, item in ipairs(Completion.items) do
+    if item.event and not out[item.id] and was and was[item.flag] == false
+        and getFlag(item.flag) == true and (not item.after or getFlag(item.after) == true)
+        and (not item.map or mapId == item.map) then
+      out[item.id] = "event"
+      newly[#newly + 1] = item.id
+    end
+  end
+  return out, newly
+end
+
+function Completion.repair(stored, getFlag)
+  local out, dropped = asSet(stored), {}
+  for _, item in ipairs(Completion.items) do
+    if item.event and out[item.id] == true then
+      local holds = getFlag(item.flag) == true and (not item.after or getFlag(item.after) == true)
+      if not holds then
+        out[item.id] = nil
+        dropped[#dropped + 1] = item.id
+      end
+    end
+  end
+  return out, dropped
+end
+
 function Completion.record(stored, getFlag)
-  local out, newly = {}, {}
-  for k, v in pairs(stored or {}) do out[k] = v end
+  local out, newly = asSet(stored), {}
   for _, item in ipairs(Completion.items) do
     if not out[item.id] and live(getFlag, item) then
       out[item.id] = true
@@ -118,8 +180,9 @@ function Completion.evaluate(getFlag, scope, stored)
   scope = scope or "full"
   local out, done = {}, 0
   local list = Completion.list(scope)
+  local set = asSet(stored)
   for _, item in ipairs(list) do
-    local ok = live(getFlag, item) or (type(stored) == "table" and stored[item.id] == true)
+    local ok = live(getFlag, item) or (set[item.id] and true or false)
     if ok then done = done + 1 end
     out[#out + 1] = { id = item.id, label = item.label, region = item.region, done = ok }
   end

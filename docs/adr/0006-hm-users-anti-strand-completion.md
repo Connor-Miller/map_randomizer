@@ -150,3 +150,39 @@ The mod publishes the list as `exports.completion` and adds a **GOALS** row to t
   whole 2x2 footprint. Seeds 1–200: johto 39.5% (44 ms an attempt, 0.16 s a
   seed), full 46.0% (86 ms, 0.33 s). Full drops from 52.5% because west
   Vermilion no longer opens from Route 11's edge.
+
+## Amendment (2026-11-30): Red counts only when he is beaten
+
+- **The bug.** RED was "EVENT_RED_IN_MT_SILVER and EVENT_BEAT_ELITE_FOUR".
+  InitializeEventsScript sets the first at a new game, and HallOfFame.asm sets
+  EVENT_BEAT_ELITE_FOUR *before* it clears EVENT_RED_IN_MT_SILVER. The sticky
+  record reads the flags on every set, so it took RED inside the Hall of Fame
+  (full 4242, every checkpoint from `f4242r-32`). With RED recorded,
+  `Scaling.levelCap(16, 6)` is nil: no cap, the Super Candy refused, and Red's
+  L73-81 team met an L60 party. A run could also read complete too early.
+- **Decision.** RED is an `event` item (`completion.lua`). It is never read
+  off the flags as they stand (not by `evaluate`, not by `record`, not when a
+  save's flags seed the record). It is recorded only on the transition:
+  EVENT_RED_IN_MT_SILVER going from clear to set (a `flag.changed` set) while
+  EVENT_BEAT_ELITE_FOUR is set and the player stands in SILVER_CAVE_ROOM_3
+  (`Completion.transition`). The mod notes the flag's value on every
+  `flag.changed`, map entry and save load, so "was clear" is known. Of the 22
+  flags only EVENT_RED_IN_MT_SILVER is set by InitializeEventsScript (checked
+  against the cart's initial events), so no other item has the pattern.
+- **Repair rule (`Completion.repair`, every sync).** A RED record an older
+  build wrote (`true`) is dropped when the flags contradict it. Red beaten
+  means EVENT_BEAT_ELITE_FOUR (never cleared) and EVENT_RED_IN_MT_SILVER (set
+  by his `disappear`) are both set; after the Hall of Fame, the flag clear
+  means Red is standing in Silver Cave. Records this build writes are
+  `"event"` and are never dropped: a league rematch's Hall of Fame clears the
+  flag again (Red comes back for a rematch), and he stays beaten once. The
+  one case it gets wrong: an older build's genuine Red win followed by a
+  league rematch, which drops RED until he is beaten again.
+- **The bridge.** `exports.completed` is a list of ids; `Completion.evaluate`
+  now reads a record given as a set or a list, so `get_progress` keeps the
+  league after an Indigo Plateau Center heal.
+- **Checked live** (bridge on 8812, `f4242r-50-resume-red-blocked`, full,
+  seed 4242, level cap, scaling, markers and hm_free on): the load logged
+  "dropped RED", progress read 21/22 with RED not done, `level_cap` 81, and
+  the Super Candy raised all six (L60-67) to L81. `LOGIC_VERSION` unchanged
+  (completion is not layout logic).
