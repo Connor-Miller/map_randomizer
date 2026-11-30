@@ -27,6 +27,8 @@ if [ -f "$engine/src/mods/Loader.lua" ]; then
   (cd "$engine" && luajit "$here/engine_scaling_test.lua") || status=1
   echo "== engine_qol_test"
   (cd "$engine" && luajit "$here/engine_qol_test.lua") || status=1
+  echo "== engine_takeover_test"
+  (cd "$engine" && luajit "$here/engine_takeover_test.lua") || status=1
 else
   echo "[skip] no engine checkout at $engine (set GEN1RECOMP)"
 fi

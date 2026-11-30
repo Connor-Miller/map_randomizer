@@ -135,8 +135,10 @@ Each entry names the script it models.
   Fog + user, `STRENGTH` = HM04 + Plain + user, `WHIRLPOOL` = HM06 + Glacier + user,
   `WATERFALL` = HM07 + Rising + user, `FLY` = HM02 + Storm + user, `ROCK_SMASH` =
   TM08 + user (no badge). See "Catching and HM users".
-- **derived capabilities**: `CAN_CATCH` = `BALLS` + `STARTER`; `TAKEOVER` = any 7 Johto badges
-  (the 7th badge runs `RadioTowerRocketsScript`), `EIGHT_BADGES` (Victory Road
+- **derived capabilities**: `CAN_CATCH` = `BALLS` + `STARTER`; `TAKEOVER` = any 7 badges, Johto
+  and Kanto (the cart runs `RadioTowerRocketsScript` when a takeover gym's
+  win makes VAR_BADGES exactly 7; the mod's guard runs it for any 7th,
+  ADR 0016), `EIGHT_BADGES` (Victory Road
   Gate), `ALL_BADGES` (Oak opens Mt. Silver), `POKE_FLUTE` = Pokégear + Radio
   Card + EXPN Card.
 - **obstacles**: cells blocked until a requirement holds. Examples: New Bark's teacher

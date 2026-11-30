@@ -112,6 +112,59 @@ do
     ("vanilla Mahogany Gym: Pryce's win starts TAKEOVER, nothing cut (%d -> %d)"):format(aw.before, aw.after))
 end
 
+-- the takeover rule (ADR 0016): any 7 badges, Johto and Kanto together, in
+-- both scopes; and never a warning once the takeover has started
+do
+  local Takeover = dofile(REPO .. "/mod/takeover.lua")
+  local function flagsOf(badges, extra)
+    local f = { EVENT_RADIO_TOWER_ROCKET_TAKEOVER = true }
+    for _, b in ipairs(badges) do f["ENGINE_" .. b .. "BADGE"] = true end
+    for k, v in pairs(extra or {}) do f[k] = v end
+    return f
+  end
+  local function heldOf(w, f)
+    local function get(n) return f[n] end
+    return Held.compute(w, { event = get, engine = get, party = { { species = "CYNDAQUIL", moves = {} } } })
+  end
+  -- full: Zephyr, Hive, Plain + Boulder, Thunder, Rainbow; Koga's Soul badge
+  -- (Fuchsia Gym) is the 7th
+  local six = { "ZEPHYR", "HIVE", "PLAIN", "BOULDER", "THUNDER", "RAINBOW" }
+  local h6 = heldOf(world, flagsOf(six))
+  check(not h6.TAKEOVER, "full, six badges (three Kanto): no takeover yet")
+  local janine
+  for _, k in ipairs(world.keyAreas) do if k.id == "JANINE" then janine = k end end
+  local gymNodes = at(janine.map, janine.x, janine.y)
+  local aw = DeadEnd.afterWin(world, adj, gymNodes, h6, janine.grants, order)
+  check(DeadEnd.has(aw.newly, "TAKEOVER"), "full: a Kanto leader's badge as the 7th starts TAKEOVER in the hint's model")
+  local f7 = flagsOf({ "ZEPHYR", "HIVE", "PLAIN", "BOULDER", "THUNDER", "RAINBOW", "SOUL" })
+  check(Takeover.needed(function(n) return f7[n] end), "full: the guard sees 7 badges and no takeover: it must start one")
+  check(heldOf(world, f7).TAKEOVER, "and the held state counts TAKEOVER at 7 badges")
+  -- started already (the Rockets out): the hint never warns again
+  local started = heldOf(world, flagsOf({ "ZEPHYR" }, { EVENT_RADIO_TOWER_ROCKET_TAKEOVER = false }))
+  check(started.TAKEOVER, "the live flag cleared (Rockets out): TAKEOVER held, whatever the badges")
+  local aw2 = DeadEnd.afterWin(world, adj, gymNodes, started, janine.grants, order)
+  check(not DeadEnd.has(aw2.newly, "TAKEOVER"), "so a win cannot start it again (no warning)")
+  check(not Takeover.needed(function(n) return flagsOf({ "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL", "GLACIER" },
+    { EVENT_RADIO_TOWER_ROCKET_TAKEOVER = false })[n] end), "the guard does nothing once the Rockets are out")
+  check(not Takeover.needed(function(n) return flagsOf({ "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL", "GLACIER" },
+    { ENGINE_ROCKETS_IN_RADIO_TOWER = true })[n] end),
+    "nor in the middle of the cart's own script (its engine flag is set first)")
+  -- johto: the same rule is the 7th Johto badge (Kanto is out of reach)
+  local wd = Cache.worldData()
+  wd.scope = "johto"
+  local wj = Seed.world(maps, tilesets, wd)
+  local adjJ = Logic.adjacency(wj, WorldLib.vanillaLayout(wj))
+  local orderJ = Held.order(wj)
+  local j6 = heldOf(wj, flagsOf({ "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL" }))
+  local pryce
+  for _, k in ipairs(wj.keyAreas) do if k.id == "PRYCE" then pryce = k end end
+  local awJ = DeadEnd.afterWin(wj, adjJ, wj.nodesAt(pryce.map, pryce.x, pryce.y), j6, pryce.grants, orderJ)
+  check(not j6.TAKEOVER and DeadEnd.has(awJ.newly, "TAKEOVER"), "johto: six Johto badges, Pryce's win starts TAKEOVER")
+  local j5 = heldOf(wj, flagsOf({ "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM" }))
+  local awJ5 = DeadEnd.afterWin(wj, adjJ, wj.nodesAt(pryce.map, pryce.x, pryce.y), j5, pryce.grants, orderJ)
+  check(not DeadEnd.has(awJ5.newly, "TAKEOVER"), "johto: with five, Pryce's win is the 6th: no TAKEOVER")
+end
+
 -- ---- door log ------------------------------------------------------------------
 print("-- door log")
 do

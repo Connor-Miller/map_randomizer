@@ -129,6 +129,15 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- The Radio Tower takeover starts at any 7 badges (ADR 0016). The cart runs
+  it only when a takeover gym's win makes the badge count (Johto and Kanto)
+  exactly 7, so with a Kanto 7th it never started and Clair was out of
+  reach. `mod/takeover.lua` makes RadioTowerRocketsScript's changes when 7
+  or more badges are held and it has not run (and repairs a stuck save on
+  load); the logic's `TAKEOVER` is any 7 badges; the dead-end hint uses the
+  same rule and reads the takeover live. `LOGIC_VERSION` 2026-11-30.13:
+  johto layouts unchanged, full layouts differ (full 4242 now derives
+  3668344229; 47.0% pass on seeds 1–200).
 - Red counts only when he is beaten: the Hall of Fame sets
   EVENT_BEAT_ELITE_FOUR before it clears EVENT_RED_IN_MT_SILVER (set since
   the new game), and the sticky record took RED there, which removed the cap

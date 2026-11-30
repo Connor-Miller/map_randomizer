@@ -87,8 +87,8 @@ Date: 2026-11-29 · Status: accepted
   Center>". It reads "lose a battle → HOME" before any safe Center, or
   without the wing.
 - **The takeover warning.** In a map with a gym, before that leader is
-  beaten, when that win would grant TAKEOVER (7 Johto badges, while the tower
-  is not cleared), the hint checks the win the way the bridge does
+  beaten, when that win would grant TAKEOVER (any 7 badges, Johto and
+  Kanto, since ADR 0016; never once the takeover has started, read live), the hint checks the win the way the bridge does
   (`DeadEnd.afterWin`). If reach from here loses the way home, or more than
   half of what was reachable, it shows "WINNING HERE STARTS THE ROCKET /
   TAKEOVER: GOLDENROD CLOSES AND / THIS AREA IS CUT OFF."

@@ -76,9 +76,13 @@ C.starters = { "CYNDAQUIL", "TOTODILE", "CHIKORITA" }
 C.derived = {
   -- Poke Balls (the aide's gift or a mart, BALLS) and a party to battle with
   CAN_CATCH = { "BALLS", "STARTER" },
-  -- MahoganyGymActivateRockets & co: the 7th Johto badge, in any order, runs
-  -- RadioTowerRocketsScript (engine/events/std_scripts.asm)
-  TAKEOVER = { count = JOHTO, n = 7 },
+  -- MahoganyGymActivateRockets & co: VAR_BADGES (both badge bytes, Johto
+  -- and Kanto) equal to 7 after a takeover gym's win runs
+  -- RadioTowerRocketsScript; the mod's guard (mod/takeover.lua, ADR 0016)
+  -- runs it whenever 7 or more are held and it has not run, so any 7
+  -- badges, in any order. In the johto scope Kanto's are out of reach and
+  -- this is the 7th Johto badge, as before.
+  TAKEOVER = { count = ALL, n = 7 },
   -- VictoryRoadGateBadgeCheckScript: VAR_BADGES > NUM_JOHTO_BADGES - 1
   EIGHT_BADGES = { count = ALL, n = 8 },
   -- OaksLab.asm Oak: VAR_BADGES == NUM_BADGES

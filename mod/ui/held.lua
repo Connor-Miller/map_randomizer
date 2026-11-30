@@ -85,6 +85,14 @@ function Held.compute(world, read)
   for _, b in ipairs(Held.BADGES) do
     if flag("ENGINE_" .. b .. "BADGE") then has[b] = true end
   end
+  -- the takeover as it stands (ADR 0016): the script's engine flag, or the
+  -- Rockets out (InitializeEventsScript sets EVENT_RADIO_TOWER_ROCKET_TAKEOVER,
+  -- the takeover clears it). Read live, so a takeover the guard or the cart
+  -- already started counts whatever the badges say.
+  if read.event then
+    local okT, rt = pcall(read.event, "EVENT_RADIO_TOWER_ROCKET_TAKEOVER")
+    if flag("ENGINE_ROCKETS_IN_RADIO_TOWER") or (okT and rt == false) then has.TAKEOVER = true end
+  end
   for name, flags in pairs(Held.STORY) do
     local all = true
     for _, f in ipairs(type(flags) == "table" and flags or { flags }) do

@@ -56,6 +56,8 @@ return function(mod)
   modRequire("markers")(mod, exports)
   -- ---- FIELD MOVES: BADGE ONLY (ADR 0014): hmfree.lua, reads exports.hmFree ----
   modRequire("hmfree")(mod, exports)
+  -- ---- the Radio Tower takeover at 7 badges, any order (ADR 0016): takeover.lua ----
+  modRequire("takeover").install(mod, exports)
   -- ---- end NPC markers ----
 
   -- Completion (logic/completion.lua): the scope's list for the bridge, and a
