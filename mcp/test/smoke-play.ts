@@ -35,7 +35,7 @@
 // hop, Waterfall learners). hmfree (a NEW game with hm_free on: the FIELD
 // MOVE row and its HM list through the real UI, Surf and Cut with no
 // learner, the door log). wing (RETURN WING and dead_end in the sealed
-// Mahogany Gym). Round 12 (f4242-*): immune (no_effective_move against the
+// Mahogany Gym). Post-run: postrun (Eusine, swap_party, pace). Round 12 (f4242-*): immune (no_effective_move against the
 // Mt. Moon rival's Gastly), catchrun (wild_here cells, a catch closes the
 // Pokedex entry, run at "Use next POKeMON?"), wingused (used/consumed).
 
@@ -991,6 +991,26 @@ try {
     log("return_home used", { used: h.used, consumed: h.consumed });
     assert.equal(h.used, 1);
     assert.equal(h.consumed, 0);
+  }
+
+  // post-run round (full 4242 log): Eusine as a talk blocker, swap_party,
+  // pace with the run guard (j4242s-*, loaded only)
+  if (want("postrun")) {
+    await withOptions({});
+    await call("checkpoint_load", { name: "j4242s-15-beasts" });              // Burned Tower B1F, Eusine below
+    const t = await call("travel_to", { nearest: "HEAL", on_encounter: "run", max_hops: 2 });
+    log("travel past Eusine", { reason: t.reason, talked: (t.talked as R[] ?? []).map((x) => x.id), map: t.map });
+    assert.ok((t.talked as R[] ?? []).some((x) => x.id === "burned_tower_eusine"), "talked to Eusine");
+    await call("checkpoint_load", { name: "j4242s-24-glacierbadge" });
+    const sw = await call("swap_party", { a: 1, b: 3 });
+    log("swap_party", { ok: sw.ok, party: sw.party });
+    assert.equal(sw.ok, true);
+    assert.equal((sw.party as string[])[0], (sw.party_before as string[])[2]);
+    await call("debug_teleport", { map: "ROUTE_29", x: 50, y: 8 });             // test setup: grass nearby
+    await call("debug_party", { slot: 1, hp: 1 });
+    const p = await call("pace", { species: "MEW", encounters: 2 });
+    log("pace", { reason: p.reason, encounters: p.encounters });
+    assert.ok(["encounters_done", "battle_needs_you"].includes(p.reason as string));
   }
 
   // Snorlax's 2x2 footprint (logic 08afb7c) on a NEW full-scope game, seed 4242

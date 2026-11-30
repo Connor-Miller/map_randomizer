@@ -125,7 +125,7 @@ export function createServer(session = new Session()): McpServer {
         "Getting around: route_to plans door-by-door over the RANDOMIZED world (with trainers and requirements on the way) and travel_to walks that plan; walk_to moves inside the current map; take_warp goes through one door, stair or exit mat.",
         "People: talk_to(x, y) walks next to someone (across a counter too), faces them and reads the conversation; heal (inside a Pokemon Center) and buy (inside a mart) do the whole service.",
         "Battles: fight(move), run(), switch(slot), use_item(item, target) each play one turn out and return the battle text and both sides' HP; fight(repeat=true) plays turns until the battle ends; battle_continue plays to the next decision. get_state.battle.waiting_for says what the battle wants.",
-        "Health and levels: walks stop with hp_low when poison is about to faint a Pokemon; heal(go=true) travels to the nearest Pokemon Center and heals; grind fights wild battles for EXP; route_to(trainers_left=true) lists the trainers you can still fight (scaled levels).",
+        "Health and levels: walks stop with hp_low when poison is about to faint a Pokemon; heal(go=true) travels to the nearest Pokemon Center and heals; grind fights wild battles for EXP; pace walks the grass until a wild battle (or one species) without fighting; swap_party reorders the party; route_to(trainers_left=true) lists the trainers you can still fight (scaled levels).",
         "Puzzles: travel_to stops with manual_step before an Unown slider or a Strength boulder puzzle; solve_puzzle solves it through the real UI.",
         "Text: when get_state.dialogue is set, call advance_dialogue (answers answers YES/NO boxes and script menus such as a vending machine, in order; nickname and phone-number questions get no by default); use press for other menus.",
         "Your Pokemon fainting stops a battle command with stopped fainted at the switch prompt: pick the next one with switch(slot).",
@@ -431,6 +431,33 @@ export function createServer(session = new Session()): McpServer {
       learn: battleArgs.learn,
     },
   }, (args) => guard(async () => ok(await session.request("grind", args, 1_800_000))));
+
+  server.registerTool("pace", {
+    title: "Pace for an encounter",
+    description:
+      "Walk back and forth on two neighbouring encounter cells you can reach on this map (grass, cave floor, water with " +
+      "SURF) until a wild battle starts, and stop in it without fighting: for catching. species (a name or a list) runs " +
+      "from any other species and keeps pacing, up to encounters battles (default 20 with species, else 1). Runs check " +
+      "the next hit first (a slow or paralyzed lead switches to a safer one, or stops). Reasons: battle (the one you " +
+      "want is out), encounters_done (still in the last battle), hp_low, trainer, no_area, lost_area, " +
+      "battle_needs_you (a run failed), choice/screen, stuck, time_budget. Returns encounters (species, level) and battle.",
+    inputSchema: {
+      species: z.union([z.string(), z.array(z.string())]).optional().describe("Species id(s) to wait for, e.g. \"MACHOP\"."),
+      encounters: z.number().int().min(1).max(200).optional(),
+      hp_guard: z.number().int().min(0).max(999).optional().describe("Stop (hp_low) when a poisoned Pokemon is at or under this HP. Default 5; 0 = off."),
+    },
+  }, (args) => guard(async () => ok(await session.request("pace", args, 600_000))));
+
+  server.registerTool("swap_party", {
+    title: "Swap two party slots",
+    description:
+      "Reorder the party outside battle through the real menus: START > POKEMON > slot a > SWITCH > slot b, then close " +
+      "everything. Slot 1 leads the next battle. Returns party_before, party and ok (false with note when the slots did not swap).",
+    inputSchema: {
+      a: z.number().int().min(1).max(6),
+      b: z.number().int().min(1).max(6),
+    },
+  }, (args) => guard(async () => ok(await session.request("swap_party", args, 60_000))));
 
   server.registerTool("teach", {
     title: "Teach a TM or HM",

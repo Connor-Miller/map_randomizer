@@ -1665,6 +1665,77 @@ function C.use_item(req)
   return out
 end
 
+-- Swap two party slots through the real menus: START, POKEMON, the first
+-- Pokemon, SWITCH, the second (PartyMenu:beginSwitch / finishSwitch, the
+-- cart's SwitchPartyMons). Each cursor is set on the menu's own index and
+-- confirmed with A, so the start menu's remembered row and MenuFade's dropped
+-- inputs don't matter.
+function C.swap_party(req)
+  P.needReady()
+  local a = int(req.a, nil, 1, 6, "a")
+  local b = int(req.b, nil, 1, 6, "b")
+  if not (a and b) then reject("bad_request", "swap_party needs a and b (party slots 1-6)") end
+  local party = game().save.party or {}
+  if not (party[a] and party[b]) then reject("bad_request", ("no Pokemon in slot %d or %d"):format(a, b)) end
+  local monA, monB = party[a], party[b]
+  if A.busy(game()) then reject("busy", "the game is busy (" .. tostring(A.busyReason(game())) .. ")") end
+  local before = A.partyBrief(game())
+  if a == b then local r = P.brief(); r.ok, r.party = true, before return r end
+  local function waitFor(pred, n)
+    for _ = 1, n or 90 do
+      if pred() then return true end
+      wait(1)
+    end
+    return pred()
+  end
+  local function topIs(name) return A.screenName(A.top(game())) == name end
+  local function closeAll()
+    for _ = 1, 8 do
+      if not A.busy(game()) and not A.top(game()) then return end
+      tap("b", 2, 10)
+    end
+  end
+  tap("start", 2, 4)
+  if not waitFor(function() return topIs("src.ui.gen2.StartMenu") end) then
+    closeAll()
+    reject("menu_failed", "the start menu did not open")
+  end
+  local sm = A.top(game())
+  local row
+  for i, it in ipairs(sm.items or {}) do if it.value == "pokemon" then row = i end end
+  if not (row and sm.list) then closeAll(); reject("menu_failed", "no POKEMON row in the start menu") end
+  waitFor(function() return false end, 12)  -- the menu's fade-in drops input
+  sm.list.index = row
+  tap("a", 2, 6)
+  if not waitFor(function() return A.partyMenu(game()) ~= nil end, 120) then
+    closeAll()
+    reject("menu_failed", "the party list did not open")
+  end
+  local pm = A.partyMenu(game())
+  waitFor(function() return false end, 12)
+  pm.index = a
+  tap("a", 2, 8)
+  if not waitFor(function() return pm.submenu ~= nil end, 60) then closeAll(); reject("menu_failed", "no submenu for slot " .. a) end
+  local srow
+  for i, it in ipairs(pm.submenu.items or {}) do if it.id == "SWITCH" then srow = i end end
+  if not srow then closeAll(); reject("menu_failed", "no SWITCH row") end
+  pm.submenu.index = srow
+  tap("a", 2, 8)
+  if not waitFor(function() return pm.switchFrom ~= nil end, 60) then closeAll(); reject("menu_failed", "SWITCH did not start") end
+  pm.index = b
+  tap("a", 2, 10)
+  waitFor(function() return pm.switchFrom == nil end, 60)
+  wait(20)
+  closeAll()
+  P.settle(60, 6)
+  local r = P.brief()
+  r.party_before, r.party = before, A.partyBrief(game())
+  local now = game().save.party or {}
+  r.ok = now[a] == monB and now[b] == monA
+  if not r.ok then r.note = "the slots did not swap; the menus were closed (try again, or press through the party list)" end
+  return r
+end
+
 -- The mod's RETURN WING (exports.returnItem, ADR 0015): a key item that
 -- Teleports to the mod's safe respawn Center, no heal, no money lost. It
 -- refuses, with its own text, before a safe Center exists or when you are
@@ -2538,6 +2609,78 @@ function C.grind(req)
     end
   end
   return finish("battles_done")
+end
+
+-- Walk back and forth on this map's encounter cells until a wild battle
+-- starts, without fighting it: catching, or looking for one species.
+-- species (a name or a list): run from any other and keep pacing, up to
+-- `encounters` battles. Stops in the battle (reason battle), or with
+-- encounters_done (in the last battle), hp_low, trainer, no_area,
+-- battle_needs_you (a run failed), time_budget.
+function C.pace(req)
+  P.needReady()
+  local want
+  if type(req.species) == "string" then req.species = { req.species } end
+  if type(req.species) == "table" then
+    want = {}
+    for _, sp in ipairs(req.species) do want[tostring(sp):upper():gsub("[^%w]", "_")] = true end
+  end
+  local maxEnc = int(req.encounters, want and 20 or 1, 1, 200, "encounters")
+  local seen = {}
+  local function finish(reason, extra)
+    local r = P.brief()
+    r.reason = reason
+    r.ok = reason == "battle"
+    r.encounters = seen
+    r.battle = A.battle(game())
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+  end
+  local a, b = grindPair()
+  if not a and not (A.battleState(game()) or A.battleStarting(game())) then
+    return finish("no_area", { note = "no two neighbouring encounter cells you can walk to on this map: route_to({wild_here:true}) or {catch:...} names some" })
+  end
+  local toggle, stuck = false, 0
+  while true do
+    if P.timeUp() then return finish("time_budget") end
+    if stuck > 6 then return finish("stuck", { busy_reason = A.busyReason(game()) or json.null }) end
+    if A.battleState(game()) or A.battleStarting(game()) then
+      P.awaitBattle()
+      local st = A.battleState(game())
+      if not (st and st.battle and st.battle.wild) then return finish("trainer") end
+      local enemy = A.battle(game()).enemy
+      local sp = enemy and enemy.species
+      seen[#seen + 1] = { species = sp or json.null, level = enemy and enemy.level or json.null }
+      if not want or (sp and want[tostring(sp):upper()]) then return finish("battle") end
+      if #seen >= maxEnc then return finish("encounters_done") end
+      local run = P.runAway({ attempts = 5, guard = true })
+      seen[#seen].guard_switch = run.guard_switch
+      if not (run.outcome == "run" or run.stopped == "ended") then
+        return finish("battle_needs_you", { run = run, note = run.note })
+      end
+      P.settle(300, 8)
+    else
+      if not a then a, b = grindPair() end
+      if not a then return finish("lost_area") end
+      toggle = not toggle
+      local goal = toggle and a or b
+      local w = P.walkTo(goal.x, goal.y, { max_frames = 600, hp_guard = req.hp_guard })
+      if w.reason == "hp_low" then return finish("hp_low", { hp_low = w.hp_low }) end
+      if w.reason == "trainer" then return finish("trainer", { trainer = w.trainer }) end
+      if w.reason == "interrupted" then
+        if A.busy(game()) and not A.battleState(game()) then
+          local d = P.advanceDialogue({ max_presses = 30 })
+          if d.reason == "choice" or d.reason == "screen" then
+            return finish(d.reason, { dialogue = d.pages, screen = A.screen(game()) })
+          end
+          if A.busy(game()) and not A.battleState(game()) then stuck = stuck + 1 else stuck = 0 end
+        end
+      elseif w.reason == "no_path" or w.reason == "blocked" or w.reason == "map_changed" then
+        a, b = grindPair()
+        if not a then return finish("lost_area", { walk = w }) end
+      end
+    end
+  end
 end
 
 

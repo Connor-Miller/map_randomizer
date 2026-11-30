@@ -69,6 +69,8 @@ function answer(req: Req): Record<string, unknown> {
     case "debug_give":
     case "return_home":
     case "door_log":
+    case "swap_party":
+    case "pace":
       return { ok: true, result: { echo: req.cmd } };
     default:
       return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
@@ -497,5 +499,29 @@ test("MCP round 12: no_effective_move, run at use-next, catch odds described", a
   assert.ok(String(props.catch!.description).includes("rate_pct") && String(props.wild_here!.description).includes("cells_here"));
   await client.callTool({ name: "run", arguments: {} });
   assert.equal(seen.at(-1)!.cmd, "run");
+  await client.close();
+});
+
+test("MCP post-run round: swap_party, pace, learn fallback and travel/heal fixes described", async () => {
+  const client = await mcpClient();
+  const r = await client.callTool({ name: "swap_party", arguments: { a: 1, b: 3 } });
+  assert.ok(!r.isError);
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.a, seen.at(-1)!.b], ["swap_party", 1, 3]);
+  const bad = await client.callTool({ name: "swap_party", arguments: { a: 0, b: 7 } });
+  assert.ok(bad.isError);
+  await client.callTool({ name: "pace", arguments: { species: ["MACHOP", "ABRA"], encounters: 30 } });
+  assert.equal(seen.at(-1)!.cmd, "pace");
+  assert.deepEqual(seen.at(-1)!.species, ["MACHOP", "ABRA"]);
+  assert.equal(seen.at(-1)!.encounters, 30);
+  await client.callTool({ name: "pace", arguments: { species: "ABRA" } });
+  assert.equal(seen.at(-1)!.species, "ABRA");
+  const { tools } = await client.listTools();
+  const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
+  const props = (n: string) => (tools.find((t) => t.name === n)!.inputSchema as { properties: Record<string, { description?: string }> }).properties;
+  assert.ok(String(props("level_to_cap").learn!.description).includes("declined"));
+  assert.ok(desc("travel_to").includes("hidden_item") && desc("travel_to").includes("talked") && desc("travel_to").includes("wore off"));
+  assert.ok(desc("heal").includes("return_home") && String(props("heal").go!.description).includes("safer"));
+  assert.ok(String(props("fight").lethal_risk!.description).includes("Toxic"));
+  assert.ok(String(props("route_to").trainers_left!.description).includes("Red"));
   await client.close();
 });

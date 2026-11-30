@@ -529,7 +529,25 @@ A testing aid that plays the real UI. If no puzzle is open, it talks to the pane
    "heals":0, "level_before":6, "level_after":7, "level_band":{"center":4,"min":2,"max":6}}
 ```
 
-It walks back and forth between two neighbouring encounter cells you can reach from where you stand (`A.reachable`). That includes surfing encounter water when the party can SURF: Route 42's west and middle sections have only ponds. When no damaging move has PP left it heals (or stops with `pp_empty`). `battles` goes up to 500, and `max_frames` (default 600000) is the frame budget for the whole grind. Encounter cells are grass, any floor in a cave or dungeon, or encounter water (`A.encounterCells`); with none here it travels to the nearest wild area. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25) it runs. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. With the mod's level cap on, it ends with `at_cap` (before travelling or fighting) once every party Pokémon but Eggs is at the cap. Other `reason`s: `level_reached`, `battles_done`, `pp_empty`, `lost`, `no_area`, `max_frames`, `battle_needs_you`, `time_budget`, `stuck` (a script won't let go after 6 tries), and `choice` / `screen` when something asks a question with no safe answer (`dialogue`, `screen` say what). Text on the way (an Egg hatching, a phone call) is read with `advance_dialogue`'s safe defaults (no nickname), so it never waits on a prompt. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
+It walks back and forth between two neighbouring encounter cells you can reach from where you stand (`A.reachable`). That includes surfing encounter water when the party can SURF: Route 42's west and middle sections have only ponds. When no damaging move has PP left it heals (or stops with `pp_empty`). `battles` goes up to 500, and `max_frames` (default 600000) is the frame budget for the whole grind. Encounter cells are grass, any floor in a cave or dungeon, or encounter water (`A.encounterCells`); with none here it travels to the nearest wild area. Each wild battle is a `fight` repeat; when your Pokémon drops under `flee_below` % (default 25), the next hit could faint it, or nothing it has can hurt the enemy, it runs (with the walk's run guard), and the battle's `outcome` says why: `ran (low HP)`, `ran (its next hit could faint you)`, `ran (nothing can hurt it)`. Selfdestruct, Explosion and OHKO moves don't count as attacks with PP left, so a lead with only those left heals (or stops `pp_empty`) instead of stopping `battle_needs_you`. When the lead drops under `heal_below` % (default 35) it runs `heal({go:true})` and comes back, or with `heal: false` it stops with `hp_low`. With the mod's level cap on, it ends with `at_cap` (before travelling or fighting) once every party Pokémon but Eggs is at the cap. Other `reason`s: `level_reached`, `battles_done`, `pp_empty`, `lost`, `no_area`, `max_frames`, `battle_needs_you`, `time_budget`, `stuck` (a script won't let go after 6 tries), and `choice` / `screen` when something asks a question with no safe answer (`dialogue`, `screen` say what). Text on the way (an Egg hatching, a phone call) is read with `advance_dialogue`'s safe defaults (no nickname), so it never waits on a prompt. Under level scaling, trainers give most of the EXP; see `route_to` `trainers_left`.
+
+### `pace`
+
+```json
+{"cmd":"pace","species":["MACHOP","ABRA"],"encounters":30}
+→ {..brief.., "reason":"battle", "ok":true, "encounters":[{"species":"GEODUDE","level":24}, {"species":"MACHOP","level":25}], "battle":{...}}
+```
+
+Walks back and forth between two neighbouring encounter cells you can reach on this map (`grind`'s pair) until a wild battle starts, and stops in it without fighting: for catching. With `species` (a name or a list) it runs from any other species (with the walk's run guard; `guard_switch` on the encounter) and keeps pacing, up to `encounters` battles (default 20 with `species`, else 1). Under level scaling wild species are the scaled ones (an evolved form at high bands), and `species` matches the one in the battle. `reason`: `battle`, `encounters_done` (still in the last battle), `hp_low` (`hp_guard`, default 5), `trainer`, `no_area`, `lost_area`, `battle_needs_you` (a run failed or the guard stopped it: `run`, `note`), `choice` / `screen`, `stuck`, `time_budget`.
+
+### `swap_party`
+
+```json
+{"cmd":"swap_party","a":1,"b":3}
+→ {..brief.., "ok":true, "party_before":["FERALIGATR L35 69/111", ...], "party":["JUMPLUFF L35 103/103", ...]}
+```
+
+Reorders the party outside battle through the real menus: START, the POKéMON row (`StartMenu.items[].value == "pokemon"`, set on the list after its fade-in), slot `a`, the submenu's SWITCH row (`PartyMenu:beginSwitch`), slot `b` (`finishSwitch`), then B until no menu is left. `ok` compares the two Pokémon tables before and after; when they did not swap it is false with a `note`. Live on `j4242s-24` three swaps in a row each took one call (the `press` way cost about 27 calls in the full 4242 run).
 
 ### `debug_party`
 
