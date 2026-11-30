@@ -26,6 +26,9 @@
 // (level_to_cap through a learn prompt and an evolution), rope, pocket (the
 // Mortar pocket warning, blackout_only, the Route 43 toll), shift (the switch
 // offer, trainers_left), blackout (black_out to the respawn).
+// Round 9 (j4242r-*): blackthorn (manual_step before the 2F holes), softlock
+// (hint stuck, black_out no_way_to_lose, no Lola), healpocket, learnlist,
+// guards (until before acting, 0-PP named move), clerks, rng.
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -571,11 +574,10 @@ try {
     const p = await call("solve_puzzle");
     log("switch room from the warehouse side", { solved: p.solved, flips: p.flips, emergency: p.emergency_switch, reason: p.reason });
     assert.equal(p.solved, true);
-    // Alone, the switches are behind the shutters here and the emergency
-    // switch does it (flips []). After the "switches" segment in the same
-    // session the shutters stay open across checkpoint_load (state the save
-    // does not reset), so 3, 2, 1 are reachable and really flipped.
-    assert.ok(p.emergency_switch === "flipped" ? (p.flips as number[]).length === 0 : (p.flips as number[]).length > 0);
+    // checkpoint_load puts the map blocks back first (World:restoreBlocks), so
+    // the shutters opened by an earlier segment are closed again here
+    assert.equal(p.emergency_switch, "flipped");
+    assert.deepEqual(p.flips, []);
     const w = await call("walk_to", { x: 10, y: 2 });
     assert.equal(w.reason, "arrived");
   }
@@ -634,6 +636,78 @@ try {
     log("black_out", { reason: b.reason, battles: b.battles, turns: b.turns, landed: b.landed, respawn: st.respawn });
     assert.equal(b.reason, "blacked_out");
     assert.equal(b.landed, (st.respawn as R).map);
+  }
+
+  // round 9: johto 4242 restart checkpoints (j4242r-*, loaded only) ---------
+
+  if (want("blackthorn")) {
+    await call("checkpoint_load", { name: "j4242r-15-mineralbadge" });
+    await call("debug_teleport", { map: "BLACKTHORN_GYM_2F", x: 3, y: 3 });   // test setup
+    const plan = await call("route_to", { key_area: "CLAIR", brief: false });
+    const boulderNeeds = (plan.final_needs as R[] ?? []).filter((n) => String(n.need).startsWith("BLACKTHORN_BOULDER"));
+    assert.ok(boulderNeeds.length > 0 && boulderNeeds.every((n) => n.held === false), "pending boulders are not held");
+    const t = await call("travel_to", { key_area: "CLAIR" });
+    log("travel_to Clair from 2F", { reason: t.reason, map: t.map, manual: (t.manual as R)?.id });
+    assert.equal(t.reason, "manual_step");
+    assert.equal(t.map, "BLACKTHORN_GYM_2F");
+  }
+
+  if (want("softlock")) {
+    await call("checkpoint_load", { name: "j4242r-16-blocked-blackthorn-1f" });
+    const r = await call("route_to", { nearest: "POKECENTER" });
+    log("softlock hint", { reason: r.reason, hint: r.hint });
+    assert.equal(r.hint, "stuck");
+    const b = await call("black_out");
+    assert.equal(b.reason, "no_way_to_lose");
+    const left = await call("route_to", { trainers_left: true, map: "BLACKTHORN_GYM_1F" });
+    assert.ok(!(left.trainers_left as R[]).some((t) => t.name === "COOLTRAINER LOLA"), "Lola (9,2) is not reachable");
+  }
+
+  if (want("healpocket")) {
+    await call("checkpoint_load", { name: "j4242r-02-mortar-before-pryce" });
+    const r = await call("route_to", { nearest: "HEAL" });
+    log("nearest heal from Mt. Mortar", { to: r.to_map, skipped: r.skipped_heal });
+    assert.notEqual(r.to_map, "CIANWOOD_POKECENTER_1F");
+  }
+
+  if (want("learnlist")) {
+    await call("checkpoint_load", { name: "j4242r-10-plainbadge" });          // three below the cap of 25
+    const one = await call("level_to_cap", { learn: 2 });
+    log("one learn answer, two prompts", { stopped: one.stopped, learning: one.learning });
+    assert.equal(one.stopped, "choice");
+    await call("checkpoint_load", { name: "j4242r-10-plainbadge" });
+    const map = await call("level_to_cap", { learn: { SYNTHESIS: 2, FORESIGHT: "no", SELFDESTRUCT: "no" } });
+    log("per-move answers", { ok: map.ok, party: map.party });
+    assert.equal(map.ok, true);
+  }
+
+  if (want("guards")) {
+    await call("checkpoint_load", { name: "j4242r-05-falkner-gym" });
+    await call("talk_to", { x: 7, y: 6 });                                       // Bird Keeper Rod
+    await call("battle_continue");
+    await call("debug_party", { slot: 1, hp: 5 });                              // test setup
+    const g = await call("fight", { repeat: true, until: "hp_below:10" });
+    log("until checked before acting", { stopped_by: g.stopped_by, acted: g.acted });
+    assert.equal(g.stopped_by, "hp_below");
+    assert.equal(g.acted, false);
+    await call("debug_party", { slot: 1, hp: 200, pp: [0, 9, 9, 9] });
+    const f = await call("fight", { repeat: true, move: "TACKLE", lethal_risk: false });
+    log("named move at 0 PP in repeat", { stopped_by: f.stopped_by, note: f.note });
+    assert.equal(f.stopped_by, "move_unavailable");
+  }
+
+  if (want("clerks")) {
+    await call("checkpoint_load", { name: "j12345d-19-dept-shopped" });       // Dept Store 2F, two clerks
+    const b = await call("buy", { item: "GREAT_BALL" });
+    log("buy from whichever clerk sells it", { bought: b.bought, tried: b.clerks_tried });
+    assert.equal(b.bought, 1);
+  }
+
+  if (want("rng")) {
+    const r = await call("debug_rng", { n: 200000 });
+    log("battle RNG", { flinch: [r.effect_expected, r.effect_measured], crit: [r.crit_expected, r.crit_measured] });
+    assert.ok(Math.abs((r.effect_measured as number) - (r.effect_expected as number)) < 0.01);
+    assert.ok(Math.abs((r.crit_measured as number) - (r.crit_expected as number)) < 0.01);
   }
 
   const stopped = await call("stop_game");

@@ -439,6 +439,39 @@ return function(game)
     return { set = keys }
   end
 
+  -- Dev/test only: the battle RNG, checked headless. BattleState passes no
+  -- `random` in normal play, so Battle rolls love.math.random(n) - 1 (the
+  -- cart's BattleRandom range 0..n-1). Returns the move's cached effect
+  -- chance byte and the level-0 critical threshold from the game data, and
+  -- the rates n love.math draws give against them (the RNG state is put
+  -- back afterwards, so play is not disturbed).
+  function C.debug_rng(req)
+    local n = int(req.n, 100000, 100, 5000000, "n")
+    local moveId = type(req.move) == "string" and req.move:upper() or "STOMP"
+    local data = game.data or {}
+    local def = data.moves and data.moves[moveId]
+    local chart = data.type_chart and data.type_chart.battleRules
+    local critChance = chart and chart.criticalChances and chart.criticalChances[0]
+    local effect = def and def.effectChanceRaw
+    local getS, setS = love.math.getRandomState, love.math.setRandomState
+    local saved = getS and getS()
+    local hitsEffect, hitsCrit, sum = 0, 0, 0
+    for _ = 1, n do
+      local r = love.math.random(256) - 1
+      sum = sum + r
+      if effect and r < effect then hitsEffect = hitsEffect + 1 end
+      if critChance and r < critChance then hitsCrit = hitsCrit + 1 end
+    end
+    if saved and setS then setS(saved) end
+    return {
+      move = moveId, effect = def and def.effect or json.null, effect_chance_raw = effect or json.null,
+      effect_expected = effect and effect / 256 or json.null, effect_measured = effect and hitsEffect / n or json.null,
+      crit_threshold = critChance or json.null, crit_expected = critChance and critChance / 256 or json.null,
+      crit_measured = critChance and hitsCrit / n or json.null, mean_byte = sum / n, n = n,
+      rng_state = saved or json.null,
+    }
+  end
+
   -- Dev aid: the current map as text rows, one char a cell: @ you, . floor,
   -- ~ water, # wall, W warp, B boulder, N person, ? anything else
   -- (a ledge, a counter), with the collision byte of each "?" in `other`.

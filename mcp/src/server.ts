@@ -273,7 +273,8 @@ export function createServer(session = new Session()): McpServer {
   server.registerTool("buy", {
     title: "Buy at a mart",
     description:
-      "Inside a mart: talk to the clerk (or the one at x, y), buy count of item, and leave the menu. Returns bought, spent, " +
+      "Inside a mart: talk to the clerk (or the one at x, y; with several clerks, each in turn until one sells the item, " +
+      "clerks_tried), buy count of item, and leave the menu. Returns bought, spent, " +
       "money, stock (every item the mart sells with its price) and problem (not sold here, not enough money).",
     inputSchema: {
       item: z.string().describe("Item id, e.g. POKE_BALL, POTION, ANTIDOTE, REPEL."),
@@ -306,10 +307,12 @@ export function createServer(session = new Session()): McpServer {
       "ends or the until guard trips, and returns one line per turn in turns (move, your HP, enemy HP, text) instead of text; " +
       "stopped_by says why it stopped: the stopped value, or enemy_switched (with a named move, the trainer sent in another " +
       "Pokemon, told apart by party slot so a second Dragonair counts: choose again), lethal_risk, hp_below, hp_below_next, status, max_turns, time_budget. A named move is looked " +
-      "up on whichever Pokemon is out each turn." + battleNote,
+      "up on whichever Pokemon is out each turn; with repeat, a named move with no PP left stops with move_unavailable " +
+      "instead of switching to another move. The until guard is checked before each move too (already under the line: " +
+      "no move is made, acted false)." + battleNote,
     inputSchema: {
       move: z.union([z.string(), z.number().int().min(1).max(4)]).optional()
-        .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the move with PP that hits this enemy hardest (power x type matchup x STAB, the battle's own chart)."),
+        .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the move with PP expected to hit this enemy hardest (average power x type matchup from the battle's own chart x STAB x accuracy); never Selfdestruct/Explosion, an OHKO move, a Disabled move or one the target is immune to."),
       repeat: z.boolean().optional().describe("Keep fighting until the battle ends or until trips."),
       until: z.string().regex(/^(end|status|hp_below:\d+%?)$/).optional()
         .describe("With repeat: end (default), status (your Pokemon got a status), hp_below:N or hp_below:N% (your active Pokemon's HP)."),
@@ -449,7 +452,9 @@ export function createServer(session = new Session()): McpServer {
       "needs_before (in-map requirements like CUT or SURF). warn names one-way drops with no way back (leaving needs a " +
       "whiteout, with the next respawn) and tolls (the Route 43 Gate's 1000, whether you can pay). If no route exists with " +
       "what you hold, ok=false with missing (the requirements in the way) and the route that would work once you have them; " +
-      "hint blackout_only (with respawn) when a whiteout would put you on a working route (black_out does it).",
+      "hint blackout_only (with respawn) when a whiteout would put you on a working route and black_out can lose a battle " +
+      "here, or hint stuck when there is nothing here to lose to (a softlock: reload a checkpoint). A puzzle the route " +
+      "still needs (Blackthorn's boulders) is never shown as held.",
     inputSchema: {
       ...routeTarget,
       avoid_wild: z.boolean().optional().describe("Prefer routes through fewer wild areas."),
@@ -469,7 +474,7 @@ export function createServer(session = new Session()): McpServer {
       "for wild ones), trainers, dialogue, a requirement you do not hold, or a hop that did not go where the plan said, and " +
       "returns where it stopped (reason) with hops_done. Call it again after dealing with the interruption. reason is the real " +
       "cause: battle, trainer, interrupted (a script or text), timeout, blocked, no_path, hp_low (a poisoned Pokemon is about " +
-      "to faint: heal first), manual_step (a puzzle must be solved first: manual.how says how, e.g. solve_puzzle({x, y}) for " +
+      "to faint: heal first), manual_step (a puzzle must be solved first, also one needed further on past a one-way hop: manual.how says how, e.g. solve_puzzle({x, y}) for " +
       "boulders), needs, unexpected_map, no_route, choice (a scene asks something), scene_loop (a scene keeps sending you " +
       "back: a story step is missing), time_budget. It leaves a pocket room (a Pokemon Center 2F) by its stairs first. " +
       "warn lists one-way drops that put the nearest heal much further away or out of reach; scenes lists the scenes read out on the way.",
@@ -569,18 +574,25 @@ export function createServer(session = new Session()): McpServer {
       "With the mod's level cap on and its level-cap candy (a reusable key item: exports.levelCapItem, or the bag item " +
       "named SUPER_RARE_CANDY) in the bag: use it until every party Pokemon is at the cap. Learn-move prompts and " +
       "evolutions are played through: learn \"no\" (default) keeps the four moves, or the slot (1-4) to replace. Returns " +
-      "uses, below_cap, ok, text, and stopped (with note) if a question it can't answer is up.",
-    inputSchema: { learn: battleArgs.learn },
+      "uses, below_cap, ok, text, and stopped (with learning and note) if a question it can't answer is up.",
+    inputSchema: {
+      learn: z.union([
+        z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4),
+        z.array(z.union([z.enum(["no"]), z.number().int().min(1).max(4)])),
+        z.record(z.string(), z.union([z.enum(["no"]), z.number().int().min(1).max(4)])),
+      ]).optional().describe("\"no\" (default: keep the four moves at every prompt); a slot 1-4 answers the FIRST prompt only; a list answers prompts in order; {MOVE: slot or \"no\"} answers by the move being learned. A prompt with no answer left stops the call (stopped choice)."),
+    },
   }, (args) => guard(async () => ok(await session.request("level_to_cap", args, 600_000))));
 
   server.registerTool("black_out", {
     title: "Black out on purpose",
     description:
-      "Leave a pocket whose only way out is a whiteout (route_to hint blackout_only): walk this map's encounter cells and " +
-      "lose every wild battle without attacking (a damage-free status move, else switching, else the weakest move) until " +
-      "the whole party faints and you land at the next respawn (get_state.respawn). It costs money, like any whiteout. " +
-      "Slow with an over-levelled party: on reason time_budget, call again. Reasons: blacked_out (with landed), " +
-      "no_wild_here, trainer_battle, time_budget.",
+      "Leave a pocket whose only way out is a whiteout (route_to hint blackout_only): walk this map's encounter cells (or, " +
+      "with none, talk to an unbeaten trainer you can reach) and lose every battle without attacking (a damage-free status " +
+      "move, else switching, else the weakest move) until the whole party faints and you land at the next respawn " +
+      "(get_state.respawn). It costs money, like any whiteout. Slow with an over-levelled party: on reason time_budget, " +
+      "call again. Reasons: blacked_out (with landed), no_way_to_lose (nothing here to lose to: a softlock; route_to says " +
+      "hint stuck), trainer_would_not_battle, time_budget.",
     inputSchema: {},
   }, () => guard(async () => ok(await session.request("black_out", {}, 900_000))));
 
@@ -627,6 +639,12 @@ export function createServer(session = new Session()): McpServer {
     description: "DEV/TEST ONLY: set keys on the mod's exports table (levelCap, levelCapOn, markers, ...) to try the tools' handling of a mod feature before the mod publishes it. The mod may overwrite them.",
     inputSchema: { set: z.record(z.string(), z.unknown()) },
   }, (args) => guard(async () => ok(await session.request("debug_exports", args, 30_000))));
+
+  server.registerTool("debug_rng", {
+    title: "Debug: battle RNG check",
+    description: "DEV/TEST ONLY: draw n bytes from the battle RNG (love.math, BattleRandom 0..n-1) and compare their rate with a move's effect chance byte (default STOMP's flinch) and the level-0 critical-hit threshold from the game data. The RNG state is put back afterwards.",
+    inputSchema: { n: z.number().int().min(100).max(5_000_000).optional(), move: z.string().optional() },
+  }, (args) => guard(async () => ok(await session.request("debug_rng", args, 120_000))));
 
   server.registerTool("debug_map", {
     title: "Debug: map as text",

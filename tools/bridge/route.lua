@@ -127,7 +127,10 @@ local BADGES = { "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL", "GLACIER"
 
 -- What the player holds now, in the catalog's vocabulary. `assume` adds
 -- names on top (an AI that knows it is about to get something).
-local function liveHas(world, assume)
+-- strict: leave out the pending manual steps (puzzles not yet done), so
+-- the result is what the player can do NOW (trainers_left, healing, black-out
+-- checks); plans keep them, to stop at the puzzle with manual_step.
+local function liveHas(world, assume, strict)
   local g = P.game()
   local has, unmapped = {}, {}
   if #((g.save and g.save.party) or {}) > 0 then has.STARTER = true end
@@ -168,7 +171,7 @@ local function liveHas(world, assume)
     end
     for _, gname in ipairs(step.grants or {}) do
       if not has[gname] then
-        has[gname] = true
+        if not strict then has[gname] = true end
         pending[gname] = step
       end
     end
@@ -186,7 +189,7 @@ local function liveHas(world, assume)
     if spec and Req0.eval(k.req, has) then
       for _, gname in ipairs(k.grants or {}) do
         if not has[gname] then
-          has[gname] = true
+          if not strict then has[gname] = true end
           pending[gname] = { id = which .. "_BOULDERS", label = spec.label, map = spec.map, how = spec.how }
         end
       end
@@ -416,12 +419,14 @@ local function buildSteps(world, layout, path, has, startX, startY, pending)
     local manual = manualOn(e.req, pending)
     if e.kind == "walk" then
       if e.req ~= nil then
-        needs[#needs + 1] = { map = a.map, need = Req.show(e.req), held = missing == nil,
+        -- a pending manual step (a puzzle the logic counts as solvable,
+        -- not yet done on the live flags) is NOT held: it is a manual step
+        needs[#needs + 1] = { map = a.map, need = Req.show(e.req), held = missing == nil and manual == nil,
           at = { x = b.x, y = b.y }, manual = manual }
       end
     else
       local step = { kind = e.kind, from_map = a.map, to_map = b.map, req = e.req and Req.show(e.req) or json.null,
-        held = missing == nil, needs_before = needs, manual = manual }
+        held = missing == nil and manual == nil, needs_before = needs, manual = manual }
       for _, n in ipairs(needs) do if n.manual and not step.manual then step.manual = n.manual end end
       needs = {}
       if e.kind == "connection" then
@@ -630,7 +635,7 @@ R.respawnNodes = respawnNodes
 function R.healReachableAt(mapId, x, y)
   local world, layout = context()
   local Logic, Req = logicReq("logic.logic"), logicReq("logic.req")
-  local has = liveHas(world)
+  local has = liveHas(world, nil, true)
   local dist = healReach(world, Logic.adjacency(world, layout), function(e) return Req.eval(e.req, has) end)
   local best
   for _, n in ipairs(world.nodesAt(mapId, x, y)) do
@@ -741,8 +746,44 @@ function R.plan(target, opts)
   local avoidMap = {}
   for _, m in ipairs(type(opts.avoid) == "table" and opts.avoid or {}) do avoidMap[tostring(m)] = true end
   local function allowed(e) return not avoidMap[world.nodes[e.to].map] end
-  local path = search(world, adj, start, goals, function(e) return allowed(e) and Req.eval(e.req, has) end, opts)
+  local out_skipped
+  local path, reached = search(world, adj, start, goals, function(e) return allowed(e) and Req.eval(e.req, has) end, opts)
+  -- the nearest heal point: prefer one the route to which never takes a
+  -- one-way step you cannot come back from (a ledge into a pocket with a
+  -- Center in it, Mt. Mortar 1F -> Cianwood PC), when there is one
+  if path and (target.nearest == "POKECENTER" or target.nearest == "HEAL") then
+    local usableNow = function(e) return allowed(e) and Req.eval(e.req, has) end
+    local function strands(pth)
+      for _, e in ipairs(pth) do
+        local back = false
+        for _, b in ipairs(adj[e.to] or {}) do if b.to == e.from and usableNow(b) then back = true end end
+        if not back and not forwardReach(adj, { e.to }, usableNow)[e.from] then return true end
+      end
+      return false
+    end
+    if strands(path) then
+      local goals2, skipped = {}, {}
+      for k, v in pairs(goals) do goals2[k] = v end
+      local cur, curReached = path, reached
+      for _ = 1, 12 do
+        if not strands(cur) then break end
+        goals2[curReached] = nil
+        skipped[#skipped + 1] = world.nodes[curReached] and world.nodes[curReached].map or "?"
+        if not next(goals2) then cur = nil break end
+        cur, curReached = search(world, adj, start, goals2, usableNow, opts)
+        if not cur then break end
+      end
+      if cur and not strands(cur) then
+        path, reached = cur, curReached
+        out_skipped = skipped
+      end
+    end
+  end
   local out = { target = label, scope = scope, layout = source, from = { map = map, x = px, y = py } }
+  if out_skipped and #out_skipped > 0 then
+    out.skipped_heal = out_skipped
+    out.note_heal = "nearer heal points skipped: the way to them takes a one-way step with no way back"
+  end
   if keyArea then
     out.key_area = { id = keyArea.id, map = keyArea.map, x = keyArea.x or json.null, y = keyArea.y or json.null,
       req = keyArea.req and Req.show(keyArea.req) or json.null,
@@ -762,10 +803,34 @@ function R.plan(target, opts)
       local respawnHere = false
       for _, n in ipairs(rnodes) do if here[n] then respawnHere = true end end
       if fromRespawn and not respawnHere then
-        out.hint = "blackout_only"
+        -- only when black_out can really lose a battle from here
+        local how = P.blackoutFeasible and P.blackoutFeasible() or nil
+        -- or wild Pokemon elsewhere in the pocket (black_out works on the map
+        -- you stand on: walk there first)
+        local wildMap
+        if not how then
+          for n in pairs(here) do
+            if world.wildNodes[n] and world.nodes[n] and world.nodes[n].map ~= map then
+              wildMap = world.nodes[n].map
+              break
+            end
+          end
+          if wildMap then how = "wild" end
+        end
         out.respawn = nr
-        out.note = ("no way from here with what you hold, but after a whiteout (respawn: %s) the route is %d hops. "
-          .. "Black out (black_out does it), or get what is missing"):format(tostring(nr.map), #fromRespawn)
+        if wildMap then out.blackout_map = wildMap end
+        if how then
+          out.hint = "blackout_only"
+          out.note = ("no way from here with what you hold, but after a whiteout (respawn: %s) the route is %d hops. "
+            .. "Black out (black_out does it, losing to a %s Pokemon%s), or get what is missing"):format(tostring(nr.map),
+            #fromRespawn, how == "wild" and "wild" or "trainer's",
+            wildMap and (" on " .. wildMap .. ": go there first, black_out works on the map you stand on") or "")
+        else
+          out.hint = "stuck"
+          out.note = ("no way from here with what you hold, and no wild Pokemon or unbeaten trainer you can reach to "
+            .. "black out against: this is a softlock; reload a checkpoint (after a whiteout the respawn %s would lead on)")
+            :format(tostring(nr.map))
+        end
       end
     end
     if relaxed then
@@ -940,6 +1005,13 @@ puzzleFor = function(r)
     known = ok and type(list) == "table" and #list > 0
   end
   local npc = r.blocked_by_npc
+  -- the walk's goal may be a person's cell (a key area's leader, Chuck at
+  -- (4,1)): aim the boulder solver at a free cell next to it instead
+  if r.goal then
+    local g = P.game()
+    local nx, ny = A.standableNear(g, r.goal.x, r.goal.y)
+    if nx ~= r.goal.x or ny ~= r.goal.y then r = setmetatable({ goal = { x = nx, y = ny } }, { __index = r }) end
+  end
   if (known or (npc and npc.sprite == "SPRITE_BOULDER")) and r.goal and not PUZZLE_MAPS[map] then
     return { id = map .. ":boulders", label = "Strength boulders on " .. map, map = map,
       how = ("solve_puzzle({x=%d, y=%d}) pushes the boulders aside (needs STRENGTH)"):format(r.goal.x, r.goal.y),
@@ -1051,8 +1123,26 @@ function R.travel(target, opts)
     if not plan.ok then
       return stop("no_route", { missing = plan.missing or json.null, plan_reason = plan.reason })
     end
+    -- a puzzle still to do further along (the Blackthorn boulders, needed
+    -- on 1F after the 2F holes): stop on its map, or before a one-way hop,
+    -- rather than walking into a pocket
+    local ahead
+    for _, st in ipairs(plan.steps or {}) do
+      if not ahead and st.manual then ahead = st.manual end
+      for _, n in ipairs(st.needs_before or {}) do if not ahead and n.manual then ahead = n.manual end end
+    end
+    for _, n in ipairs(plan.final_needs or {}) do if not ahead and n.manual then ahead = n.manual end end
+    local first = plan.steps and plan.steps[1]
+    if ahead and not opts.ignore_puzzles and (ahead.map == A.mapId(P.game()) or (first and first.cut_off)) then
+      return stop("manual_step", { manual = ahead, step = first and compact(first) or json.null,
+        note = "the route needs " .. tostring(ahead.label) .. " first: " .. tostring(ahead.how)
+          .. "; then call travel_to again" })
+    end
     for _, n in ipairs(plan.final_needs or {}) do
-      if not n.held then return stop("needs", { need = n, help = fieldMoveHelp(world0(), { n.need }) }) end
+      if not n.held and n.manual and not opts.ignore_puzzles then
+        return stop("manual_step", { manual = n.manual, need = n })
+      end
+      if not n.held and not n.manual then return stop("needs", { need = n, help = fieldMoveHelp(world0(), { n.need }) }) end
     end
     local step = plan.steps[1]
     if not step then
@@ -1071,9 +1161,9 @@ function R.travel(target, opts)
           .. "; then call travel_to again" })
     end
     for _, n in ipairs(step.needs_before or {}) do
-      if not n.held then return stop("needs", { need = n, step = compact(step), help = fieldMoveHelp(world0(), { n.need }) }) end
+      if not n.held and not n.manual then return stop("needs", { need = n, step = compact(step), help = fieldMoveHelp(world0(), { n.need }) }) end
     end
-    if not step.held then
+    if not step.held and not step.manual then
       return stop("needs", { need = { need = step.req }, step = compact(step), help = fieldMoveHelp(world0(), { step.req }) })
     end
     local before = A.mapId(P.game())
@@ -1198,7 +1288,7 @@ function R.trainersLeft(opts)
   local g = P.game()
   local map, px, py = A.mapId(g), A.pos(g)
   local start = startNodes(world, map, px, py)
-  local has = liveHas(world, opts.assume)
+  local has = liveHas(world, opts.assume, true)
   local adj = Logic.adjacency(world, layout)
   local dist, h = {}, {}
   for _, n in ipairs(start) do dist[n] = 0; heapPush(h, { 0, n }) end
@@ -1252,9 +1342,41 @@ function R.trainersLeft(opts)
     if os.clock() - t0 < 5 then
       ok, plan = pcall(R.plan, { map = t.map, x = t.x, y = t.y }, { assume = opts.assume, brief = true })
     end
+    -- a puzzle on the way (manual_step) blocks it too; and on this map the
+    -- walk itself must exist (talk_to: a free cell next to them, or across a
+    -- counter)
+    local manual
+    if ok and plan and plan.ok then
+      for _, st in ipairs(plan.steps or {}) do
+        if not manual and st.warn and tostring(st.warn):find("manual:") then manual = st.warn end
+      end
+      for _, n in ipairs(plan.final_needs or {}) do if not manual and n.manual then manual = n.manual.how end end
+    end
+    local walkable = true
+    if t.map == map then
+      walkable = false
+      local g2 = P.game()
+      for _, d in pairs(A.DELTA) do
+        local cx, cy = t.x + d[1], t.y + d[2]
+        if not walkable and A.planPath(g2, cx, cy, {}) then walkable = true end
+        -- across a counter (CheckFacingObject doubles the reach)
+        local map2 = A.map(g2)
+        if not walkable and map2 and A.isCounter(map2, cx, cy) and A.planPath(g2, cx + d[1], cy + d[2], {}) then
+          walkable = true
+        end
+      end
+      if math.abs(px - t.x) + math.abs(py - t.y) == 1 then walkable = true end
+    end
     if ok and plan and plan.ok == false then
       t.missing = plan.missing or json.null
       t.reason = plan.reason
+      blocked[#blocked + 1] = t
+    elseif manual then
+      t.reason, t.manual = "manual_step", manual
+      blocked[#blocked + 1] = t
+    elseif not walkable then
+      t.reason = "no_path"
+      t.note = "on this map, but no cell next to them can be walked to from here"
       blocked[#blocked + 1] = t
     else
       if plan and plan.hops then t.hops = plan.hops end

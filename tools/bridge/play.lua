@@ -284,8 +284,9 @@ function P.npcOnWay(gx, gy)
     for k = 1, 2 do
       local info = A.npcInfo(g, x + d[1] * k, y + d[2] * k)
       if info then
+        local sx, sy = A.standableNear(g, gx, gy)
         info.hint = info.sprite == "SPRITE_BOULDER"
-          and ("solve_puzzle({x=%d,y=%d})"):format(gx, gy) or "talk_to"
+          and ("solve_puzzle({x=%d,y=%d})"):format(sx, sy) or "talk_to"
         return info
       end
       if k == 1 and not A.npcAt(g, x + d[1], y + d[2]) then break end
@@ -404,6 +405,7 @@ function P.advanceDialogue(opts)
   local start, presses, pages, lastPage = frame(), 0, {}, nil
   local answered = {}
   local sig, still = nil, 0
+  local inCall = A.phoneCall(game()) ~= nil
   local function result(reason)
     P.releaseA()
     local r = P.brief()
@@ -420,6 +422,7 @@ function P.advanceDialogue(opts)
       if page ~= lastPage and page ~= "" then
         pages[#pages + 1] = page
         lastPage = page
+        if page:find("^RING!") then inCall = true end
       end
     end
     if A.battleState(g) or A.battleStarting(g) then return result("battle") end
@@ -436,6 +439,9 @@ function P.advanceDialogue(opts)
         -- safe defaults: no nickname (an Egg hatching mid-grind asks), no
         -- phone number
         if q:find("nickname") or q:find("number") or q:find("phone") or q:find("register") then ans = "no" end
+        -- any question inside a phone call (Mom's "save some money?") gets
+        -- no: a call never needs a yes to end
+        if ans == nil and (A.phoneCall(g) or inCall) then ans = "no" end
       end
       if ans == nil then return result("choice") end
       local row = ans == "yes" and 1 or ans == "no" and 2 or tonumber(ans)
@@ -484,6 +490,7 @@ function P.advanceDialogue(opts)
       presses = presses + 1
       wait(4)
     elseif top ~= nil and not d and (A.isCallerBox(top) or A.screenName(top) == "src.ui.gen2.EggHatchAnim") then
+      if A.isCallerBox(top) then inCall = true end
       -- a phone call's caller box between pages, an Egg's hatch animation:
       -- no input, wait
       wait(2)
@@ -767,13 +774,19 @@ local function toMenu(opts)
 end
 
 local moveIndex
-function moveIndex(st, want)
+-- noFallback: a named move with no PP left rejects with move_unavailable
+-- instead of switching to another move (fight repeat: a player trying to
+-- lose, or to use one move, must not get a different one)
+function moveIndex(st, want, noFallback)
   local moves = A.battleMoves(st)
   if want == nil then
-    -- default: the move with PP left that hits hardest on this enemy: power
-    -- x the type matchup the battle itself uses (Damage.typeMultiplier over
-    -- Battle:matchupsAgainst, x10 = neutral) x STAB
-    local g, best, bestScore = game(), nil, -1
+    -- default: the move with PP that should do the most damage to this enemy:
+    -- average power (Magnitude, Present, Return, multi-hits) x the battle's
+    -- own type matchup (Damage.typeMultiplier over Battle:matchupsAgainst,
+    -- x10 = neutral) x STAB x accuracy. Never a move it is immune to, a
+    -- Disabled one, Selfdestruct/Explosion, an OHKO move, or Dream Eater on
+    -- a target that is awake.
+    local g, best, bestScore = game(), nil, 0
     local b = st and st.battle
     local okD, Damage = pcall(require, "src.battle.gen2.Damage")
     if not okD then Damage = nil end
@@ -782,23 +795,50 @@ function moveIndex(st, want)
     local myTypes = me and b.battlerTypes and b:battlerTypes(me) or (me and me.types) or {}
     local rows = b and b.matchupsAgainst and b:matchupsAgainst(enemy)
       or (g.data and g.data.type_chart and g.data.type_chart.matchups)
+    local vol = me and b.volatile and b:volatile(me) or {}
+    local SKIP = { EFFECT_SELFDESTRUCT = true, EFFECT_OHKO = true }
+    local fallback
     for i, mv in ipairs(moves) do
       local def = g.data and g.data.moves and g.data.moves[mv.id]
-      local power = def and def.power or 0
-      local score = power
-      if power > 0 and def and def.type then
-        local mult = Damage and rows and Damage.typeMultiplier(def.type, enemyTypes, rows) or 10
-        score = power * mult / 10
-        for _, t in ipairs(myTypes) do if t == def.type then score = score * 1.5 break end end
+      local usable = (mv.pp or 0) > 0 and vol.disabled ~= mv.id
+      if usable and def then
+        local e = def.effect or ""
+        local power = def.power or 0
+        if e == "EFFECT_MAGNITUDE" then power = 71            -- 10..150, Gen 2 odds
+        elseif e == "EFFECT_PRESENT" then power = 52          -- 40/80/120, or a heal
+        elseif e == "EFFECT_RETURN" then power = math.floor((me and me.happiness or 70) * 10 / 25)
+        elseif e == "EFFECT_FRUSTRATION" then power = math.floor((255 - (me and me.happiness or 70)) * 10 / 25)
+        elseif e == "EFFECT_HIDDEN_POWER" then power = 70
+        elseif e == "EFFECT_MULTI_HIT" then power = power * 3  -- 2-5 hits
+        elseif e == "EFFECT_DOUBLE_HIT" or e == "EFFECT_TWINEEDLE" then power = power * 2
+        elseif e == "EFFECT_TRIPLE_KICK" then power = power * 6
+        end
+        if SKIP[e] then power = 0 end
+        if e == "EFFECT_DREAM_EATER" and not (enemy and enemy.status == "sleep") then power = 0 end
+        if e == "EFFECT_SNORE" and not (me and me.status == "sleep") then power = 0 end
+        local score = 0
+        if power > 0 and def.type then
+          local mult = Damage and rows and Damage.typeMultiplier(def.type, enemyTypes, rows) or 10
+          score = power * mult / 10
+          for _, t in ipairs(myTypes) do if t == def.type then score = score * 1.5 break end end
+          local acc = def.accuracy
+          if acc == nil and def.accuracyRaw then acc = def.accuracyRaw * 100 / 255 end
+          if e ~= "EFFECT_ALWAYS_HIT" and acc and acc > 0 then score = score * math.min(acc, 100) / 100 end
+        end
+        if score > bestScore then best, bestScore = i, score end
+        -- nothing damaging works: a harmless move rather than a self-KO
+        if not fallback and not SKIP[e] then fallback = i end
       end
-      if (mv.pp or 0) > 0 and score > bestScore then best, bestScore = i, score end
     end
-    return best or 1
+    return best or fallback or 1
   end
   local n = tonumber(want)
   if n then
     if not moves[n] then reject("bad_request", "no move in slot " .. n) end
-    if (moves[n].pp or 0) <= 0 then return moveIndex(st, nil), "no PP left for " .. tostring(moves[n].id) end
+    if (moves[n].pp or 0) <= 0 then
+      if noFallback then reject("move_unavailable", "no PP left for " .. tostring(moves[n].id)) end
+      return moveIndex(st, nil), "no PP left for " .. tostring(moves[n].id)
+    end
     return n
   end
   local key = tostring(want):upper():gsub("[^%w]", "")
@@ -806,7 +846,10 @@ function moveIndex(st, want)
     local id = tostring(mv.id):upper():gsub("[^%w]", "")
     local name = tostring(A.moveName(game(), mv.id)):upper():gsub("[^%w]", "")
     if key == id or key == name then
-      if (mv.pp or 0) <= 0 then return moveIndex(st, nil), "no PP left for " .. tostring(mv.id) end
+      if (mv.pp or 0) <= 0 then
+        if noFallback then reject("move_unavailable", "no PP left for " .. tostring(mv.id)) end
+        return moveIndex(st, nil), "no PP left for " .. tostring(mv.id)
+      end
       return i
     end
   end
@@ -877,7 +920,7 @@ end
 
 local function fightOnce(req)
   return act(req, function(st)
-    local i, fallback = moveIndex(st, req.move)
+    local i, fallback = moveIndex(st, req.move, req.no_fallback == true)
     local anyPp = false
     for _, mv in ipairs(A.battleMoves(st)) do if (mv.pp or 0) > 0 then anyPp = true end end
     if not anyPp then
@@ -926,7 +969,21 @@ function C.fight(req)
     local slotBefore = before ~= json.null and before.enemy_slot or nil
     local stBefore = A.battleState(game())
     local monBeforeRef = stBefore and stBefore.battle and stBefore.battle.enemy
-    local r = fightOnce(req)
+    -- the until guard is checked BEFORE acting too: already under the line
+    -- (or already statused) means stop now, not after one more move
+    if before ~= json.null and before.player then
+      local me0 = before.player
+      if guard.kind == "hp" then
+        local limit = guard.pct and (guard.n / 100) * (me0.max_hp or 0) or guard.n
+        if (me0.hp or 0) < limit then stoppedBy = "hp_below" break end
+      elseif guard.kind == "status" and me0.status ~= json.null and me0.status ~= nil then
+        stoppedBy = "status" break
+      end
+    end
+    local req1 = {}
+    for k, v in pairs(req) do req1[k] = v end
+    req1.no_fallback = req.move ~= nil
+    local r = fightOnce(req1)
     last = r
     for _, line in ipairs(r.text or {}) do text[#text + 1] = line end
     local b = r.battle ~= json.null and r.battle or nil
@@ -965,6 +1022,8 @@ function C.fight(req)
   if not last then
     local r = P.brief()
     r.stopped_by, r.turns = stoppedBy, turns
+    r.battle = A.battle(game())
+    r.acted = false
     return r
   end
   last.turns = turns
@@ -1051,8 +1110,37 @@ end
 -- left open. Returns reason ("done", or "choice" with the question when
 -- nothing answers it) and the pages read.
 function P.playThroughLevelUps(learn)
+  -- learn: nil / "no" (keep the four moves at every prompt), a slot 1-4 (the
+  -- FIRST prompt only), a list of answers used in order (slot or "no"), or a
+  -- table { MOVE = slot | "no" } keyed by the move being learned. When a
+  -- list or table has no answer for a prompt, it stops there (choice).
+  local list, byMove
+  if type(learn) == "number" then list = { learn }
+  elseif type(learn) == "table" and (learn[1] ~= nil or learn.__list) then list = learn  -- consumed in place
+  elseif type(learn) == "table" then
+    byMove = {}
+    for k, v in pairs(learn) do byMove[tostring(k):upper():gsub("[^%w]", "")] = v end
+  end
+  local given = list ~= nil or byMove ~= nil
+  local learning, forgetSlot
   local pages = {}
-  local function add(list) for _, p in ipairs(list or {}) do pages[#pages + 1] = p end end
+  local function add(lst)
+    for _, p in ipairs(lst or {}) do
+      pages[#pages + 1] = p
+      local m = tostring(p):match("trying to learn (.-)%.$") or tostring(p):match("trying to learn (.+)")
+      if m then learning = m end
+    end
+  end
+  local function answerFor()
+    if byMove then
+      local key = tostring(learning or ""):upper():gsub("[^%w]", "")
+      local v = byMove[key]
+      if v == nil then return nil end
+      return v
+    end
+    if list then return table.remove(list, 1) end
+    return "no"
+  end
   local start = frame()
   while frame() - start < 6000 do
     if P.timeUp() then return "time_budget", pages end
@@ -1061,10 +1149,15 @@ function P.playThroughLevelUps(learn)
     local top = A.top(g)
     local name = A.screenName(top)
     local d = A.dialogue(g)
+    if d and d.page then
+      local m = tostring(d.page):match("trying to learn (.-)%.$")
+      if m then learning = m end
+    end
     if A.forgetList(g) then
-      local list = A.forgetList(g)
+      local fl = A.forgetList(g)
       wait(2)
-      if type(learn) == "number" and (list.list or {})[learn] then list:finish(learn) else list:finish(nil) end
+      if forgetSlot and (fl.list or {})[forgetSlot] then fl:finish(forgetSlot) else fl:finish(nil) end
+      forgetSlot = nil
       wait(6)
     elseif name == "src.ui.gen2.EvolutionAnim" then
       local ph = top.phase
@@ -1075,8 +1168,18 @@ function P.playThroughLevelUps(learn)
     elseif d and d.choice ~= json.null and d.choice and not d.choice.pending then
       local q = (d.page or table.concat(d.lines or {}, " ")):lower()
       local yes
-      if q:find("stop learning") then yes = type(learn) ~= "number"
-      elseif q:find("make room") or q:find("forget") or q:find("delete") then yes = type(learn) == "number"
+      if q:find("make room") or q:find("forget") or q:find("delete") then
+        local a = answerFor()
+        if a == nil then
+          pages[#pages + 1] = d.page
+          return "choice", pages, { learning = learning or json.null,
+            note = given and "no learn answer left for this move: answer it with advance_dialogue (or pass learn as a list / {MOVE: slot})" or nil }
+        end
+        local slot = tonumber(a)
+        yes = slot ~= nil
+        forgetSlot = slot
+      elseif q:find("stop learning") then
+        yes = forgetSlot == nil
       elseif q:find("nickname") then yes = false end
       if yes == nil then
         pages[#pages + 1] = d.page
@@ -1093,6 +1196,31 @@ function P.playThroughLevelUps(learn)
     end
   end
   return A.busy(game()) and "busy" or "done", pages
+end
+
+-- learn for a field level-up: "no" / nil, a slot 1-4, a list of those (one
+-- per prompt, in order), or {MOVE: slot | "no"}. A list is copied so a
+-- whole level_to_cap call consumes one spec; use_item may be handed the
+-- spec itself (learn_spec).
+function P.learnSpec(learn)
+  if learn == nil or learn == "no" then return nil end
+  if type(learn) == "table" then
+    if learn[1] ~= nil then
+      local out = { __list = true }
+      for i, v in ipairs(learn) do
+        if v ~= "no" and not (tonumber(v) and tonumber(v) >= 1 and tonumber(v) <= 4) then
+          reject("bad_request", "learn list entries are \"no\" or a move slot 1-4")
+        end
+        out[i] = tonumber(v) or "no"
+      end
+      return out
+    end
+    return learn
+  end
+  local n = tonumber(learn)
+  if not (n and n >= 1 and n <= 4) then reject("bad_request", "learn must be \"no\", a move slot 1-4, a list of those, or {MOVE: slot}") end
+  -- one slot answers the first prompt only
+  return { n, __list = true }
 end
 
 function C.use_item(req)
@@ -1189,13 +1317,15 @@ function C.use_item(req)
       wait(4)
     end
   end
-  local learnSlot = req.learn ~= nil and req.learn ~= "no" and tonumber(req.learn) or nil
-  local why2, more = P.playThroughLevelUps(learnSlot)
+  local why2, more, info2 = P.playThroughLevelUps(req.learn_spec or P.learnSpec(req.learn))
   for _, p in ipairs(more) do text[#text + 1] = p end
   P.settle(120, 6)
   local out = P.brief()
   out.item, out.used = item, before - A.inventoryCount(game(), item)
-  if why2 ~= "done" then out.stopped = why2 end
+  if why2 ~= "done" then
+    out.stopped = why2
+    for k, v in pairs(info2 or {}) do out[k] = v end
+  end
   out.text = text
   out.party = A.partyBrief(game())
   -- levels that moved (a Rare Candy, the mod's cap candy, which is a key
@@ -1243,11 +1373,9 @@ function C.level_to_cap(req)
     reject("no_item", "the bag has no level-cap candy" .. (item and (" (" .. item .. ")") or ""))
   end
   local uses, text = {}, {}
-  local stopped
-  local learnSlot = req.learn ~= nil and req.learn ~= "no" and tonumber(req.learn) or nil
-  if req.learn ~= nil and req.learn ~= "no" and not learnSlot then
-    reject("bad_request", "learn must be \"no\" or a move slot 1-4 to replace")
-  end
+  local stopped, stopInfo
+  -- one answer spec for the whole call: a list is consumed prompt by prompt
+  local learnSpec = P.learnSpec(req.learn)
   for _ = 1, 8 do
     local below
     for i, mon in ipairs(game().save.party or {}) do
@@ -1256,22 +1384,24 @@ function C.level_to_cap(req)
     if not below then break end
     -- an evolution or a learn prompt left over from the last use
     if A.busy(game()) then
-      local why, more = P.playThroughLevelUps(learnSlot)
+      local why, more, info = P.playThroughLevelUps(learnSpec)
       for _, t in ipairs(more) do text[#text + 1] = t end
-      if why ~= "done" then stopped = why break end
+      if why ~= "done" then stopped, stopInfo = why, info break end
     end
-    local r = C.use_item({ item = item, target = below, learn = req.learn })
+    local r = C.use_item({ item = item, target = below, learn_spec = learnSpec })
     for _, t in ipairs(r.text or {}) do text[#text + 1] = t end
     uses[#uses + 1] = { target = below, levels = r.levels or json.null }
-    if r.stopped then stopped = r.stopped break end
+    if r.stopped then stopped, stopInfo = r.stopped, { learning = r.learning, note = r.note } break end
     if not r.levels then break end
   end
   local out = P.brief()
   out.item, out.uses, out.text, out.level_cap = item, uses, text, cap
   if stopped then
     out.stopped = stopped
+    if stopInfo then out.learning = stopInfo.learning end
     if stopped == "choice" then
-      out.note = "a question it has no answer for is up: answer it with advance_dialogue, then call level_to_cap again"
+      out.note = (stopInfo and stopInfo.note) or
+        "a question it has no answer for is up: answer it with advance_dialogue, then call level_to_cap again"
     end
   end
   local left = {}
@@ -1484,6 +1614,36 @@ end
 -- Buy `count` of `item` from the clerk on this map (opens the mart if it is
 -- not open yet). Drives src/ui/gen2/MartMenu.lua: top menu BUY, the row, the
 -- quantity, YES on the price, then out.
+-- buy with no clerk named, on a map with several (Goldenrod Dept Store
+-- 2F): try each clerk, nearest first, until one sells the item.
+local baseBuy
+local function buyAnyClerk(req)
+  local g = game()
+  if A.mart(g) or (req.x ~= nil and req.y ~= nil) then return baseBuy(req) end
+  local clerks = {}
+  for _, npc in ipairs((g.world and g.world.npcs) or {}) do
+    local sp = npc.def and npc.def.sprite
+    if (sp == "SPRITE_CLERK" or sp == "SPRITE_PHARMACIST") and not npc.hidden then clerks[#clerks + 1] = npc end
+  end
+  if #clerks <= 1 then return baseBuy(req) end
+  local px, py = A.pos(g)
+  table.sort(clerks, function(a, b)
+    return math.abs(a.cellX - px) + math.abs(a.cellY - py) < math.abs(b.cellX - px) + math.abs(b.cellY - py)
+  end)
+  local tried, last = {}, nil
+  for _, c in ipairs(clerks) do
+    local r2 = {}
+    for k, v in pairs(req) do r2[k] = v end
+    r2.x, r2.y = c.cellX, c.cellY
+    last = baseBuy(r2)
+    tried[#tried + 1] = { x = c.cellX, y = c.cellY, problem = last.problem or json.null }
+    if not (last.problem and tostring(last.problem):find("does not sell")) then break end
+    P.settle(120, 8)
+  end
+  last.clerks_tried = tried
+  return last
+end
+
 function C.buy(req)
   P.needReady()
   local item = type(req.item) == "string" and req.item:upper():gsub("[^%w_]", "_") or nil
@@ -1612,6 +1772,9 @@ local function routeTarget(req)
   if type(req.key_area) == "string" then return { key_area = req.key_area } end
   reject("bad_request", "give map (a map id like AZALEA_TOWN) or key_area (a logic key area id like BUGSY)")
 end
+
+baseBuy = C.buy
+C.buy = buyAnyClerk
 
 -- The mod's "!" markers on this map (exports.markers holds the current
 -- map's only), nearest first by walking steps; kind filters.
@@ -1997,6 +2160,34 @@ end
 -- wild battle, never attack (a harmless status move, else switch to another
 -- healthy Pokemon) until the whole party has fainted. The whiteout warps to
 -- the next respawn (state.respawn). A long job: call again on time_budget.
+-- An unbeaten trainer on this map you can walk up to (a free cell next to
+-- them), or nil.
+local function reachableTrainer()
+  local g = game()
+  for _, t in ipairs((A.trainers(g))) do
+    if not t.beaten then
+      for _, d in pairs(A.DELTA) do
+        local cx, cy = t.x + d[1], t.y + d[2]
+        if A.planPath(g, cx, cy, {}) then return t end
+      end
+      -- or step into its sight and let it come
+      for _, c in ipairs(t.sight_cells or {}) do
+        if A.planPath(g, c[1], c[2], {}) then return t end
+      end
+    end
+  end
+  return nil
+end
+
+-- Can black_out lose a battle from here: reachable wild encounter cells, or
+-- an unbeaten trainer you can walk up to. Returns how ("wild" / "trainer")
+-- or nil.
+function P.blackoutFeasible()
+  if grindPair() then return "wild" end
+  if reachableTrainer() then return "trainer" end
+  return nil
+end
+
 function C.black_out(req)
   P.needReady()
   local before = A.nextRespawn(game())
@@ -2009,8 +2200,9 @@ function C.black_out(req)
     return r
   end
   local a, b = grindPair()
-  if not a and not A.battleState(game()) then
-    return done("no_wild_here", { note = "no wild encounter cells you can walk to on this map: walk somewhere with grass, a cave floor or water first" })
+  local foe = not a and reachableTrainer() or nil
+  if not a and not foe and not A.battleState(game()) then
+    return done("no_way_to_lose", { note = "no wild encounter cells and no unbeaten trainer you can walk to on this map: walk somewhere with grass, a cave floor, water or a trainer, or reload a checkpoint" })
   end
   local toggle = false
   local map0 = A.mapId(game())
@@ -2032,18 +2224,24 @@ function C.black_out(req)
       if A.busy(g) then
         local d = P.advanceDialogue({ max_presses = 20 })
         if d.reason == "choice" or d.reason == "screen" then return done(d.reason, { dialogue = d.pages }) end
+      elseif foe then
+        -- no wild Pokemon here: lose to the trainer instead
+        local t = reachableTrainer()
+        if not t then return done("no_way_to_lose") end
+        P.talkTo(t.x, t.y, { max_presses = 30 })
+        P.awaitBattle(180)
+        if not (A.battleState(game()) or A.battleStarting(game())) then
+          return done("trainer_would_not_battle", { trainer = t.name })
+        end
       else
         toggle = not toggle
         local goal = toggle and a or b
-        if not goal then return done("no_wild_here") end
+        if not goal then return done("no_way_to_lose") end
         P.walkTo(goal.x, goal.y, { max_frames = 600, hp_guard = 0 })
       end
     else
       P.awaitBattle()
       local st = A.battleState(game())
-      if st and not (st.battle and st.battle.wild) then
-        return done("trainer_battle", { note = "a trainer battle: black_out only loses to wild Pokemon; fight this one yourself" })
-      end
       battles = battles + 1
       for _ = 1, 200 do
         if P.timeUp() then return done("time_budget") end

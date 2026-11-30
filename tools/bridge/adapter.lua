@@ -674,6 +674,13 @@ function A.checkpointLoad(g, name)
   save.bridgeBoulders = nil
   if Save.migrate then Save.migrate(save) end
   if Save.normalize then Save.normalize(save) end
+  -- Engine leak stopgap: changeblocks (the switch room's shutters, opened
+  -- boulders' bridges) and object spawns made in this session survive
+  -- CONTINUE into a different save. Put the map data back first.
+  if g.world then
+    if g.world.restoreBlocks then pcall(g.world.restoreBlocks, g.world) end
+    if g.world.restoreObjectSpawns then pcall(g.world.restoreObjectSpawns, g.world) end
+  end
   local started, err = pcall(g.continueGame, g, save)
   if not started then return false, tostring(err) end
   A.pendingBoulders = boulders
@@ -1016,6 +1023,18 @@ function A.debugMap(g)
     rows[#rows + 1] = table.concat(row)
   end
   return { map = map.id, rows = rows, other = other }
+end
+
+-- (x, y) when a player can stand there, else the first free floor cell
+-- next to it (below, left, right, above): a person's or a sign's cell is
+-- never a walk target for a solver.
+function A.standableNear(g, x, y)
+  if A.floor(g, x, y) and not A.npcAt(g, x, y) then return x, y end
+  for _, d in ipairs({ { 0, 1 }, { -1, 0 }, { 1, 0 }, { 0, -1 } }) do
+    local nx, ny = x + d[1], y + d[2]
+    if A.floor(g, nx, ny) and not A.npcAt(g, nx, ny) then return nx, ny end
+  end
+  return x, y
 end
 
 -- Plain floor a boulder or the player can be on (no warp tile, no person).

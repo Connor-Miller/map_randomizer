@@ -65,6 +65,7 @@ function answer(req: Req): Record<string, unknown> {
     case "level_to_cap":
     case "debug_exports":
     case "black_out":
+    case "debug_rng":
       return { ok: true, result: { echo: req.cmd } };
     default:
       return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
@@ -389,5 +390,26 @@ test("MCP round 8: black_out, level_to_cap learn, trainers_left limit, shift, us
   assert.ok(desc("heal").includes("NEXT whiteout"));
   assert.ok(desc("solve_puzzle").includes("emergency switch"));
   assert.ok(desc("fight").includes("switch_offer"));
+  await client.close();
+});
+
+test("MCP round 9: level_to_cap learn lists and maps, debug_rng, descriptions", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "level_to_cap", arguments: { learn: [2, "no"] } });
+  assert.deepEqual(seen.at(-1)!.learn, [2, "no"]);
+  await client.callTool({ name: "level_to_cap", arguments: { learn: { FORESIGHT: "no", SYNTHESIS: 2 } } });
+  assert.deepEqual(seen.at(-1)!.learn, { FORESIGHT: "no", SYNTHESIS: 2 });
+  const bad = await client.callTool({ name: "level_to_cap", arguments: { learn: [9] } });
+  assert.ok(bad.isError);
+  await client.callTool({ name: "debug_rng", arguments: { n: 5000, move: "STOMP" } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.n, seen.at(-1)!.move], ["debug_rng", 5000, "STOMP"]);
+  const { tools } = await client.listTools();
+  const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
+  assert.ok(desc("route_to").includes("hint stuck"));
+  assert.ok(desc("black_out").includes("no_way_to_lose"));
+  assert.ok(desc("buy").includes("clerks_tried"));
+  assert.ok(desc("fight").includes("checked before each move"));
+  const move = JSON.stringify((tools.find((t) => t.name === "fight")!.inputSchema as { properties: Record<string, unknown> }).properties.move);
+  assert.ok(move.includes("Selfdestruct") && move.includes("immune"));
   await client.close();
 });
