@@ -78,6 +78,12 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- The logic reads a pristine copy of the map blocks taken at mods.loaded.
+  The engine's changeblock edits the shared map tables, and a CONTINUE,
+  checkpoint load or QUIT in the same session drops the undo log, so a
+  layout built later in a session could see opened shutters or walls (with
+  the Underground shutters open, seed 12345 pairs about 700 doors
+  differently).
 - Wise Trio's room: walking out east needs the Clear Bell. The (7,4) coord
   event pushes you back until Koji, and a sage stands on (7,5). Arriving on
   (7,4) through the door still lets you step straight out (obstacles take

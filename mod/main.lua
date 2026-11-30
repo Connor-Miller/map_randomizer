@@ -171,7 +171,27 @@ return function(mod)
       return false
     end
     data = type(data) == "table" and data or {}
-    state.data = { maps = maps, tilesets = tilesets, pokemon = data.pokemon, encounters = data.gen2Encounters,
+    -- The engine's changeblock writes into these same map tables
+    -- (World:replaceBlock edits def.blocks in place, and only the World that
+    -- made the edit can undo it), so a block changed in one World survives
+    -- CONTINUE, a checkpoint load or QUIT in the same session. The logic must
+    -- see the cart's own blocks: keep a copy of every map's blocks as they
+    -- were when the mod first got them (mods.loaded, before any map loads).
+    -- Warp, object and script rows stay shared, so warp identity still works.
+    local pristine = {}
+    for id, def in pairs(maps) do
+      if type(def) == "table" and type(def.blocks) == "table" then
+        local copy = {}
+        for k, v in pairs(def) do copy[k] = v end
+        local blocks = {}
+        for i, b in ipairs(def.blocks) do blocks[i] = b end
+        copy.blocks = blocks
+        pristine[id] = copy
+      else
+        pristine[id] = def
+      end
+    end
+    state.data = { maps = pristine, tilesets = tilesets, pokemon = data.pokemon, encounters = data.gen2Encounters,
       moves = data.moves }
     exports.dataSource = source
     return true

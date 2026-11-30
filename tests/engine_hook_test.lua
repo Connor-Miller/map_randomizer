@@ -70,7 +70,24 @@ check(exports and exports.dataSource == "mods.loaded", "the world was built from
 loader.modOptions.map_randomizer = { seed = SEED }
 local function warped(m, x, y) return m, x, y end
 local first = maps.ROUTE_30.warps[1]
+-- The engine's changeblock edits these very map tables, and a CONTINUE or a
+-- checkpoint load in the same session builds a new World that cannot undo
+-- the old one's edits. Open the Underground shutters the way a solved switch
+-- puzzle leaves them before the mod builds its layout: the logic must still
+-- read the cart's own blocks (with the shutters open, seed 12345 pairs about
+-- 700 doors differently).
+local catalogForTest = dofile(REPO .. "/mod/logic/catalog.lua")
+local savedBlocks = {}
+for _, p in ipairs(catalogForTest.patches) do
+  if p.id:find("^ug_shutter") then
+    local def = maps[p.map]
+    local i = math.floor(p.y / 2) * def.width + math.floor(p.x / 2) + 1
+    if savedBlocks[i] == nil then savedBlocks[i] = def.blocks[i] end
+    def.blocks[i] = p.block
+  end
+end
 Runtime.call("warp.destination", warped, first.destMap, 0, 0, { warp = first, maps = maps, data = data })
+for i, b in pairs(savedBlocks) do maps.GOLDENROD_UNDERGROUND_SWITCH_ROOM_ENTRANCES.blocks[i] = b end
 check(exports and exports.status == "ready", "exports.status is ready after mods.loaded (" .. tostring(exports and exports.status) .. ")")
 check(exports and exports.inputSeed == SEED, "exports.inputSeed is the option seed")
 check(exports and exports.scope == "full", "exports.scope is full by default")
