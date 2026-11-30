@@ -153,3 +153,39 @@ layout the current logic produces: johto seed 4242 now derives 2014472934
       - "already cut off" in PLAYERS_HOUSE_1F before the starter;
       - a toll `warn` on the Route 43 gate going north when none was charged.
    10. **`fight({shift:true})` at a `switch_offer`** returns `acted:false`, so `shift:false` is needed to decline. `level_to_cap` text repeats the "Delete an older move" lines.
+
+## Second restart, segment 2 (frozen at bc93a47)
+
+1. **Result: 13/13, Champion Lance beaten, about 260 calls.** Resumed from `j4242s-22-hivebadge` (`layout_source: "save"`, 6/13).
+   - **Slowpoke Well:** 4 Rockets, then Kurt's scene.
+   - **Pryce** (`-23-mahogany-gym`, `-24-glacierbadge`): Feraligatr's Strength and Surf.
+   - **One deliberate blackout:** the 7th badge turns on TAKEOVER and sealed the Mahogany Gym pocket (bug 2).
+   - **Jasmine's errand:** lighthouse talk, then HM Waterfall (Ice Path 1F). Feraligatr can't learn Waterfall in Gen 2, so I caught a Poliwhirl on Route 30. Then the SecretPotion, then Amphy.
+   - **Jasmine** (`-25-olivine-gym`, `-26-mineralbadge`): Surf, first try.
+   - **League** (`-27-league-start`): Will (reloaded once mid-battle after bad switches into Psychic; won on the replay with Bite only, `-28`), Koga (`-29`), Bruno (`-30`), Karen (`-31`), Lance (`-32-champion`, the Hall of Fame save).
+2. **Party at the end:** all at L50 (the cap).
+   - Feraligatr: Bite, Surf, Strength, Icy Wind.
+   - Graveler: Dynamicpunch, Earthquake, Rock Throw, Magnitude.
+   - Jumpluff: Sleep Powder, Synthesis, Mega Drain, Tackle.
+   - Poliwhirl: Hypnosis, Surf, Doubleslap, Waterfall.
+
+   **Resume from `j4242s-32-champion`** (loads post-game at New Bark). Game stopped gracefully; no `love` process left.
+3. **Calls ≈ 260:** battle ~101, travel ~52 (travel_to 25, route_to 20, walk_to 7), dialogue ~36 (advance 17, talk_to 11, press 8), services 24 (level_to_cap 7, use_item 6, teach 4, buy 3, heal 2, black_out 2), league_next 5, puzzles 2, checkpoints 12, state/progress/screenshots 6, launch/stop 2, shell 18 (spoiler, logic grep, ~/re/pokecrystal map and encounter data).
+4. **Observations**
+   - **Level cap:** 35→40 (Pryce)→42 (Jasmine)→44 (Will)→46 (Koga)→47 (Bruno)→50 (Karen). League levels: Will 40–42, Koga 40–44, Bruno 42–46, Karen 42–47, Lance 44–50. At the cap every league fight was close. Crits decided several, and Psychic or Cross Chop one-shot the off-types. Six Hyper Potions carried it. With 4 Pokémon, PP ran thin by Lance (Feraligatr: Surf, Bite and Strength all at 4).
+   - **Super Candy:**
+     - Caught Poliwhirl went L27→40 in one call (it evolved nothing).
+     - `{MOVE: slot}` doesn't answer an unnamed prompt (Earthquake, Mega Drain). Those stop with `choice`, and `advance_dialogue({answers:["yes",2]})` leaves the MoveDeleter open, so you need `press(down,a)`.
+     - **Used on a fainted Pokémon, it revives it** with the level-up HP (0→2..16), the Gen 2 Rare Candy quirk. Between league rooms it replaced every Revive. Worth deciding whether that's intended.
+5. **Bugs and friction, ranked**
+   1. **`travel_to({key_area:"SECRETPOTION", on_encounter:"run"})` through TOHJO_FALLS** never climbs a waterfall. It paced for 2,801 steps, ran from ~95 wild encounters, and returned `timeout` at (11,11). Fix by hand: stand at the foot, `press(up)`, `press(a)`, `advance_dialogue(["yes"])`. The reverse trip (climb at 20,10) worked the same way.
+   2. **Beating Pryce strands you:** 7 badges = TAKEOVER, which closes Goldenrod, the only exit from the Mahogany Gym pocket.
+      - `route_to({key_area:"PRYCE"})` warned nothing.
+      - Afterwards, `black_out()` in MAHOGANY_GYM → `no_way_to_lose`: the gym trainers sit on ice its walker can't reach.
+      - `route_to`'s `blackout_map` named WHIRL_ISLAND_SW, which is unreachable. SLOWPOKE_WELL_B1F, 2 hops back, worked.
+      - Cost one blackout and half the money.
+   3. **`travel_to({key_area:"PRYCE"})` in MAHOGANY_GYM** returns `no_path` at once: an ice map with an NPC goal. `walk_to({x:5,y:4})` slid there fine.
+   4. **`switch({slot:4})` while Wrapped** returns `stopped: timeout` with the PartyMenu stuck on "can't be recalled"; `press(a,b,b)` cleared it. `on_encounter:"run"` against a Wrap user spends 5 "Can't escape!" turns taking damage.
+   5. **WATERFALL** is held as soon as the HM is (sphere 1), but no Feraligatr line can learn it. `route_to`'s `help` says so correctly but gives no hint where to get a learner. I used ~/re/pokecrystal's water tables.
+   6. **Unexplained PP refill** between SLOWPOKE_WELL_B1F (Surf 14, Strength 10 before 11 Surfs) and Pryce (Surf 12, Strength 15). Possibly Kurt's scene. Unverified.
+   7. **Known frictions held:** the Indigo teleport is at (1,9). The heal plan from the lighthouse was clean. I never entered Ice Path B1F.
