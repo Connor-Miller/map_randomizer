@@ -182,7 +182,10 @@ export function createServer(session = new Session()): McpServer {
       "on this map ({x, y, kind, label}; [] when it publishes none). respawn: where your next whiteout lands ({map, x, y, source}). " +
       "hm_free: the save's FIELD MOVES option (true: an HM field move needs only the HM and its badge, no party learner; " +
       "walks and plans use it). layout_warning: the mod's warning when a stored layout fails today's logic. " +
-      "screen.submenu: the party list's per-Pokemon rows (hm_free adds HM rows).",
+      "screen.submenu: the party list's per-Pokemon rows ({rows: ids, labels: what shows}; hm_free adds HM rows, or one " +
+      "FIELD MOVE row, id MAP_RANDOMIZER_FIELD_MOVE, that opens the HM list). dead_end: the mod's dead-end hint ({stuck, " +
+      "respawn, reason, warning: a gym whose win starts the takeover}). door_log: {found, total} doors this save has used " +
+      "(door_log lists them). return_item: the mod's RETURN WING id (return_home uses it).",
     inputSchema: {
       flags: z.array(z.string()).optional()
         .describe("Event/engine flag names to read, e.g. EVENT_GOT_A_POKEMON_FROM_ELM. A trailing * matches a prefix (EVENT_GOT_*)."),
@@ -483,7 +486,9 @@ export function createServer(session = new Session()): McpServer {
       "after_win (and a warn) when winning a key area changes the world so you can't get back (Pryce's 7th badge starts " +
       "the takeover). " +
       "hint blackout_only (with respawn) when a whiteout would put you on a working route and black_out can lose a battle " +
-      "here, or hint stuck when there is nothing here to lose to (a softlock: reload a checkpoint). A puzzle the route " +
+      "here, or hint stuck when there is nothing here to lose to (a softlock: reload a checkpoint); hint return_home " +
+      "first when the RETURN WING is in the bag and would take you to the same safe Center (blackout_alternative says " +
+      "what the hint would be without it). A puzzle the route " +
       "still needs (Blackthorn's boulders) is never shown as held.",
     inputSchema: {
       ...routeTarget,
@@ -601,6 +606,22 @@ export function createServer(session = new Session()): McpServer {
     description: "Names of the saved checkpoints for this save identity.",
     inputSchema: {},
   }, () => guard(async () => ok(await session.request("checkpoints", {}, 10_000))));
+
+  server.registerTool("return_home", {
+    title: "Return Wing: back to the safe Center",
+    description:
+      "Use the mod's RETURN WING (a key item, get_state.return_item): it Teleports you to the mod's safe respawn Center " +
+      "(get_state.respawn), indoors too, with no heal and no money lost. Prefer it to black_out to leave a pocket " +
+      "(route_to says hint return_home when it would help). It refuses, with its own text (reason refused, text), before " +
+      "a safe Center exists or when you are already there. Returns ok, map, from_map, text.",
+    inputSchema: {},
+  }, () => guard(async () => ok(await session.request("return_home", {}, 120_000))));
+
+  server.registerTool("door_log", {
+    title: "Doors used so far",
+    description: "The mod's door log (GOALS > DOORS): every door this save has used, paired with where it leads in the randomized layout ({from, to, from_map, to_map}), plus found and total. map filters to doors from or to that map.",
+    inputSchema: { map: z.string().optional() },
+  }, (args) => guard(async () => ok(await session.request("door_log", args, 30_000))));
 
   server.registerTool("level_to_cap", {
     title: "Level the party to the cap",

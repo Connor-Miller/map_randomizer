@@ -1394,8 +1394,15 @@ function C.use_item(req)
       return out
     end
   end
+  local mapBefore = A.mapId(g)
   local ok, why = A.fieldUseItem(g, item)
   if not ok then reject("item_refused", why or "the item cannot be used here") end
+  -- an effect that queues its script or text (the RETURN WING's teleport,
+  -- a refusal line) starts a few frames later: wait for it to begin
+  for _ = 1, 45 do
+    if A.busy(game()) or A.partyMenu(game()) or A.mapId(game()) ~= mapBefore then break end
+    wait(1)
+  end
   for _ = 1, 30 do
     if A.partyMenu(game()) or not A.busy(game()) then break end
     wait(1)
@@ -1438,13 +1445,50 @@ function C.use_item(req)
     end
   end
   if #changed > 0 then out.levels = changed end
-  if out.used == 0 and #text == 0 and #changed == 0 then
+  -- a key item that moves you (the mod's RETURN WING teleports to the safe
+  -- respawn Center): let the warp land, and count the move as the effect
+  for _ = 1, 600 do
+    local g2 = game()
+    if A.mapId(g2) ~= mapBefore and not A.mapLoading(g2) and not A.busy(g2) then break end
+    if A.mapId(g2) == mapBefore and not A.busy(g2) and not A.moving(g2) then break end
+    wait(1)
+  end
+  P.settle(200, 10)
+  if A.mapId(game()) ~= mapBefore then
+    out = P.brief()
+    out.item, out.used, out.text, out.ok = item, before - A.inventoryCount(game(), item), text, true
+    out.from_map = mapBefore
+    out.party = A.partyBrief(game())
+  elseif out.used == 0 and #changed == 0 then
     out.ok = false
-    out.note = item .. " did nothing here: it has no use outside battle on the field or on this Pokemon"
+    if #text > 0 then
+      -- the item said no (RETURN WING before a safe Center exists): its
+      -- own words are in text
+      out.reason = "refused"
+    else
+      out.note = item .. " did nothing here: it has no use outside battle on the field or on this Pokemon"
+    end
   end
   local cap, on = A.levelCap(game())
   if cap then out.level_cap, out.level_cap_on = cap, on end
   return out
+end
+
+-- The mod's RETURN WING (exports.returnItem, ADR 0015): a key item that
+-- Teleports to the mod's safe respawn Center, no heal, no money lost. It
+-- refuses, with its own text, before a safe Center exists or when you are
+-- already there.
+function C.return_home(req)
+  P.needReady()
+  local e = A.exportsOf(game())
+  local item = e and type(e.returnItem) == "string" and e.returnItem or "RETURN_WING"
+  if A.inventoryCount(game(), item) <= 0 then
+    reject("no_item", "the bag has no " .. item .. " (the mod gives one per save when the RETURN WING is on)")
+  end
+  local before = A.nextRespawn(game())
+  local r = C.use_item({ item = item })
+  r.to = before and before.map or json.null
+  return r
 end
 
 -- The mod's level-cap candy (a reusable key item that levels the party to

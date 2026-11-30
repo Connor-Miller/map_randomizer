@@ -32,7 +32,10 @@
 // Round 10 (j4242s-*): waterfall (Tohjo Falls climb), pryce (takeover warn,
 // ice goal, blackout spot), noreturn (heal from Blackthorn 2F, Clair from
 // Mahogany PC), strength (no Ice Path without STRENGTH), indigo (teleport
-// hop, Waterfall learners).
+// hop, Waterfall learners). hmfree (a NEW game with hm_free on: the FIELD
+// MOVE row and its HM list through the real UI, Surf and Cut with no
+// learner, the door log). wing (RETURN WING and dead_end in the sealed
+// Mahogany Gym).
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -636,7 +639,9 @@ try {
     const st = await call("get_state");
     const out = await call("route_to", { map: (st.respawn as R).map as string });
     log("blackout_only from the Whitney pocket", { reason: out.reason, hint: out.hint, respawn: out.respawn });
-    assert.equal(out.hint, "blackout_only");
+    // with the mod's RETURN WING in the bag the hint is return_home first
+    assert.ok(out.hint === "blackout_only" || (out.hint === "return_home" && out.blackout_alternative === "blackout_only"),
+      `hint ${out.hint} / ${out.blackout_alternative}`);
     await call("checkpoint_load", { name: "j4242-04-pidgey-caught" });        // Route 43
     const gate = await call("route_to", { map: "ROUTE_43_GATE" });
     log("Route 43 Gate toll", gate.warn);
@@ -687,7 +692,7 @@ try {
     // since a980dc0 the logic keeps Blackthorn Gym's stairs vanilla, so on
     // this older stored layout the planner sees a way out the save's own
     // stairs don't give: the hint can only be checked while it plans none
-    if (r.ok !== true) assert.equal(r.hint, "stuck");
+    if (r.ok !== true) assert.ok(r.hint === "stuck" || (r.hint === "return_home" && r.blackout_alternative === "stuck"), `hint ${r.hint}`);
     else log("skipped", "j4242r-16's layout predates vanilla Blackthorn stairs in the logic");
     const b = await call("black_out");
     assert.equal(b.reason, "no_way_to_lose");
@@ -759,9 +764,14 @@ try {
 
   if (want("pryce")) {
     await call("checkpoint_load", { name: "j4242s-23-mahogany-gym" });
+    await call("step", { frames: 30 });
+    const de = (await call("get_state")).dead_end as R;
+    log("the mod's gym warning", de);
+    assert.equal(de.warning, "PRYCE");
     const plan = await call("route_to", { key_area: "PRYCE" });
     log("Pryce warns of the takeover", { after_win: plan.after_win });
     assert.equal((plan.after_win as R)?.cut_off, true);
+    assert.equal((plan.after_win as R)?.takeover, true);
     let t: R = {};
     for (let i = 0; i < 8; i++) {
       t = await call("travel_to", { key_area: "PRYCE" });
@@ -774,7 +784,9 @@ try {
     await call("checkpoint_load", { name: "j4242s-24-glacierbadge" });          // sealed in by the takeover
     const out = await call("route_to", { nearest: "POKECENTER" });
     log("the way out", { hint: out.hint, blackout_map: out.blackout_map, hops: out.blackout_hops });
-    assert.equal(out.hint, "blackout_only");
+    // with the mod's RETURN WING in the bag the hint is return_home first
+    assert.ok(out.hint === "blackout_only" || (out.hint === "return_home" && out.blackout_alternative === "blackout_only"),
+      `hint ${out.hint} / ${out.blackout_alternative}`);
     assert.ok(out.blackout_map, "names a wild area you can walk to");
   }
 
@@ -823,30 +835,71 @@ try {
     assert.equal(st0.hm_free, true);
     // test setup: HMs and badges, no party Pokemon that can learn them
     await call("debug_give", { items: { HM_SURF: 1, HM_CUT: 1, HM_STRENGTH: 1, HM_FLASH: 1 }, badges: ["FOG", "HIVE", "PLAIN", "ZEPHYR"] });
-    await call("debug_teleport", { map: "NEW_BARK_TOWN", x: 16, y: 7, facing: "right" });
-    // the party menu's added rows, through the real UI
+    await call("debug_teleport", { map: "NEW_BARK_TOWN", x: 17, y: 7, facing: "right" });  // facing the sea
+    // the party menu, through the real UI: four HMs don't fit the cart's 8
+    // rows, so the mod shows one FIELD MOVE row that opens the HM list
     await call("press", { buttons: ["start"], wait_frames: 20 });
     await call("press", { buttons: ["a"], wait_frames: 30 });
     await call("press", { buttons: ["a"], wait_frames: 30 });
     const menu = ((await call("get_state")).screen as R).submenu as R;
     log("party submenu under hm_free", menu);
     const rows = menu.rows as string[];
-    assert.ok(rows.includes("SURF") && rows.includes("CUT") && rows.includes("FLASH"));
-    for (let i = 0; i < 8; i++) {                                              // back out of every menu
-      const s0 = await call("get_state");
-      if (!s0.busy && !s0.screen) break;
-      await call("press", { buttons: ["b"], wait_frames: 20 });
-    }
-    const w = await call("walk_to", { x: 19, y: 7 });                          // the sea east of New Bark
+    const fm = rows.indexOf("MAP_RANDOMIZER_FIELD_MOVE");
+    assert.ok(fm >= 0, "a FIELD MOVE row");
+    assert.equal((menu.labels as string[])[fm], "FIELD MOVE");
+    const shot = await client.callTool({ name: "screenshot", arguments: {} }, undefined, { timeout: 60_000 });
+    calls++;
+    log("screenshot of the submenu", JSON.parse((shot.content as Array<{ type: string; text?: string }>).find((c) => c.type === "text")!.text!).path);
+    if (fm > 0) await call("press", { buttons: Array(fm).fill("down"), wait_frames: 6 });
+    await call("press", { buttons: ["a"], wait_frames: 30 });
+    const list = ((await call("get_state")).screen as R).submenu as R;
+    log("the FIELD MOVE list", list);
+    const hms = list.rows as string[];
+    assert.ok(hms.includes("SURF") && hms.includes("CUT") && hms.includes("FLASH") && hms.includes("CANCEL"));
+    const si = hms.indexOf("SURF");
+    if (si > 0) await call("press", { buttons: Array(si).fill("down"), wait_frames: 6 });
+    await call("press", { buttons: ["a"], wait_frames: 30 });
+    await call("advance_dialogue", { answers: ["yes"] });
+    await call("step", { frames: 120 });
     const st = await call("get_state");
-    log("surf without a learner", { reason: w.reason, player_state: st.player_state, party: st.party_brief });
+    log("surf from the FIELD MOVE list, no learner", { player_state: st.player_state, x: st.x, y: st.y, party: st.party_brief });
     assert.equal(st.player_state, "surf");
+    await call("walk_to", { x: 16, y: 7 });                                    // ashore, then the walker surfs
+    const w = await call("walk_to", { x: 19, y: 8 });
+    assert.equal(((await call("get_state")).player_state), "surf", `walker surf: ${w.reason}`);
     await call("debug_teleport", { map: "ROUTE_29", x: 40, y: 8 });
     const c = await call("walk_to", { x: 30, y: 9 });                          // a Cut tree's cell
     log("cut without a learner", { reason: c.reason, x: c.x, y: c.y });
     assert.equal(c.reason, "arrived");
+    // the mod's door log (GOALS > DOORS): a shuffled door taken counts
+    const before = ((await call("get_state")).door_log as R | null)?.found as number ?? 0;
+    const door = await call("take_warp", { x: 27, y: 1 });                    // ROUTE_29#1, shuffled
+    const dl = await call("door_log");
+    log("door log", { took: door.map, found: dl.found, total: dl.total, first: (dl.doors as R[])[0] });
+    assert.ok((dl.found as number) > before, "the door was logged");
     const plan = await call("route_to", { key_area: "CLAIR" });
     assert.ok(!(plan.missing as string[] ?? []).some((m) => m.startsWith("HM_USER")), "no learner asked for");
+  }
+
+  // phase 2b: the RETURN WING and the dead-end hint in the sealed Mahogany Gym
+  if (want("wing")) {
+    await withOptions({});
+    await call("checkpoint_load", { name: "j4242s-24-glacierbadge" });          // after Pryce: the takeover sealed it
+    await call("step", { frames: 30 });                                         // the hint is worked out on a frame
+    const st = await call("get_state");
+    log("dead_end in Mahogany Gym", { dead_end: st.dead_end, layout_warning: st.layout_warning });
+    assert.equal((st.dead_end as R).stuck, true);
+    const r = await call("route_to", { nearest: "POKECENTER" });
+    log("the way out", { hint: r.hint, alternative: r.blackout_alternative });
+    assert.equal(r.hint, "return_home");
+    const h = await call("return_home");
+    log("return_home", { ok: h.ok, map: h.map, from: h.from_map, text: h.text });
+    assert.equal(h.ok, true);
+    assert.equal(h.map, (st.dead_end as R).respawn);
+    const again = await call("return_home");
+    log("return_home at the Center", { ok: again.ok, reason: again.reason, text: again.text });
+    assert.equal(again.reason, "refused");
+    assert.ok((again.text as string[]).length > 0, "the refusal's own text is in the reply");
   }
 
   const stopped = await call("stop_game");

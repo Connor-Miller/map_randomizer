@@ -67,6 +67,8 @@ function answer(req: Req): Record<string, unknown> {
     case "black_out":
     case "debug_rng":
     case "debug_give":
+    case "return_home":
+    case "door_log":
       return { ok: true, result: { echo: req.cmd } };
     default:
       return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
@@ -467,5 +469,19 @@ test("MCP phase 2a: debug_give, hm_free in descriptions", async () => {
   const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
   assert.ok(desc("get_state").includes("hm_free") && desc("get_state").includes("layout_warning"));
   assert.ok(desc("walk_to").includes("CUT"));
+  await client.close();
+});
+
+test("MCP phase 2b: return_home, door_log, state fields described", async () => {
+  const client = await mcpClient();
+  const r = await client.callTool({ name: "return_home", arguments: {} });
+  assert.ok(!r.isError);
+  assert.equal(seen.at(-1)!.cmd, "return_home");
+  await client.callTool({ name: "door_log", arguments: { map: "ROUTE_29" } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.map], ["door_log", "ROUTE_29"]);
+  const { tools } = await client.listTools();
+  const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
+  assert.ok(desc("get_state").includes("dead_end") && desc("get_state").includes("door_log") && desc("get_state").includes("FIELD MOVE"));
+  assert.ok(desc("route_to").includes("return_home"));
   await client.close();
 });

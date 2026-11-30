@@ -237,11 +237,13 @@ function A.screen(g)
   -- its rows by id, and the cursor; hm_free adds rows for HMs no party
   -- Pokemon knows (mod/hmfree.lua, ui.party.submenu)
   if type(top.submenu) == "table" and type(top.submenu.items) == "table" then
-    local rows = {}
+    local rows, labels = {}, {}
     for i, row in ipairs(top.submenu.items) do
       rows[i] = type(row) == "table" and tostring(row.id or row.move or row.label or "?") or tostring(row)
+      -- what the row shows ("FIELD MOVE" for hm_free's MAP_RANDOMIZER_FIELD_MOVE)
+      labels[i] = type(row) == "table" and type(row.label) == "string" and row.label or rows[i]
     end
-    out.submenu = { rows = rows, index = top.submenu.index, slot = top.submenu.slot }
+    out.submenu = { rows = rows, labels = labels, index = top.submenu.index, slot = top.submenu.slot }
   end
   A.describeScreen(g, top, out)
   return out

@@ -61,52 +61,17 @@ end
 -- ------------------------------------------------------------------ has
 
 -- Catalog grant -> the flag(s) that mean the player has it (pokecrystal
--- constants/event_flags.asm, engine_flags.asm). Checked against the game's
--- own flag tables at run time; a name the game lacks is reported, not used.
-local STORY = {
-  POKEGEAR = "ENGINE_POKEGEAR", POKEDEX = "ENGINE_POKEDEX",
-  RADIO_CARD = "ENGINE_RADIO_CARD", EXPN_CARD = "ENGINE_EXPN_CARD",
-  GAVE_EGG = "EVENT_GAVE_MYSTERY_EGG_TO_ELM",
-  ROUTE32_OPEN = "EVENT_GOT_TOGEPI_EGG_FROM_ELMS_AIDE",
-  KURT_TALKED = "EVENT_AZALEA_TOWN_SLOWPOKETAIL_ROCKET",
-  CLEARED_SLOWPOKE_WELL = "EVENT_CLEARED_SLOWPOKE_WELL",
-  BURNED_RIVAL = "EVENT_HOLE_IN_BURNED_TOWER",
-  RELEASED_BEASTS = "EVENT_RELEASED_THE_BEASTS",
-  MET_FLORIA = "EVENT_MET_FLORIA",
-  JASMINE_EXPLAINED = "EVENT_JASMINE_EXPLAINED_AMPHYS_SICKNESS",
-  JASMINE_RETURNED = "EVENT_JASMINE_RETURNED_TO_GYM",
-  HELP_LANCE = "EVENT_DECIDED_TO_HELP_LANCE",
-  ROCKET_PASSWORDS = { "EVENT_LEARNED_SLOWPOKETAIL", "EVENT_LEARNED_RATICATE_TAIL" },
-  HAIL_GIOVANNI = "EVENT_LEARNED_HAIL_GIOVANNI",
-  CLEARED_ROCKET_HIDEOUT = "EVENT_CLEARED_ROCKET_HIDEOUT",
-  CLEARED_RADIO_TOWER = "EVENT_CLEARED_RADIO_TOWER",
-  BEAT_CLAIR = "EVENT_BEAT_CLAIR",
-  BEAT_ELITE_FOUR = "EVENT_BEAT_ELITE_FOUR",
-  MET_MANAGER = "EVENT_MET_MANAGER_AT_POWER_PLANT",
-  GRUNT_RAN = "EVENT_MET_ROCKET_GRUNT_AT_CERULEAN_GYM",
-  POWER_RESTORED = "EVENT_RESTORED_POWER_TO_KANTO",
-  ROCKS_CLEARED = "EVENT_CINNABAR_ROCKS_CLEARED",
-  MT_SILVER_OPEN = "EVENT_OPENED_MT_SILVER",
-  SNORLAX_AWAKE = "EVENT_FOUGHT_SNORLAX",
-  -- RuinsOfAlph*Chamber.asm: the manual Unown puzzles (logic/manual.lua)
-  UNOWN_PUZZLE_OMANYTE = "EVENT_SOLVED_OMANYTE_PUZZLE",
-  UNOWN_PUZZLE_KABUTO = "EVENT_SOLVED_KABUTO_PUZZLE",
-  UNOWN_PUZZLE_AERODACTYL = "EVENT_SOLVED_AERODACTYL_PUZZLE",
-  UNOWN_PUZZLE_HO_OH = "EVENT_SOLVED_HO_OH_PUZZLE",
-  -- GoldenrodUndergroundSwitchRoomEntrances.asm: the warehouse path is open
-  -- when doors 3, 5, 8, 9 and 11 are (switches 3 -> 2 -> 1 from all off)
-  UG_SWITCHES = { "EVENT_DOOR_3_OPEN", "EVENT_DOOR_5_OPEN", "EVENT_DOOR_8_OPEN",
-    "EVENT_DOOR_9_OPEN", "EVENT_DOOR_11_OPEN" },
-  -- BlackthornGym2F.asm / IcePathB1F.asm stonetables: the boulder's own
-  -- "fell in" flag (catalog key areas BLACKTHORN_BOULDER_n, ICE_PATH_BOULDER_n)
-  BLACKTHORN_BOULDER_1 = "EVENT_BOULDER_IN_BLACKTHORN_GYM_1",
-  BLACKTHORN_BOULDER_2 = "EVENT_BOULDER_IN_BLACKTHORN_GYM_2",
-  BLACKTHORN_BOULDER_3 = "EVENT_BOULDER_IN_BLACKTHORN_GYM_3",
-  ICE_PATH_BOULDER_1 = "EVENT_BOULDER_IN_ICE_PATH_1",
-  ICE_PATH_BOULDER_2 = "EVENT_BOULDER_IN_ICE_PATH_2",
-  ICE_PATH_BOULDER_3 = "EVENT_BOULDER_IN_ICE_PATH_3",
-  ICE_PATH_BOULDER_4 = "EVENT_BOULDER_IN_ICE_PATH_4",
-}
+-- constants/event_flags.asm, engine_flags.asm), checked against the game's
+-- own flag tables at run time (a name the game lacks is reported, not used).
+-- The table lives with the mod (mod/ui/held.lua,
+-- Held.STORY / ITEM_ALIAS / BADGES): the dead-end hint reads the save the
+-- same way, so there is one source. Loaded on first use.
+local Held
+local function held()
+  if not Held then Held = P.logic.require("ui.held") end
+  return Held
+end
+local STORY = setmetatable({}, { __index = function(_, k) return held().STORY[k] end })
 
 -- Boulder pushes (catalog key areas granting <PUZZLE>_BOULDER_n): like the
 -- manual puzzles, a push the player can make (STRENGTH held) is "pending",
@@ -126,10 +91,9 @@ local function manualSteps(world)
   if Manual and Manual.steps then return Manual.steps(world), Manual end
   return {}, nil
 end
--- catalog name -> item id where they differ
-local ITEM_ALIAS = { SS_TICKET = "S_S_TICKET" }
-local BADGES = { "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL", "GLACIER", "RISING",
-  "BOULDER", "CASCADE", "THUNDER", "RAINBOW", "SOUL", "MARSH", "VOLCANO", "EARTH" }
+-- catalog name -> item id where they differ (held.lua too)
+local ITEM_ALIAS = setmetatable({}, { __index = function(_, k) return held().ITEM_ALIAS[k] end })
+local function BADGE_LIST() return held().BADGES end
 
 -- What the player holds now, in the catalog's vocabulary. `assume` adds
 -- names on top (an AI that knows it is about to get something).
@@ -145,11 +109,11 @@ local function liveHas(world, assume, strict)
     has[id] = true
     if tostring(id):match("_BALL$") then has.BALLS = true end
   end
-  for name, id in pairs(ITEM_ALIAS) do if inv[id] then has[name] = true end end
-  for _, b in ipairs(BADGES) do
+  for name, id in pairs(held().ITEM_ALIAS) do if inv[id] then has[name] = true end end
+  for _, b in ipairs(BADGE_LIST()) do
     if A.flag(g, "ENGINE_" .. b .. "BADGE") then has[b] = true end
   end
-  for name, flags in pairs(STORY) do
+  for name, flags in pairs(held().STORY) do
     local list = type(flags) == "table" and flags or { flags }
     local all = true
     for _, f in ipairs(list) do
@@ -862,7 +826,7 @@ function R.plan(target, opts)
   if out_noreturn then
     out.no_return = true
     out.note_heal = "no heal point lets you come back here (" .. tostring(map) .. ") afterwards: this one is the nearest"
-      .. (out_respawn_returns and "; a whiteout's respawn does lead back (black_out)" or "")
+      .. (out_respawn_returns and "; the respawn does lead back (return_home with the RETURN WING, or black_out)" or "")
     out.respawn_returns = out_respawn_returns or false
   end
   if keyArea then
@@ -905,7 +869,16 @@ function R.plan(target, opts)
         end
         out.respawn = nr
         if wildMap then out.blackout_map, out.blackout_hops = wildMap, wildHops end
-        if how then
+        -- the mod's RETURN WING goes to the same safe Center with no battle
+        -- and no money lost: suggest it first when it is in the bag
+        local ex = A.exportsOf(P.game())
+        local wing = ex and type(ex.returnItem) == "string" and ex.returnItem or nil
+        if wing and A.inventoryCount(P.game(), wing) > 0 and nr and nr.source == "last safe Center" then
+          out.hint = "return_home"
+          out.note = ("no way from here with what you hold; the %s takes you to %s (no battle, no money lost), "
+            .. "from where the route is %d hops: return_home (or use_item %s)"):format(wing, tostring(nr.map), #fromRespawn, wing)
+          out.blackout_alternative = how and "blackout_only" or "stuck"
+        elseif how then
           out.hint = "blackout_only"
           out.note = ("no way from here with what you hold, but after a whiteout (respawn: %s) the route is %d hops. "
             .. "Black out (black_out does it, losing to a %s Pokemon%s), or get what is missing"):format(tostring(nr.map),
@@ -1049,13 +1022,16 @@ function R.plan(target, opts)
       local shrank = nb > 0 and na < nb / 2
       if (backBefore and not backAfter) or shrank then
         local _, nr = respawnNodes(world)
-        local w = ("winning %s grants %s, which changes the world: afterwards %s, and leaving needs a whiteout "
-          .. "(next respawn: %s)"):format(tostring(keyArea.id), table.concat(newly, ", "),
+        local takeover = false
+        for _, n in ipairs(newly) do if n == "TAKEOVER" then takeover = true end end
+        local w = ("winning %s grants %s, which changes the world%s: afterwards %s, and leaving needs the RETURN WING "
+          .. "or a whiteout (both go to the next respawn: %s)"):format(tostring(keyArea.id), table.concat(newly, ", "),
+          takeover and " (it starts the Rocket takeover; Goldenrod closes, as the mod's gym warning says)" or "",
           (backBefore and not backAfter) and ("there is no way back from " .. tostring(keyArea.map) .. " to " .. tostring(map))
             or ("only %d of the %d areas you could reach from there still can be"):format(na, nb),
           nr and tostring(nr.map) or "unknown")
         warns[#warns + 1] = w
-        out.after_win = { grants = newly, cut_off = true, reach_before = nb, reach_after = na }
+        out.after_win = { grants = newly, cut_off = true, reach_before = nb, reach_after = na, takeover = takeover }
       end
     end
   end
@@ -1485,7 +1461,7 @@ function R.grantAudit()
   local g = P.game()
   local items = g.data and g.data.items or {}
   local badge = {}
-  for _, b in ipairs(BADGES) do badge[b] = true end
+  for _, b in ipairs(BADGE_LIST()) do badge[b] = true end
   local manualGrant = {}
   for _, st in ipairs((manualSteps(world))) do
     for _, n in ipairs(st.grants or {}) do manualGrant[n] = st.id end

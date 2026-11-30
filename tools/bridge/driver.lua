@@ -245,6 +245,17 @@ return function(game)
     -- top level too: a warning an agent must not miss
     s.layout_warning = s.seed and s.seed ~= json.null and s.seed.layout_warning or json.null
     s.hm_free = s.seed and s.seed ~= json.null and s.seed.hm_free or false
+    -- the mod's dead-end hint (exports.deadEnd: stuck, respawn, reason,
+    -- warning = a gym whose win starts the takeover) and its door log count
+    local ex = A.exportsOf(game)
+    local de = ex and ex.deadEnd
+    s.dead_end = type(de) == "table" and {
+      stuck = de.stuck == true, respawn = de.respawn or json.null, respawn_label = de.respawnLabel or json.null,
+      reason = de.reason or json.null, warning = de.warning or json.null, map = de.map or json.null,
+    } or json.null
+    local dl = ex and ex.doorLog
+    s.door_log = type(dl) == "table" and { found = dl.found or 0, total = dl.total or 0 } or json.null
+    s.return_item = ex and ex.returnItem or json.null
     s.held = {}
     for b in pairs(held) do s.held[#s.held + 1] = b end
     table.sort(s.held)
@@ -499,6 +510,22 @@ return function(game)
       crit_measured = critChance and hitsCrit / n or json.null, mean_byte = sum / n, n = n,
       rng_state = saved or json.null,
     }
+  end
+
+  -- The mod's door log (exports.doorLog, the GOALS screen's DOORS page):
+  -- every door this save has used, paired with where it leads in the layout.
+  function C.door_log(req)
+    local ex = A.exportsOf(game)
+    local dl = ex and ex.doorLog
+    if type(dl) ~= "table" then reject("unsupported", "the mod publishes no door log (exports.doorLog)") end
+    local doors = {}
+    local mapFilter = type(req.map) == "string" and req.map or nil
+    for _, d in ipairs(dl.doors or {}) do
+      if not mapFilter or d.fromMap == mapFilter or d.toMap == mapFilter then
+        doors[#doors + 1] = { from = d.from, to = d.to, from_map = d.fromMap or json.null, to_map = d.toMap or json.null }
+      end
+    end
+    return { found = dl.found or #doors, total = dl.total or json.null, doors = doors }
   end
 
   -- Dev aid: the current map as text rows, one char a cell: @ you, . floor,
