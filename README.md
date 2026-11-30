@@ -2,7 +2,7 @@
 
 A [gen1recomp](https://github.com/bryanthaboi/gen1recomp) mod that shuffles where the doors and warps in Pokémon Gold, Silver and Crystal lead.
 
-Status: seed logic and hook wiring in place (Crystal only). Every pairable door is shuffled two-way, and only seeds the logic proves beatable through Red on Mt. Silver are used. The reroute has been exercised through the engine's mod loader and hook dispatch (`tests/engine_hook_test.lua`), not yet in a played game. See [docs/logic.md](docs/logic.md).
+Status: playable (Crystal only). Every pairable door is shuffled two-way, and only seeds the logic proves beatable through Red on Mt. Silver, without stranding, are used. AI playthroughs have beaten johto seed 4242 (13/13) and full seed 4242 (22/22, Red) in the real game; see [docs/playthroughs/](docs/playthroughs/) and [docs/logic.md](docs/logic.md).
 
 ## Seeds
 
