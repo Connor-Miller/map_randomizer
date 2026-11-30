@@ -348,7 +348,7 @@ export function createServer(session = new Session()): McpServer {
         .describe("With repeat: end (default), status (your Pokemon got a status), hp_below:N or hp_below:N% (your active Pokemon's HP)."),
       max_turns: z.number().int().min(1).max(200).optional().describe("With repeat: at most this many turns. Default 30."),
       lethal_risk: z.boolean().optional()
-        .describe("With repeat (default true): stop before your next move when the enemy's last hit was at least your current HP (stopped_by lethal_risk). hp_below also stops one turn early when another hit like the last would cross it (hp_below_next)."),
+        .describe("With repeat (default true): stop before your next move when the enemy's next turn could faint your Pokemon (stopped_by lethal_risk, with threat {move, hit, dot}): its strongest move at the top damage roll, or the biggest hit it has landed (also in earlier calls), plus poison/burn/Toxic/Curse/Leech Seed/Nightmare damage. A newly sent-out enemy is covered too. hp_below also stops one turn early when another hit like the last would cross it (hp_below_next)."),
       ...battleArgs,
     },
   }, (args) => guard(async () => ok(await session.request("fight", args, 900_000))));

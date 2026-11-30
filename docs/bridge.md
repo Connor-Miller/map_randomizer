@@ -344,7 +344,7 @@ Each action works straight after a trainer spots you or you talk to one: if no b
 `max_turns` defaults to 30. Two guards stop it before your next move:
 
 - `hp_below_next`: with `hp_below`, another hit like the last one would cross the line.
-- `lethal_risk`: the enemy's last hit was at least your current HP (on by default; `lethal_risk: false` turns it off).
+- `lethal_risk`: the enemy's next turn could faint your Pokémon (on by default; `lethal_risk: false` turns it off). `P.threat` takes the largest of its damaging moves with PP at the top damage roll (`Damage.calc`, no crit; Magnitude as 150; fixed damage at its value, Super Fang half your HP; multi-hit ×3, double-hit ×2) or the biggest hit it has landed on you (remembered per enemy across calls, so a potion turn's hit counts), plus this turn's damage over time on you (poison and burn 1/8, Toxic n/16, Curse 1/4, Leech Seed 1/8, Nightmare 1/4). A newly sent-out enemy is checked the same way before your next move. The reply's `threat` is `{move, hit, dot, total}`.
 
 Each turn records `hit_taken`. With repeat, the reply carries `turns` (one entry per turn: `move`, `you`, `enemy` HP and the turn's text joined with " / ") and `stopped_by` instead of `text`:
 

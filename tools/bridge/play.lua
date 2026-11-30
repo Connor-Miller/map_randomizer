@@ -956,6 +956,10 @@ local function act(req, doIt)
       note = "the battle stopped before the action menu (" .. stop .. "); nothing was chosen" })
   end
   local st = A.battleState(game())
+  -- remember the hit this turn deals (P.threat uses it next time, also
+  -- across calls: a potion turn's Fire Blast)
+  local meRef = st and st.battle and st.battle.player
+  local hpRef = meRef and meRef.hp
   local okDo, chosen = pcall(doIt, st)
   if not okDo then
     local e = chosen
@@ -990,6 +994,10 @@ local function act(req, doIt)
   end
   local stop2, log2, battle2, wild2 = P.battleLoop(opts)
   for _, line in ipairs(log2) do log[#log + 1] = line end
+  local st3 = A.battleState(game())
+  if st3 and meRef and st3.battle and st3.battle.player == meRef and hpRef and (meRef.hp or 0) < hpRef then
+    P.noteHit(st3, hpRef - (meRef.hp or 0))
+  end
   return battleResult(stop2, log, battle2 or battle, wild2 or wild, { acted = true, chose = chosen })
 end
 
@@ -1033,6 +1041,68 @@ local function hpText(mon)
   return ("%s/%s"):format(tostring(mon.hp), tostring(mon.max_hp))
 end
 
+-- The worst the next enemy turn can do to the Pokemon out now, before any
+-- move is made: the largest of its damaging moves at the top damage roll
+-- (Damage.calc, no crit), fixed-damage moves at their value, plus this
+-- turn's damage over time (poison and burn 1/8, Toxic n/16, Curse 1/4,
+-- Leech Seed 1/8, Nightmare 1/4). A newly sent-out enemy's first hit is
+-- covered this way. Returns total, { move, hit, dot }. `mon` asks the same
+-- for a Pokemon on the bench (fresh stat stages, no hit seen).
+local lastHitOn = setmetatable({}, { __mode = "k" })  -- enemy table -> largest hit seen
+function P.threat(st, mon)
+  local b = st and st.battle
+  local me, enemy = mon or (b and b.player), b and b.enemy
+  if not (me and enemy) then return 0, {} end
+  local g = game()
+  local okD, Damage = pcall(require, "src.battle.gen2.Damage")
+  local chart = g.data and g.data.type_chart or {}
+  local rows = b.matchupsAgainst and b:matchupsAgainst(me) or chart.matchups
+  local eTypes = b.battlerTypes and b:battlerTypes(enemy) or enemy.types or {}
+  local mTypes = b.battlerTypes and b:battlerTypes(me) or me.types or {}
+  local eVol = b.volatile and b:volatile(enemy) or {}
+  local mVol = (not mon and b.volatile) and b:volatile(me) or {}
+  local best, bestMove = 0, nil
+  for _, mv in ipairs(enemy.moves or {}) do
+    local def = g.data.moves and g.data.moves[mv.id]
+    if def and (mv.pp == nil or mv.pp > 0) then
+      local e = def.effect or ""
+      local dmg = 0
+      if e == "EFFECT_LEVEL_DAMAGE" then dmg = enemy.level or 0
+      elseif e == "EFFECT_STATIC_DAMAGE" then dmg = def.power or 0
+      elseif e == "EFFECT_SUPER_FANG" then dmg = math.floor((me.hp or 0) / 2)
+      elseif (def.power or 0) > 0 and okD and Damage.calc then
+        local ok, d = pcall(Damage.calc, {
+          level = enemy.level or 1, power = e == "EFFECT_MAGNITUDE" and 150 or def.power, moveType = def.type,
+          attacker = { attack = (enemy.stats or {}).attack, specialAttack = (enemy.stats or {}).specialAttack,
+            types = eTypes, stages = eVol.stages },
+          defender = { defense = (me.stats or {}).defense, specialDefense = (me.stats or {}).specialDefense,
+            types = mTypes, stages = mVol.stages },
+          types = chart.types, matchups = rows, critical = false,
+          random = function(n) return (n or 1) - 1 end,
+        })
+        dmg = ok and tonumber(d) or 0
+        if e == "EFFECT_MULTI_HIT" then dmg = dmg * 3
+        elseif e == "EFFECT_DOUBLE_HIT" or e == "EFFECT_TWINEEDLE" then dmg = dmg * 2 end
+      end
+      if dmg > best then best, bestMove = dmg, mv.id end
+    end
+  end
+  local seen = (not mon and lastHitOn[enemy]) or 0
+  if seen > best then best, bestMove = seen, "seen" end
+  local maxHp = me.maxHp or (me.stats and me.stats.hp) or 0
+  local dot = 0
+  if me.status == "poison" or me.status == "burn" then dot = dot + math.max(1, math.floor(maxHp / 8)) end
+  if me.status == "toxic" then dot = dot + math.max(1, math.floor(maxHp * (me.toxicCounter or 1) / 16)) end
+  if mVol.cursed or mVol.curse then dot = dot + math.max(1, math.floor(maxHp / 4)) end
+  if mVol.leechSeed or mVol.seeded then dot = dot + math.max(1, math.floor(maxHp / 8)) end
+  if mVol.nightmare and me.status == "sleep" then dot = dot + math.max(1, math.floor(maxHp / 4)) end
+  return best + dot, { move = bestMove or json.null, hit = best, dot = dot }
+end
+function P.noteHit(st, hit)
+  local enemy = st and st.battle and st.battle.enemy
+  if enemy and hit and hit > (lastHitOn[enemy] or 0) then lastHitOn[enemy] = hit end
+end
+
 -- fight, or with repeat=true fight turn after turn until the battle ends or
 -- the `until` guard trips (your active Pokemon under N HP / N%, or it got a
 -- status). Each turn is one line in `turns`.
@@ -1043,6 +1113,7 @@ function C.fight(req)
   local turns, text = {}, {}
   local last, stoppedBy
   local lethalGuard = req.lethal_risk ~= false
+  local threatInfo
   for i = 1, maxTurns do
     if P.timeUp() then stoppedBy = "time_budget" break end
     local before = A.battle(game())
@@ -1056,6 +1127,16 @@ function C.fight(req)
     local monBeforeRef = stBefore and stBefore.battle and stBefore.battle.enemy
     -- the until guard is checked BEFORE acting too: already under the line
     -- (or already statused) means stop now, not after one more move
+    -- lethal risk before acting: what the enemy out now can do this turn
+    -- (its best move at the top roll, a hit seen earlier, damage over time)
+    if lethalGuard and stBefore and before ~= json.null and before.player then
+      local t, why = P.threat(stBefore)
+      if t >= (before.player.hp or 0) and (before.player.hp or 0) > 0 then
+        stoppedBy, threatInfo = "lethal_risk", why
+        threatInfo.total = t
+        break
+      end
+    end
     if before ~= json.null and before.player then
       local me0 = before.player
       if guard.kind == "hp" then
@@ -1091,6 +1172,7 @@ function C.fight(req)
     -- the damage your Pokemon took this turn (same Pokemon still out)
     local hit = (me and hpBefore and me.species == monBefore and hpBefore - (me.hp or 0)) or 0
     turns[#turns].hit_taken = hit > 0 and hit or 0
+    if hit > 0 then P.noteHit(A.battleState(game()), hit) end
     if guard.kind == "status" and me and me.status ~= json.null and me.status ~= nil then
       stoppedBy = "status" break
     elseif guard.kind == "hp" and me then
@@ -1107,6 +1189,7 @@ function C.fight(req)
   if not last then
     local r = P.brief()
     r.stopped_by, r.turns = stoppedBy, turns
+    if threatInfo then r.threat = threatInfo end
     r.battle = A.battle(game())
     r.acted = false
     return r
@@ -1114,6 +1197,7 @@ function C.fight(req)
   last.turns = turns
   last.text = nil  -- every line is in turns[].text
   last.stopped_by = stoppedBy
+  if threatInfo then last.threat = threatInfo end
   return last
 end
 
