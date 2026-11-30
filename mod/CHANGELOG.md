@@ -47,6 +47,9 @@
 - SUPER CANDY: a reusable key item in every scaling save. It raises the party
   to the cap (or the next opponent's ace) one level at a time, through the
   game's own move-learning and evolution.
+- `Catch.learnerSources(world, move, result?)`: the encounter tables
+  (species, map, method, sphere) the logic counts as HM users, for
+  "where do I catch a Waterfall user".
 - `Manual.boulders`: the Strength boulder puzzles as data (hole puzzles with
   each boulder's hole and done flag; path boulders), with push-order notes.
 - `Manual.solved` (the switch puzzle's shutter flags, the Unown puzzles'
@@ -78,6 +81,9 @@
 - A non-zero seed option no longer overrides a save that already stored a seed.
 
 ### Fixed
+- Markers: story NPCs are matched to key areas by their home cells. Elm's
+  intro moves his object row, which had handed ELM_EGG to the Cyndaquil ball
+  (`story` instead of `gift`).
 - Anti-strand: regions proven safe only by "every way in leads back out"
   are no longer targets for other regions (that was circular). A one-way
   drop into a pocket whose only other room walks back into it is now a

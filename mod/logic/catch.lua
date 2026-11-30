@@ -183,4 +183,48 @@ function Catch.build(maps, info, nodeOf, data, catalog, skipMaps)
   return { sources = sources, derived = derived, learners = learnersOut }
 end
 
+-- For drivers: where the logic expects a field-move user to come from.
+--   Catch.learnerSources(world, move, result?) ->
+--     { starter = true|false, sources = { { species, map, method, source,
+--       sphere? } } }
+--   move: "WATERFALL", "SURF", ... (catalog.fieldMoves[*].move). `starter` is
+--   true when every starter's family learns it. Each source is an encounter
+--   table the logic counts (method "grass", "water", "fish OLD_ROD",
+--   "fish GOOD_ROD", "fish SUPER_ROD") holding a species whose family learns
+--   the move; `source` is its key area id (GRASS:<map>, ...). With a sweep
+--   result (logic/logic.lua), `sphere` is the first sphere it is reached in,
+--   and the list is sorted by it.
+function Catch.learnerSources(world, move, result)
+  local learners = world.learners and world.learners[move] or {}
+  local want = {}
+  for _, sp in ipairs(learners) do want[sp] = true end
+  local out = {}
+  for _, k in ipairs(world.keyAreas or {}) do
+    if k.species and k.id:find(":") then
+      local kind, map = k.id:match("^([%w_]+):(.+)$")
+      local method = kind == "GRASS" and "grass" or kind == "WATER" and "water"
+        or (kind and kind:find("^FISH_") and ("fish " .. kind:sub(6))) or kind
+      for _, sp in ipairs(k.species) do
+        if want[sp] then
+          out[#out + 1] = { species = sp, map = map, method = method, source = k.id,
+            sphere = result and ((result.sourceSphere and result.sourceSphere[k.id]) or (result.firstSphere and result.firstSphere[k.id])) or nil }
+        end
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    local sa, sb = a.sphere or math.huge, b.sphere or math.huge
+    if sa ~= sb then return sa < sb end
+    if a.map ~= b.map then return a.map < b.map end
+    if a.method ~= b.method then return a.method < b.method end
+    return a.species < b.species
+  end)
+  local starterOk = false
+  local hm = world.derived and world.derived["HM_USER_" .. move]
+  if type(hm) == "table" and hm.any then
+    for _, alt in ipairs(hm.any) do if alt == "STARTER" then starterOk = true end end
+  end
+  return { starter = starterOk, sources = out }
+end
+
 return Catch

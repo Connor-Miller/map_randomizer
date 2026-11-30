@@ -446,6 +446,28 @@ do
   check(Strand.check(world2, result2).ok, "the same pocket with wild encounters is not a stranding (blackout)")
 end
 
+-- ------------------------------------------------------------ takeover window
+section("strand: the 7th badge closes the way out")
+do
+  -- johto 4242: Pryce's badge was the 7th, TAKEOVER closed Goldenrod (a
+  -- { none = TAKEOVER } edge), the gym's only way home. The proof judges the
+  -- gym in "strict" mode (a badge granted there can shut the window) and
+  -- needs another way: here a blackout in Slowpoke Well B1F, two hops back.
+  local function run(wild)
+    local nodes = { { map = "START", region = 1 }, { map = "MAHOGANY_GYM", region = 1 },
+      { map = "SLOWPOKE_WELL_B1F", region = 1 } }
+    local adj = { [1] = { { to = 2 } }, [2] = { { to = 1, req = { none = "TAKEOVER" } }, { to = 3 } }, [3] = { { to = 2 } } }
+    local world = { nodes = nodes, start = { 1 }, catalog = { initial = { "STARTER" } },
+      derived = { TAKEOVER = "BADGE7" }, derivedOrder = { "TAKEOVER" },
+      keyAreas = { { id = "PRYCE", nodes = { 2 }, grants = { "BADGE7" } } },
+      wildNodes = { [3] = wild or nil }, outdoorNodes = {}, centers = {}, forced = {} }
+    local result = { adj = adj, reached = { true, true, true }, has = { STARTER = true, BADGE7 = true, TAKEOVER = true } }
+    return Strand.check(world, result)
+  end
+  check(run(true).ok, "the gym is safe when a blackout is reachable after the takeover closes the way")
+  check(not run(false).ok, "without the wild cells the same gym is a stranding (the takeover is a state change)")
+end
+
 -- ------------------------------------------------------------ door scenes
 section("door coord events")
 do
@@ -612,6 +634,28 @@ do
   local a, b = w.nodesAt("BURNED_TOWER_B1F", 10, 11), w.nodesAt("BURNED_TOWER_B1F", 10, 13)
   for _, x in ipairs(a) do for _, y in ipairs(b) do if x == y then same = true end end end
   check(same, "Eusine's passage is one region in the logic (talking clears it)")
+end
+
+-- ------------------------------------------------------------ HM learners
+section("HM learner sources")
+do
+  local Catch = require("logic.catch")
+  local w = Seed.world(maps, tilesets, Cache.worldData())
+  local r = Logic.run(w, World.vanillaLayout(w))
+  local x = Catch.learnerSources(w, "WATERFALL", r)
+  local poliwhirl
+  for _, s2 in ipairs(x.sources) do
+    if s2.species == "POLIWHIRL" and s2.map == "ROUTE_30" and s2.method == "water" then poliwhirl = s2 end
+  end
+  check(poliwhirl and poliwhirl.source == "WATER:ROUTE_30" and poliwhirl.sphere,
+    "Waterfall learners: Poliwhirl surfing on Route 30 is listed, with its sphere")
+  check(x.starter == false, "no starter family learns Waterfall")
+  check(Catch.learnerSources(w, "CUT", r).starter == true, "every starter family learns Cut")
+  local sorted = true
+  for i = 2, #x.sources do
+    if (x.sources[i].sphere or math.huge) < (x.sources[i - 1].sphere or math.huge) then sorted = false end
+  end
+  check(sorted, "sources come sorted by sphere")
 end
 
 -- ------------------------------------------------------------ ice

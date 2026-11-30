@@ -124,3 +124,9 @@ area's NPC) now keeps a story marker until the leader's TM event is set
 (`Interest.LEADER_TM`: EVENT_GOT_TM31/49/45/30/01/23/16/24). The checker's
 `event` takes a flag name as well as a number (mod.world:getFlag already
 does).
+
+## Amendment (2026-11-29): story NPCs by home cell; unreachable items
+
+- **The bug.** In Elm's lab the Cyndaquil ball showed `story ELM_EGG` in a fresh game, reproduced through the bridge. Elm's intro runs `moveobject ELMSLAB_ELM, 3, 4`, and the engine writes that into the map's own object rows. The lab was classified with Elm away from (5,2). The nearest object to the ELM_EGG key area was then the ball at (6,3), so the ball inherited Elm's key area.
+- **The fix.** `markers.lua` records every object's cell at mods.loaded. `Interest.classifyMap(..., { home = ... })` matches story NPCs by those home cells. In game, the three balls now read `gift` before a starter is taken. A test moves Elm and checks both the fix and the old behaviour.
+- **Unreachable items stay marked.** An item ball the player can't reach yet (Burned Tower B1F's TM Endure sits behind a Strength boulder) is still marked. Hiding it soundly needs the logic world and the player's held names per map. Markers say what an object still has; whether it can be reached is the planner's question (`route_to`, `walk_to`). Not changed.

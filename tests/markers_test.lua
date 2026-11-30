@@ -153,6 +153,24 @@ do
     ("Elm's lab: Cyndaquil's ball is a gift (%s %s) until a starter is taken; ELM_EGG is Elm's"):format(
       tostring(kb), tostring(lb)))
 end
+-- ... and while Elm's intro has walked him to (3,4) (moveobject ELMSLAB_ELM,
+-- 3, 4 writes into the map's object rows), the ball beside his desk must not
+-- inherit his key area: story NPCs are matched by their home cells
+do
+  local def = maps.ELMS_LAB
+  local home = {}
+  for i, o in ipairs(def.objects) do home[o.index or i] = { o.x, o.y } end
+  local elmRow = def.objects[1]
+  local ox, oy = elmRow.x, elmRow.y
+  elmRow.x, elmRow.y = 3, 4
+  local moved = I.classifyMap("ELMS_LAB", def, scripts, { names = names, keyAreas = catalog.keyAreas, home = home })
+  local naive = I.classifyMap("ELMS_LAB", def, scripts, { names = names, keyAreas = catalog.keyAreas })
+  elmRow.x, elmRow.y = ox, oy
+  local function storyAt(c, x, y) for _, e in ipairs(c.entries) do if e.x == x and e.y == y then return e.story end end end
+  ok(storyAt(moved, 6, 3) == nil and storyAt(moved, 3, 4) == "ELM_EGG",
+    "Elm mid-intro at (3,4): ELM_EGG stays Elm's, the Cyndaquil ball stays a gift")
+  ok(storyAt(naive, 6, 3) == "ELM_EGG", "(without home cells the ball took Elm's key area: the in-game bug)")
+end
 -- Whitney cries after the battle; her badge and TM45 come later, and the
 -- marker stays until the TM is given
 do

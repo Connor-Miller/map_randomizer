@@ -297,14 +297,20 @@ end
 -- its cell (a key area's cell is where the player stands to talk, or the
 -- NPC's own cell), within 2 cells. One object per key area, so the people
 -- around Elm keep their own kinds.
-local function storyObjects(keyAreas, mapId, def)
+-- `home` (optional): index -> { x, y }, where each object stood before any
+-- script moved it. The engine's moveobject writes into the map's own object
+-- rows (Elm walks from (5,2) to (3,4) during his intro), so reading the live
+-- rows could hand Elm's key area to the ball beside his desk.
+local function storyObjects(keyAreas, mapId, def, home)
   local out = {}
   for _, ka in ipairs(keyAreas or {}) do
     if ka.map == mapId and not ka.anywhere and not ka.optional and ka.x and ka.y then
       local best, bestD
       for i, obj in ipairs(def.objects or {}) do
         if obj.type == 0 and obj.scriptKey then
-          local d = math.max(math.abs(ka.x - obj.x), math.abs(ka.y - obj.y))
+          local h = home and home[obj.index or i]
+          local ox, oy = h and h[1] or obj.x, h and h[2] or obj.y
+          local d = math.max(math.abs(ka.x - ox), math.abs(ka.y - oy))
           if d <= 2 and (not bestD or d < bestD) then best, bestD = i, d end
         end
       end
@@ -322,7 +328,7 @@ function I.classifyMap(mapId, def, scripts, opts)
   local names = opts.names or I.names({})
   local memo = opts.memo or {}
   local out = { mapId = mapId, entries = {}, truncated = {} }
-  local story = storyObjects(opts.keyAreas, mapId, def or {})
+  local story = storyObjects(opts.keyAreas, mapId, def or {}, opts.home)
   for i, obj in ipairs(def and def.objects or {}) do
     local e = { index = obj.index or i, x = obj.x, y = obj.y,
       hideFlag = (obj.eventFlag and not NO_FLAG[obj.eventFlag]) and obj.eventFlag or nil, sites = {} }

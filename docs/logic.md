@@ -276,6 +276,17 @@ learns the move. Encounter sources are built from the player's
 Time of day is ignored. Gift Pokémon and trades are not used. `BALLS` come
 from Elm's aide after the egg, or from any ball mart (money assumed).
 
+`Catch.learnerSources(world, move, result?)` answers "where do I catch a
+Waterfall user". It lists every encounter table the logic counts whose
+species family learns the move, as `{ species, map, method, source, sphere }`
+sorted by sphere, and says whether every starter learns it. On johto 4242,
+Poliwhirl surfing on Route 30 is there.
+
+Blackouts: `world.wildNodes` is the set of regions where the logic counts a
+whiteout as possible (grass, cave floor and surfing). A driver that wants
+"where can I black out from here" walks to the nearest of them under what
+the player holds.
+
 ## Shuffle (`shuffle.lua`)
 
 Islands are what is connected without any pairable door, ignoring

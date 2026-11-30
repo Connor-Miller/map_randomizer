@@ -40,7 +40,19 @@ return function(mod, exports)
 
   mod.events:on("mods.loaded", function(payload)
     local data = payload and payload.data
-    if type(data) == "table" then state.data = data end
+    if type(data) == "table" then
+      state.data = data
+      -- every object's cell before any script moves it (moveobject writes
+      -- into these rows); story NPCs are matched to key areas by it
+      state.home = {}
+      for id, def in pairs(data.gen2Maps or {}) do
+        if type(def) == "table" and type(def.objects) == "table" then
+          local h = {}
+          for i, obj in ipairs(def.objects) do h[obj.index or i] = { obj.x, obj.y } end
+          state.home[id] = h
+        end
+      end
+    end
   end)
 
   local function overworld()
@@ -65,7 +77,8 @@ return function(mod, exports)
     local n = #(def.objects or {})
     if hit and hit.count == n then return hit.classified end
     local ok, classified = pcall(Interest.classifyMap, mapId, def, scripts,
-      { names = state.names, memo = state.memo, keyAreas = Catalog.keyAreas })
+      { names = state.names, memo = state.memo, keyAreas = Catalog.keyAreas,
+        home = state.home and state.home[mapId] })
     if not ok then
       mod.log:warn("markers: %s not classified: %s", tostring(mapId), tostring(classified))
       return nil
