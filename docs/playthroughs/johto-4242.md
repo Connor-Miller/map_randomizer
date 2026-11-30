@@ -38,3 +38,13 @@ the player is logged and ends the segment rather than being patched mid-run.
    8. **`heal` `respawn`** echoes the *last* whiteout landing, not where the next one goes (read "home" while Olivine was already the safe Center). The unsafe-Center `warn` worked.
    9. **`travel_to`** auto-paid the Route 43 gate toll (₽1000) with no `route_to` warning.
    10. **Five Poké Balls missed** a half-HP Pidgey. That's unlikely, but may just be luck.
+
+## Restart (seed 4242, new layout, frozen at 322bbd6)
+
+Segment 1 found two logic gaps (Wise Trio's east door, and the Underground
+switch room from the warehouse side), fixed in ef59c76 with the bridge
+fixes in 322bbd6. Its stored layout is unbeatable under the fixed logic, so
+the run restarts as a new game: seed 4242 now builds a different layout
+(LOGIC_VERSION 2026-11-29.9, derived 4242, beatable, 0 strandings).
+Restart checkpoints are named `j4242r-<nn>-<label>`; the `j4242-*` ones
+belong to the old layout.
