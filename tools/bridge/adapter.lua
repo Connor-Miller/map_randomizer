@@ -1176,8 +1176,14 @@ function A.battleWaiting(g, st)
       if top.itemResult then return "button", "item_result" end
       -- the menu keeps the prompt's string key ("WhichPKMNString" for the
       -- forced list, BattleState.lua:3362), not the "which" option it was given
-      local forced = top.prompt == "WhichPKMNString" or top.prompt == "which"
-      return "party", forced and "forced" or "choose"
+      -- Both the forced list (your Pokemon fainted) and the shift list
+      -- (BattleState:openShiftParty, after YES to "Will you change
+      -- POKEMON?") use it; the forced one is the one whose active Pokemon is
+      -- down.
+      local which = top.prompt == "WhichPKMNString" or top.prompt == "which"
+      local me = st.battle and st.battle.player
+      if which and me and (me.hp or 0) > 0 then return "party", "shift" end
+      return "party", which and "forced" or "choose"
     end
     if isClass(top, "src.ui.gen2.PackMenu") then return "pack" end
     if isClass(top, "src.ui.gen2.EvolutionAnim") then
@@ -1691,6 +1697,38 @@ function A.levelBand(g)
   if type(lf) ~= "table" then return nil end
   local k = A.badges(g).count
   return lf[k], k
+end
+
+-- Where the NEXT whiteout lands. With the mod (ADR 0009): its last SAFE
+-- Pokemon Center 1F (mod.save "lastCenter", kept only when it is one of
+-- exports.safeCenters), on that Center's first warp (the exit mat), else
+-- home (the save's spawn row, SPAWN_HOME before any). Without the mod: the
+-- engine's own World:healPoint. { map, x, y, source }.
+function A.nextRespawn(g)
+  local w = g and g.world
+  if not w then return nil end
+  local loader = g.mods
+  local e = loader and type(loader.exports) == "table" and loader.exports[MOD_ID] or nil
+  if type(e) == "table" and type(e.safeCenters) == "table" then
+    local bucket = loader.modSave and loader.modSave[MOD_ID]
+    local md = g.save and g.save.modData and g.save.modData[MOD_ID]
+    local last = (type(bucket) == "table" and bucket.lastCenter) or (type(md) == "table" and md.lastCenter) or nil
+    local safe = false
+    for k, v in pairs(e.safeCenters) do
+      if v == last or (k == last and v == true) then safe = true end
+    end
+    if last and safe and w.maps and w.maps[last] then
+      local warp = w.maps[last].warps and w.maps[last].warps[1]
+      return { map = last, x = warp and warp.x or 0, y = warp and warp.y or 0, source = "last safe Center" }
+    end
+    local spawnId = (g.save and g.save.spawn) or "SPAWN_HOME"
+    local row = w.landmarks and w.landmarks.spawns and w.landmarks.spawns[spawnId]
+    if row and row.map then return { map = row.map, x = row.x, y = row.y, source = "home" } end
+    return { map = "home", source = "home" }
+  end
+  local ok, hp = pcall(w.healPoint, w)
+  if ok and type(hp) == "table" then return { map = hp.map, x = hp.x, y = hp.y, source = "engine" } end
+  return nil
 end
 
 -- The mod's level cap (exports.levelCap, exports.levelCapOn), read the way

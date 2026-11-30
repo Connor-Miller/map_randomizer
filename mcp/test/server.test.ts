@@ -64,6 +64,7 @@ function answer(req: Req): Record<string, unknown> {
     case "debug_map":
     case "level_to_cap":
     case "debug_exports":
+    case "black_out":
       return { ok: true, result: { echo: req.cmd } };
     default:
       return { ok: false, error: { code: "unknown_command", message: `unknown cmd ${req.cmd}` } };
@@ -361,5 +362,32 @@ test("MCP round 7: level_to_cap, nearest MARKER / marker, debug_exports", async 
   assert.equal(seen.at(-1)!.marker, "quest");
   await client.callTool({ name: "debug_exports", arguments: { set: { levelCap: 20, levelCapOn: true } } });
   assert.deepEqual(seen.at(-1)!.set, { levelCap: 20, levelCapOn: true });
+  await client.close();
+});
+
+test("MCP round 8: black_out, level_to_cap learn, trainers_left limit, shift, use_item learn", async () => {
+  const client = await mcpClient();
+  const b = await client.callTool({ name: "black_out", arguments: {} });
+  assert.ok(!b.isError);
+  assert.equal(seen.at(-1)!.cmd, "black_out");
+  assert.ok((seen.at(-1)!.budget_s as number) > 600, "black_out gets a long budget");
+  await client.callTool({ name: "level_to_cap", arguments: { learn: 2 } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.learn], ["level_to_cap", 2]);
+  const badLearn = await client.callTool({ name: "level_to_cap", arguments: { learn: 7 } });
+  assert.ok(badLearn.isError);
+  await client.callTool({ name: "route_to", arguments: { trainers_left: true, limit: 200 } });
+  assert.deepEqual([seen.at(-1)!.trainers_left, seen.at(-1)!.limit], [true, 200]);
+  await client.callTool({ name: "fight", arguments: { shift: true, next_mon: 2 } });
+  assert.deepEqual([seen.at(-1)!.shift, seen.at(-1)!.next_mon], [true, 2]);
+  await client.callTool({ name: "use_item", arguments: { item: "ESCAPE_ROPE" } });
+  assert.equal(seen.at(-1)!.item, "ESCAPE_ROPE");
+  await client.callTool({ name: "solve_puzzle", arguments: {} });
+  assert.equal(seen.at(-1)!.cmd, "solve_puzzle");
+  const { tools } = await client.listTools();
+  const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
+  assert.ok(desc("route_to").includes("blackout_only") && desc("route_to").includes("toll"));
+  assert.ok(desc("heal").includes("NEXT whiteout"));
+  assert.ok(desc("solve_puzzle").includes("emergency switch"));
+  assert.ok(desc("fight").includes("switch_offer"));
   await client.close();
 });

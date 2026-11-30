@@ -240,6 +240,8 @@ return function(game)
     s.level_cap = cap or json.null
     s.level_cap_on = capOn == nil and json.null or capOn
     s.markers = A.markers(game)
+    -- where the next whiteout lands (the mod's last safe Center, else home)
+    s.respawn = A.nextRespawn(game) or json.null
     s.held = {}
     for b in pairs(held) do s.held[#s.held + 1] = b end
     table.sort(s.held)

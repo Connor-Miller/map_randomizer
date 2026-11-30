@@ -161,7 +161,7 @@ export function createServer(session = new Session()): McpServer {
       "cells, party levels, beaten), battle.waiting_for (action, move, button, yes_no, forget_slot, party, animation...) and " +
       "battle.enemy_slot (which of the trainer's Pokemon is out). With the mod's level cap: level_cap and level_cap_on " +
       "(null when the mod has none), and party_brief marks Pokemon at the cap with (cap). markers: the mod's \"!\" markers " +
-      "on this map ({x, y, kind, label}; [] when it publishes none).",
+      "on this map ({x, y, kind, label}; [] when it publishes none). respawn: where your next whiteout lands ({map, x, y, source}).",
     inputSchema: {
       flags: z.array(z.string()).optional()
         .describe("Event/engine flag names to read, e.g. EVENT_GOT_A_POKEMON_FROM_ELM. A trailing * matches a prefix (EVENT_GOT_*)."),
@@ -262,7 +262,7 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("heal", {
     title: "Heal at a Pokemon Center",
-    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before and party. With go=true it first travels to the nearest heal point (over the randomized doors).",
+    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before, party, respawn (where your NEXT whiteout lands: the mod's last safe Center, else home; respawn_at has the cell) and last_whiteout (where the last one landed). With go=true it first travels to the nearest heal point (over the randomized doors).",
     inputSchema: {
       go: z.boolean().optional().describe("Not at a heal point? Travel to the nearest one first (a Center nurse, Elm's lab healing machine or the Route 26 heal house; running from wild battles; poison is treated with a cure or potion from the bag on the way), then heal."),
       centers_only: z.boolean().optional().describe("With go: only Pokemon Centers."),
@@ -287,7 +287,7 @@ export function createServer(session = new Session()): McpServer {
     // some MCP clients refuse to validate against
     learn: z.union([z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4)]).optional()
       .describe("If a Pokemon wants to learn a 5th move: \"no\" (default) keeps the four, or the slot (1-4) to replace."),
-    shift: z.boolean().optional().describe("Accept the offer to switch when a trainer sends out the next Pokemon. Default false."),
+    shift: z.boolean().optional().describe("The trainer's \"Will you change POKéMON?\" as they send out the next Pokemon: false (default) answers no; true stops with stopped switch_offer (or sends next_mon) so you can pick."),
     on_faint: z.enum(["stop", "next", "run"]).optional()
       .describe("Your Pokemon fainted: stop (default) returns stopped fainted at the switch prompt (answer with switch(slot)); next sends the first healthy one (or next_mon); run tries to flee a wild battle."),
     next_mon: z.number().int().min(1).max(6).optional().describe("Party slot to send in after a faint (default: first healthy)."),
@@ -295,7 +295,8 @@ export function createServer(session = new Session()): McpServer {
   const battleNote =
     " It first plays the battle forward to the action menu (intro lines, send-outs), so the choice always lands on a " +
     "menu that takes input. Returns text (every battle line in order), battle (both sides with HP, waiting_for), party, " +
-    "stopped (action = your next turn; ended = the battle is over, see outcome win/lose/run/caught/fled; fainted = your " +
+    "stopped (action = your next turn; ended = the battle is over, see outcome win/lose/run/caught/fled; switch_offer = " +
+    "with shift=true the trainer's \"Will you change POKéMON?\" is up: switch(slot) answers it; fainted = your " +
     "Pokemon fainted and the game asks for the next one: switch(slot); move_unavailable = the named move is not on the " +
     "Pokemon that is out now, see note; time_budget = out of wall-clock time, call again) and outcome.";
 
@@ -308,7 +309,7 @@ export function createServer(session = new Session()): McpServer {
       "up on whichever Pokemon is out each turn." + battleNote,
     inputSchema: {
       move: z.union([z.string(), z.number().int().min(1).max(4)]).optional()
-        .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the strongest move with PP left."),
+        .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the move with PP that hits this enemy hardest (power x type matchup x STAB, the battle's own chart)."),
       repeat: z.boolean().optional().describe("Keep fighting until the battle ends or until trips."),
       until: z.string().regex(/^(end|status|hp_below:\d+%?)$/).optional()
         .describe("With repeat: end (default), status (your Pokemon got a status), hp_below:N or hp_below:N% (your active Pokemon's HP)."),
@@ -336,7 +337,10 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Use a bag item. In battle it is this turn's action: a ball is thrown, a potion goes to target (party slot, default " +
       "the first healthy). Outside battle a potion-like item (or a key item such as the mod's level-cap candy) is used " +
-      "on target (default slot 1); levels lists level changes and level_cap the cap." + battleNote,
+      "on target (default slot 1); levels lists level changes and level_cap the cap. Field items (ESCAPE_ROPE, REPEL, " +
+      "BICYCLE, SQUIRTBOTTLE, ITEMFINDER, rods) go through the PACK's field arm; a refusal says why (reason refused, note: " +
+      "e.g. an Escape Rope only works in a cave or dungeon). Level-up prompts on the way (\"delete an older move?\", the " +
+      "forget list, an evolution) are played through per learn." + battleNote,
     inputSchema: {
       item: z.string().describe("Item id, e.g. POKE_BALL, POTION."),
       target: z.number().int().min(1).max(6).optional(),
@@ -360,6 +364,9 @@ export function createServer(session = new Session()): McpServer {
       "lists the boulders left and whether you can get next to them from here. " +
       "In the Goldenrod Underground switch room, flip the switches (3, 2, 1 from all off) until the warehouse doors are open. " +
       "Elsewhere: solve the Unown slider puzzle through its own inputs (cursor moves and A presses, the real UI). " +
+      "From the warehouse side (the Route 38 door at 22,11) the switches are behind the shutters, so it flips the " +
+      "emergency switch at (20,11) once instead (never twice: a second flip closes every shutter). flips lists only " +
+      "presses that really changed a switch; reason switch_unreachable or emergency_switch_used says why it stopped. " +
       "If it is not open yet it talks to the panel at x, y (default 3, 2 in a Ruins of Alph chamber). Returns solved, the " +
       "inputs used and the text after. get_state.screen shows the board (grid, cursor, held) while it is open.",
     inputSchema: { x: z.number().int().min(0).optional(), y: z.number().int().min(0).optional() },
@@ -439,8 +446,10 @@ export function createServer(session = new Session()): McpServer {
       "items, story flags, your party's field moves). Returns steps in order: kind (door, warp, connection), from_map, " +
       "exit (the cell to walk to; mat = the direction to push on an exit mat; dir = the edge to step off), to_map, arrival, " +
       "trainers (unbeaten trainers whose sight may cover the walk to that exit, with levels), wild (wild Pokemon on the way), " +
-      "needs_before (in-map requirements like CUT or SURF). If no route exists with what you hold, ok=false with missing " +
-      "(the requirements in the way) and the route that would work once you have them.",
+      "needs_before (in-map requirements like CUT or SURF). warn names one-way drops with no way back (leaving needs a " +
+      "whiteout, with the next respawn) and tolls (the Route 43 Gate's 1000, whether you can pay). If no route exists with " +
+      "what you hold, ok=false with missing (the requirements in the way) and the route that would work once you have them; " +
+      "hint blackout_only (with respawn) when a whiteout would put you on a working route (black_out does it).",
     inputSchema: {
       ...routeTarget,
       avoid_wild: z.boolean().optional().describe("Prefer routes through fewer wild areas."),
@@ -448,7 +457,8 @@ export function createServer(session = new Session()): McpServer {
       brief: z.boolean().optional().describe("true (default here): one short line per hop { map, door, to, exit, arrival, warn }. false: full step detail."),
       marker: z.string().optional().describe("Like nearest MARKER, only markers of this kind."),
       trainers_left: z.boolean().optional()
-        .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Trainers give most of the EXP under level scaling."),
+        .describe("Instead of a route: every unbeaten trainer you can reach now, nearest first, with scaled levels (and vanilla_levels). Each one listed is checked with route_to's own plan; those it would refuse go to blocked with missing. Trainers give most of the EXP under level scaling."),
+      limit: z.number().int().min(1).max(500).optional().describe("With trainers_left: how many to list (default 40)."),
     },
   }, (args) => guard(async () => ok(await session.request("route_to", { ...args, brief: args.brief ?? true }, 60_000))));
 
@@ -557,9 +567,22 @@ export function createServer(session = new Session()): McpServer {
     title: "Level the party to the cap",
     description:
       "With the mod's level cap on and its level-cap candy (a reusable key item: exports.levelCapItem, or the bag item " +
-      "named SUPER_RARE_CANDY) in the bag: use it until every party Pokemon is at the cap. Returns uses, below_cap and ok.",
+      "named SUPER_RARE_CANDY) in the bag: use it until every party Pokemon is at the cap. Learn-move prompts and " +
+      "evolutions are played through: learn \"no\" (default) keeps the four moves, or the slot (1-4) to replace. Returns " +
+      "uses, below_cap, ok, text, and stopped (with note) if a question it can't answer is up.",
+    inputSchema: { learn: battleArgs.learn },
+  }, (args) => guard(async () => ok(await session.request("level_to_cap", args, 600_000))));
+
+  server.registerTool("black_out", {
+    title: "Black out on purpose",
+    description:
+      "Leave a pocket whose only way out is a whiteout (route_to hint blackout_only): walk this map's encounter cells and " +
+      "lose every wild battle without attacking (a damage-free status move, else switching, else the weakest move) until " +
+      "the whole party faints and you land at the next respawn (get_state.respawn). It costs money, like any whiteout. " +
+      "Slow with an over-levelled party: on reason time_budget, call again. Reasons: blacked_out (with landed), " +
+      "no_wild_here, trainer_battle, time_budget.",
     inputSchema: {},
-  }, () => guard(async () => ok(await session.request("level_to_cap", {}, 240_000))));
+  }, () => guard(async () => ok(await session.request("black_out", {}, 900_000))));
 
   server.registerTool("league_next", {
     title: "Elite Four: next room",

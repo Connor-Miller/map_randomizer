@@ -637,6 +637,11 @@ function P.battleLoop(opts)
         if yes == nil then
           return detail == "use_next_mon" and "fainted" or "yes_no", log, battle, wild
         end
+        -- "Will you change POKEMON?" with shift=true and no next_mon: the
+        -- player picks (switch(slot) answers it); it is not a faint
+        if detail == "switch_offer" and yes and not opts.next_mon then
+          return "switch_offer", log, battle, wild
+        end
         if detail == "choice_box" then
           A.top(g).index = yes and 1 or 2
         else
@@ -650,6 +655,19 @@ function P.battleLoop(opts)
         else
           tap("b", 2, 3)
         end
+      elseif w == "party" and detail == "shift" then
+        -- the shift list (YES to the switch offer): next_mon, else back out,
+        -- which answers like NO
+        local menu = A.partyMenu(g)
+        if opts.next_mon and menu then
+          local ok = A.partyMenuChoose(menu, opts.next_mon)
+          if not ok then return "party", log, battle, wild end
+        elseif menu then
+          A.partyMenuCancel(menu)
+        else
+          return "party", log, battle, wild
+        end
+        wait(2)
       elseif w == "party" then
         local menu = A.partyMenu(g)
         -- your Pokemon fainted: with on_faint = "stop" the player picks
@@ -752,12 +770,28 @@ local moveIndex
 function moveIndex(st, want)
   local moves = A.battleMoves(st)
   if want == nil then
-    -- default: the strongest move with PP left
-    local g, best, bestPower = game(), nil, -1
+    -- default: the move with PP left that hits hardest on this enemy: power
+    -- x the type matchup the battle itself uses (Damage.typeMultiplier over
+    -- Battle:matchupsAgainst, x10 = neutral) x STAB
+    local g, best, bestScore = game(), nil, -1
+    local b = st and st.battle
+    local okD, Damage = pcall(require, "src.battle.gen2.Damage")
+    if not okD then Damage = nil end
+    local enemy, me = b and b.enemy, b and b.player
+    local enemyTypes = enemy and b.battlerTypes and b:battlerTypes(enemy) or (enemy and enemy.types) or {}
+    local myTypes = me and b.battlerTypes and b:battlerTypes(me) or (me and me.types) or {}
+    local rows = b and b.matchupsAgainst and b:matchupsAgainst(enemy)
+      or (g.data and g.data.type_chart and g.data.type_chart.matchups)
     for i, mv in ipairs(moves) do
       local def = g.data and g.data.moves and g.data.moves[mv.id]
       local power = def and def.power or 0
-      if (mv.pp or 0) > 0 and power > bestPower then best, bestPower = i, power end
+      local score = power
+      if power > 0 and def and def.type then
+        local mult = Damage and rows and Damage.typeMultiplier(def.type, enemyTypes, rows) or 10
+        score = power * mult / 10
+        for _, t in ipairs(myTypes) do if t == def.type then score = score * 1.5 break end end
+      end
+      if (mv.pp or 0) > 0 and score > bestScore then best, bestScore = i, score end
     end
     return best or 1
   end
@@ -971,7 +1005,8 @@ function C.switch(req)
   local st = A.battleState(game())
   if st then
     local w, detail = A.battleWaiting(game(), st)
-    if (w == "yes_no" and detail == "use_next_mon") or (w == "party" and detail == "forced") then
+    if (w == "yes_no" and (detail == "use_next_mon" or detail == "switch_offer"))
+        or (w == "party" and (detail == "forced" or detail == "shift")) then
       if w == "yes_no" then
         A.battleSetYesNo(st, true)
         tap("a", 2, 3)
@@ -987,7 +1022,9 @@ function C.switch(req)
       wait(2)
       local opts = battleOpts(req)
       local stop, log, battle, wild = P.battleLoop(opts)
-      return battleResult(stop, log, battle, wild, { acted = true, chose = { switch_to = slot, after_faint = true } })
+      local after = (detail == "switch_offer" or detail == "shift") and { after_offer = true } or { after_faint = true }
+      after.switch_to = slot
+      return battleResult(stop, log, battle, wild, { acted = true, chose = after })
     end
   end
   return act(req, function(st)
@@ -1007,6 +1044,57 @@ end
 -- Use a bag item: in battle through the PACK's own path (a ball is thrown,
 -- a potion asks for its target), outside battle through the field PACK
 -- (Game2:usePartyItem) with the target chosen on the party list.
+-- After a field level-up (a Rare Candy, the mod's cap candy): the stats box
+-- and "learned X" lines, "delete an older move to make room for X?" (learn
+-- = a move slot 1-4 answers yes and drops that slot; otherwise no, then yes
+-- to "stop learning X?"), the forget list, an evolution, and the party list
+-- left open. Returns reason ("done", or "choice" with the question when
+-- nothing answers it) and the pages read.
+function P.playThroughLevelUps(learn)
+  local pages = {}
+  local function add(list) for _, p in ipairs(list or {}) do pages[#pages + 1] = p end end
+  local start = frame()
+  while frame() - start < 6000 do
+    if P.timeUp() then return "time_budget", pages end
+    local g = game()
+    if not A.busy(g) then return "done", pages end
+    local top = A.top(g)
+    local name = A.screenName(top)
+    local d = A.dialogue(g)
+    if A.forgetList(g) then
+      local list = A.forgetList(g)
+      wait(2)
+      if type(learn) == "number" and (list.list or {})[learn] then list:finish(learn) else list:finish(nil) end
+      wait(6)
+    elseif name == "src.ui.gen2.EvolutionAnim" then
+      local ph = top.phase
+      if ph == "stopped" or ph == "congrats" or ph == "learn" then tap("a", 2, 4) else wait(4) end
+    elseif A.partyMenu(g) then
+      local m = A.partyMenu(g)
+      if m.itemResult then tap("a", 2, 4) else A.partyMenuCancel(m); wait(4) end
+    elseif d and d.choice ~= json.null and d.choice and not d.choice.pending then
+      local q = (d.page or table.concat(d.lines or {}, " ")):lower()
+      local yes
+      if q:find("stop learning") then yes = type(learn) ~= "number"
+      elseif q:find("make room") or q:find("forget") or q:find("delete") then yes = type(learn) == "number"
+      elseif q:find("nickname") then yes = false end
+      if yes == nil then
+        pages[#pages + 1] = d.page
+        return "choice", pages
+      end
+      local r = P.advanceDialogue({ answers = { yes and "yes" or "no" }, max_presses = 4 })
+      add(r.pages)
+    elseif d then
+      local r = P.advanceDialogue({ max_presses = 12 })
+      add(r.pages)
+      if r.reason == "done" then P.settle(60, 6) end
+    else
+      wait(2)
+    end
+  end
+  return A.busy(game()) and "busy" or "done", pages
+end
+
 function C.use_item(req)
   local item = type(req.item) == "string" and req.item:upper():gsub("[^%w_]", "_") or nil
   if not item then reject("bad_request", "use_item needs item (an item id like POTION or POKE_BALL)") end
@@ -1035,6 +1123,48 @@ function C.use_item(req)
   local before = A.inventoryCount(g, item)
   local levelsBefore = {}
   for i, mon in ipairs(g.save.party or {}) do levelsBefore[i] = mon.level end
+  -- the PACK's field arm first (World:useFieldItem: Escape Rope, Repel,
+  -- Bicycle, Squirtbottle, Itemfinder, rods...); nil = not a field item
+  local w = g.world
+  if w and w.useFieldItem then
+    local map0 = A.mapId(g)
+    local okF, res = pcall(w.useFieldItem, w, item)
+    if okF and res ~= nil then
+      local out
+      if res == "nowhere" then
+        out = P.brief()
+        out.item, out.used, out.ok, out.reason = item, 0, false, "refused"
+        local env = w.map and w.map.def and w.map.def.environment
+        if item == "ESCAPE_ROPE" then
+          if env ~= "CAVE" and env ~= "DUNGEON" then
+            out.note = ("an Escape Rope works only in a cave or dungeon; %s is %s"):format(tostring(map0), tostring(env))
+          else
+            out.note = "the Escape Rope has nowhere to go: no exit is remembered for this cave (the game has no last outdoor map or backup warp)"
+          end
+        else
+          out.note = "\"OAK: This isn't the time to use that!\" (" .. item .. " can't be used here)"
+        end
+        return out
+      end
+      -- a queued field effect (the rope's warp, a repel's line): let it run
+      local text = {}
+      for _ = 1, 60 do
+        if A.busy(game()) or A.mapId(game()) ~= map0 then break end
+        wait(1)
+      end
+      for _ = 1, 4 do
+        if not A.busy(game()) then break end
+        local d = P.advanceDialogue({ max_presses = 10 })
+        for _, p in ipairs(d.pages or {}) do text[#text + 1] = p end
+        P.settle(300, 10)
+      end
+      out = P.brief()
+      out.item, out.used, out.ok, out.text = item, before - A.inventoryCount(game(), item), true, text
+      out.effect = type(res) == "string" and res or json.null
+      if A.mapId(game()) ~= map0 then out.from_map = map0 end
+      return out
+    end
+  end
   local ok, why = A.fieldUseItem(g, item)
   if not ok then reject("item_refused", why or "the item cannot be used here") end
   for _ = 1, 30 do
@@ -1059,11 +1189,13 @@ function C.use_item(req)
       wait(4)
     end
   end
-  local r = P.advanceDialogue({ max_presses = 10 })
-  for _, p in ipairs(r.pages or {}) do text[#text + 1] = p end
+  local learnSlot = req.learn ~= nil and req.learn ~= "no" and tonumber(req.learn) or nil
+  local why2, more = P.playThroughLevelUps(learnSlot)
+  for _, p in ipairs(more) do text[#text + 1] = p end
   P.settle(120, 6)
   local out = P.brief()
   out.item, out.used = item, before - A.inventoryCount(game(), item)
+  if why2 ~= "done" then out.stopped = why2 end
   out.text = text
   out.party = A.partyBrief(game())
   -- levels that moved (a Rare Candy, the mod's cap candy, which is a key
@@ -1075,6 +1207,10 @@ function C.use_item(req)
     end
   end
   if #changed > 0 then out.levels = changed end
+  if out.used == 0 and #text == 0 and #changed == 0 then
+    out.ok = false
+    out.note = item .. " did nothing here: it has no use outside battle on the field or on this Pokemon"
+  end
   local cap, on = A.levelCap(game())
   if cap then out.level_cap, out.level_cap_on = cap, on end
   return out
@@ -1107,19 +1243,37 @@ function C.level_to_cap(req)
     reject("no_item", "the bag has no level-cap candy" .. (item and (" (" .. item .. ")") or ""))
   end
   local uses, text = {}, {}
-  for _ = 1, 6 do
+  local stopped
+  local learnSlot = req.learn ~= nil and req.learn ~= "no" and tonumber(req.learn) or nil
+  if req.learn ~= nil and req.learn ~= "no" and not learnSlot then
+    reject("bad_request", "learn must be \"no\" or a move slot 1-4 to replace")
+  end
+  for _ = 1, 8 do
     local below
     for i, mon in ipairs(game().save.party or {}) do
       if not below and not mon.isEgg and (mon.level or 0) < cap then below = i end
     end
     if not below then break end
-    local r = C.use_item({ item = item, target = below })
+    -- an evolution or a learn prompt left over from the last use
+    if A.busy(game()) then
+      local why, more = P.playThroughLevelUps(learnSlot)
+      for _, t in ipairs(more) do text[#text + 1] = t end
+      if why ~= "done" then stopped = why break end
+    end
+    local r = C.use_item({ item = item, target = below, learn = req.learn })
     for _, t in ipairs(r.text or {}) do text[#text + 1] = t end
     uses[#uses + 1] = { target = below, levels = r.levels or json.null }
+    if r.stopped then stopped = r.stopped break end
     if not r.levels then break end
   end
   local out = P.brief()
   out.item, out.uses, out.text, out.level_cap = item, uses, text, cap
+  if stopped then
+    out.stopped = stopped
+    if stopped == "choice" then
+      out.note = "a question it has no answer for is up: answer it with advance_dialogue, then call level_to_cap again"
+    end
+  end
   local left = {}
   for i, mon in ipairs(game().save.party or {}) do
     if not mon.isEgg and (mon.level or 0) < cap then left[#left + 1] = i end
@@ -1319,7 +1473,10 @@ function C.heal(req)
           :format(here)
       end
     end
-    if ex.lastWhiteout then r.respawn = ex.lastWhiteout end
+    -- where the NEXT whiteout lands (the last one is history)
+    local nr = A.nextRespawn(game())
+    if nr then r.respawn = nr.map; r.respawn_at = nr end
+    if ex.lastWhiteout then r.last_whiteout = ex.lastWhiteout end
   end
   return r
 end
@@ -1481,7 +1638,10 @@ end
 
 function C.route_to(req)
   P.needReady()
-  if req.trainers_left == true then return route().trainersLeft({ assume = req.assume }) end
+  if req.trainers_left == true then
+    return route().trainersLeft({ assume = req.assume, limit = req.limit and int(req.limit, 40, 1, 500, "limit") or nil,
+      map = type(req.map) == "string" and req.map or nil })
+  end
   if req.nearest == "MARKER" or req.marker ~= nil then
     return P.nearestMarkers(type(req.marker) == "string" and req.marker or nil)
   end
@@ -1807,6 +1967,127 @@ function C.grind(req)
 end
 
 
+-- ------------------------------------------------------------------ black out
+
+-- Moves that do no damage and don't end, stall or poison their way through
+-- a battle: what black_out uses so the wild Pokemon does all the hitting.
+local NOT_HARMLESS = {}
+for e in ([[EFFECT_POISON EFFECT_TOXIC EFFECT_BURN EFFECT_LEECH_SEED EFFECT_SANDSTORM
+  EFFECT_CURSE EFFECT_PERISH_SONG EFFECT_DESTINY_BOND EFFECT_SELFDESTRUCT EFFECT_HEAL
+  EFFECT_MORNING_SUN EFFECT_SYNTHESIS EFFECT_MOONLIGHT EFFECT_REST EFFECT_PROTECT
+  EFFECT_ENDURE EFFECT_FORCE_SWITCH EFFECT_TELEPORT EFFECT_SPIKES EFFECT_MIMIC
+  EFFECT_METRONOME EFFECT_MIRROR_MOVE EFFECT_SLEEP_TALK EFFECT_TRANSFORM EFFECT_SUBSTITUTE
+  EFFECT_CONVERSION EFFECT_COUNTER EFFECT_MIRROR_COAT EFFECT_BIDE EFFECT_PAIN_SPLIT
+  EFFECT_PRESENT EFFECT_BATON_PASS EFFECT_SPLASH]]):gmatch("%S+") do NOT_HARMLESS[e] = true end
+
+local function harmlessMove(st)
+  local g = game()
+  local best, bestPp
+  for i, mv in ipairs(A.battleMoves(st)) do
+    local def = g.data and g.data.moves and g.data.moves[mv.id]
+    if def and (def.power or 0) == 0 and (mv.pp or 0) > 0 and not NOT_HARMLESS[def.effect or ""] then
+      if not bestPp or mv.pp > bestPp then best, bestPp = i, mv.pp end
+    end
+  end
+  return best
+end
+
+-- Black out on purpose, to leave a pocket whose only way out is a whiteout
+-- (route_to hint "blackout_only"): walk the encounter cells here and, in each
+-- wild battle, never attack (a harmless status move, else switch to another
+-- healthy Pokemon) until the whole party has fainted. The whiteout warps to
+-- the next respawn (state.respawn). A long job: call again on time_budget.
+function C.black_out(req)
+  P.needReady()
+  local before = A.nextRespawn(game())
+  local battles, turns = 0, 0
+  local function done(reason, extra)
+    local r = P.brief()
+    r.reason, r.battles, r.turns = reason, battles, turns
+    r.respawn = before and before.map or json.null
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+  end
+  local a, b = grindPair()
+  if not a and not A.battleState(game()) then
+    return done("no_wild_here", { note = "no wild encounter cells you can walk to on this map: walk somewhere with grass, a cave floor or water first" })
+  end
+  local toggle = false
+  local map0 = A.mapId(game())
+  for _ = 1, 400 do
+    if P.timeUp() then return done("time_budget") end
+    local g = game()
+    if not A.battleState(g) and not A.battleStarting(g) then
+      if not firstHealthy(g.save.party or {}) or A.mapId(g) ~= map0 then
+        -- the whiteout: read it out, land at the respawn
+        for _ = 1, 4 do
+          if not A.busy(game()) then break end
+          P.advanceDialogue({ max_presses = 20 })
+          P.settle(300, 10)
+        end
+        if A.mapId(game()) ~= map0 or not firstHealthy(game().save.party or {}) then
+          return done("blacked_out", { landed = A.mapId(game()) })
+        end
+      end
+      if A.busy(g) then
+        local d = P.advanceDialogue({ max_presses = 20 })
+        if d.reason == "choice" or d.reason == "screen" then return done(d.reason, { dialogue = d.pages }) end
+      else
+        toggle = not toggle
+        local goal = toggle and a or b
+        if not goal then return done("no_wild_here") end
+        P.walkTo(goal.x, goal.y, { max_frames = 600, hp_guard = 0 })
+      end
+    else
+      P.awaitBattle()
+      local st = A.battleState(game())
+      if st and not (st.battle and st.battle.wild) then
+        return done("trainer_battle", { note = "a trainer battle: black_out only loses to wild Pokemon; fight this one yourself" })
+      end
+      battles = battles + 1
+      for _ = 1, 200 do
+        if P.timeUp() then return done("time_budget") end
+        st = A.battleState(game())
+        if not st then break end
+        local w = A.battleWaiting(game(), st)
+        if w == "action" then
+          local slot = harmlessMove(st)
+          local r
+          if slot then
+            r = fightOnce({ move = slot, on_faint = "next" })
+          else
+            local party = game().save.party or {}
+            local other
+            for i, mon in ipairs(party) do
+              if not mon.isEgg and (mon.hp or 0) > 0 and mon ~= st.battle.player and not other then other = i end
+            end
+            if other then
+              r = C.switch({ slot = other, on_faint = "next" })
+            else
+              -- nothing harmless left: the weakest damaging move (a fainted
+              -- wild Pokemon just brings the next battle)
+              local weakest, wp
+              for i, mv in ipairs(A.battleMoves(st)) do
+                local def = game().data.moves[mv.id]
+                local pw = def and def.power or 0
+                if (mv.pp or 0) > 0 and pw > 0 and (not wp or pw < wp) then weakest, wp = i, pw end
+              end
+              r = fightOnce({ move = weakest, on_faint = "next" })
+            end
+          end
+          turns = turns + 1
+          if r.stopped == "ended" then break end
+        else
+          local stop = P.battleLoop({ on_faint = "next" })
+          if stop == "ended" then break end
+          if stop ~= "action" then return done("battle_" .. tostring(stop)) end
+        end
+      end
+    end
+  end
+  return done("gave_up")
+end
+
 -- ------------------------------------------------------------------ elevators
 
 -- Ride a department-store elevator to `floor` (a floor name like "3F" or
@@ -1883,22 +2164,77 @@ end
 
 local function solveSwitches()
   local pages, flips = {}, {}
+  -- a flip counts only when its EVENT_SWITCH_n really changed; a switch you
+  -- can't reach (the shutters, from the Route 38 side at (22,11)) stops it
+  local failed
   local function flip(i)
-    local r = P.talkTo(SWITCHES[i][1], SWITCHES[i][2], { answers = { "yes" }, max_presses = 10 })
-    for _, p in ipairs(r.pages or {}) do pages[#pages + 1] = p end
-    flips[#flips + 1] = i
-  end
-  if not P.switchesSolved() then
-    for _, i in ipairs({ 3, 2, 1 }) do
-      if A.flag(game(), "EVENT_SWITCH_" .. i) then flip(i) end
+    local flag = "EVENT_SWITCH_" .. i
+    local before = A.flag(game(), flag)
+    local sx, sy = SWITCHES[i][1], SWITCHES[i][2]
+    local ok, r = pcall(P.talkTo, sx, sy, { answers = { "yes" }, max_presses = 10 })
+    if not ok and type(r) == "table" and r.code == "time_budget" then error(r, 0) end
+    if ok then
+      for _, p in ipairs(r.pages or {}) do pages[#pages + 1] = p end
     end
-    for _, i in ipairs({ 3, 2, 1 }) do flip(i) end
+    P.settle(60, 6)
+    if A.flag(game(), flag) ~= before then
+      flips[#flips + 1] = i
+      return true
+    end
+    failed = { switch = i, x = sx, y = sy,
+      why = ok and tostring(r.reason) or tostring(type(r) == "table" and r.message or r) }
+    return false
+  end
+  -- from the warehouse side (Route 38's door at (22,11)) the three switches
+  -- are behind the shutters: the emergency switch (bg_event (20,11), face up
+  -- from (20,12); logic key area UG_EMERGENCY_SWITCH) opens the same set in
+  -- one flip. Only ever flip it while EVENT_EMERGENCY_SWITCH is clear: a
+  -- second flip closes every shutter.
+  local emergency
+  local function switchReachable(i)
+    return A.planPath(game(), SWITCHES[i][1], SWITCHES[i][2] + 1, {}) ~= nil
+  end
+  if not P.switchesSolved() and not switchReachable(3) and not switchReachable(1) then
+    if A.flag(game(), "EVENT_EMERGENCY_SWITCH") then
+      emergency = "already_used"
+    else
+      local w = P.walkTo(20, 12, {})
+      if w.reason == "arrived" then
+        P.face("up")
+        tap("a", 2, 6)
+        local d = P.advanceDialogue({ answers = { "yes" }, max_presses = 12 })
+        for _, p in ipairs(d.pages or {}) do pages[#pages + 1] = p end
+        P.settle(120, 8)
+        emergency = A.flag(game(), "EVENT_EMERGENCY_SWITCH") and "flipped" or "did_not_flip"
+      else
+        emergency = "unreachable"
+      end
+    end
+  end
+  if not P.switchesSolved() and emergency ~= "flipped" and emergency ~= "already_used" then
+    for _, i in ipairs({ 3, 2, 1 }) do
+      if not failed and A.flag(game(), "EVENT_SWITCH_" .. i) then flip(i) end
+    end
+    for _, i in ipairs({ 3, 2, 1 }) do
+      if not failed then flip(i) end
+    end
   end
   local doors = {}
   for n = 1, 11 do doors[n] = A.flag(game(), "EVENT_DOOR_" .. n .. "_OPEN") and true or false end
   local r = P.brief()
   r.ok = P.switchesSolved()
   r.solved, r.flips, r.doors_open, r.pages = r.ok, flips, doors, pages
+  if emergency then r.emergency_switch = emergency end
+  if emergency == "already_used" and not r.ok then
+    r.reason = "emergency_switch_used"
+    r.note = "the emergency switch was already flipped (EVENT_EMERGENCY_SWITCH is set) and the path is still shut; flipping it again would close every shutter, so it was left alone"
+  elseif failed then
+    r.reason = "switch_unreachable"
+    r.failed = failed
+    local reach = A.planPath(game(), failed.x, failed.y + 1, {}) ~= nil
+    r.note = ("switch %d at (%d,%d) did not flip (%s)%s"):format(failed.switch, failed.x, failed.y, failed.why,
+      reach and "" or "; you can't walk to it from here: the switches are behind the shutters, so come in from the other side of the room")
+  end
   return r
 end
 

@@ -593,6 +593,38 @@ local function healReach(world, adj, usable)
   return dist
 end
 
+-- Every node reachable from `from` over the usable edges (a forward flood).
+local function forwardReach(adj, from, usable)
+  local seen, q, head = {}, {}, 1
+  for _, n in ipairs(from) do if not seen[n] then seen[n] = true; q[#q + 1] = n end end
+  while head <= #q do
+    local n = q[head]
+    head = head + 1
+    for _, e in ipairs(adj[n] or {}) do
+      if not seen[e.to] and usable(e) then seen[e.to] = true; q[#q + 1] = e.to end
+    end
+  end
+  return seen
+end
+
+-- The next whiteout's landing as graph nodes, with a label.
+local function respawnNodes(world)
+  local nr = A.nextRespawn(P.game())
+  if not (nr and nr.map and nr.x and world.info[nr.map]) then return {}, nr end
+  local nodes = world.nodesAt(nr.map, nr.x, nr.y)
+  if #nodes == 0 then
+    local r = world.info[nr.map].regionOf(nr.x, nr.y)
+    local n = r and world.nodeOf[nr.map][r]
+    if n then nodes = { n } end
+  end
+  if #nodes == 0 then
+    -- the exit mat itself is a warp tile: the Center's own floor
+    for _, n in pairs(world.nodeOf[nr.map] or {}) do nodes[#nodes + 1] = n; break end
+  end
+  return nodes, nr
+end
+R.respawnNodes = respawnNodes
+
 -- Can the player at (map, x, y) still reach a heal point without blacking
 -- out? (talk_to's one-way warning)
 function R.healReachableAt(mapId, x, y)
@@ -605,6 +637,27 @@ function R.healReachableAt(mapId, x, y)
     if dist[n] and (not best or dist[n] < best) then best = dist[n] end
   end
   return best ~= nil, best
+end
+
+-- A toll on the way: the Route 43 Gate's Rockets take 1000 (all you have,
+-- if less) from anyone walking through while they stand there (their
+-- objects are visible: Route43Gate.asm's shakedown scene). travel_to pays it
+-- (the scene is read out and the money change reported).
+local TOLLS = { ROUTE_43_GATE = { cost = 1000, sprite = "SPRITE_ROCKET", who = "the Rockets in the Route 43 Gate" } }
+local function tollOn(world, mapId)
+  local t = TOLLS[mapId]
+  if not t then return nil end
+  local g = P.game()
+  local present = false
+  for _, obj in ipairs((world.maps[mapId] and world.maps[mapId].objects) or {}) do
+    if obj.sprite == t.sprite and A.objectVisible(g, obj.eventFlag) then present = true end
+  end
+  if not present then return nil end
+  local money = A.money(g) or 0
+  local pay = math.min(t.cost, money)
+  return { map = mapId, cost = t.cost, money = money, affordable = money >= t.cost,
+    text = ("toll: %s take %d (you have %d%s)"):format(t.who, t.cost, money,
+      money >= t.cost and "" or ("; they take all %d"):format(pay)) }
 end
 
 -- Forced battles a hop runs into (a scene that starts a battle you cannot run
@@ -700,6 +753,21 @@ function R.plan(target, opts)
     local relaxed = search(world, adj, start, goals, function(e) return allowed(e) end, opts)
     out.ok = false
     out.reason = relaxed and "requirements" or "unreachable"
+    -- cut off in a pocket: is the goal there after a whiteout?
+    local rnodes, nr = respawnNodes(world)
+    if #rnodes > 0 then
+      local okEdge = function(e) return allowed(e) and Req.eval(e.req, has) end
+      local fromRespawn = search(world, adj, rnodes, goals, okEdge, opts)
+      local here = forwardReach(adj, start, okEdge)
+      local respawnHere = false
+      for _, n in ipairs(rnodes) do if here[n] then respawnHere = true end end
+      if fromRespawn and not respawnHere then
+        out.hint = "blackout_only"
+        out.respawn = nr
+        out.note = ("no way from here with what you hold, but after a whiteout (respawn: %s) the route is %d hops. "
+          .. "Black out (black_out does it), or get what is missing"):format(tostring(nr.map), #fromRespawn)
+      end
+    end
     if relaxed then
       local steps, tail = buildSteps(world, layout, relaxed, has, px, py, pending)
       local missing, seen = {}, {}
@@ -736,12 +804,33 @@ function R.plan(target, opts)
     end
     return true
   end
+  -- a one-way edge into a pocket: from where it lands you can never get back
+  -- to where you were (a heal inside the pocket, Cianwood PC after the Mt.
+  -- Mortar drop, does not make it safe). Leaving then needs a whiteout.
+  local backMemo = {}
+  local function noWayBack(e)
+    if not oneWay(e) then return false end
+    local seen = backMemo[e.to]
+    if not seen then seen = forwardReach(adj, { e.to }, usable); backMemo[e.to] = seen end
+    return not seen[e.from]
+  end
+  local respawnLabel
+  local function respawnText()
+    if respawnLabel == nil then
+      local _, nr = respawnNodes(world)
+      respawnLabel = nr and nr.map or "unknown"
+    end
+    return respawnLabel
+  end
   local idx = 1
   for _, e in ipairs(path) do
     local da, db = hdist[e.from], hdist[e.to]
     local w
     if da and not db then
       w = "no heal point is reachable after it without blacking out"
+    elseif da and noWayBack(e) then
+      w = ("no way back from there: leaving needs a whiteout (next respawn: %s)%s"):format(respawnText(),
+        db and "; a heal point inside is reachable" or "")
     elseif da and db and db - da >= 4 and oneWay(e) then
       w = ("the nearest heal goes from %d to %d hops and there is no way straight back"):format(
         math.floor(da + 0.5), math.floor(db + 0.5))
@@ -758,6 +847,11 @@ function R.plan(target, opts)
   for _, st in ipairs(steps) do
     local f = forcedOn(world, st.to_map)
     if #f > 0 then st.forced = f end
+    local toll = tollOn(world, st.to_map)
+    if toll then
+      st.toll = toll
+      warns[#warns + 1] = toll.text
+    end
   end
   if #warns > 0 then out.warn = warns end
   out.ok = true
@@ -796,6 +890,7 @@ function R.briefSteps(steps)
       end
       if st.manual then warn[#warn + 1] = "manual: " .. st.manual.how end
       if st.cut_off then warn[#warn + 1] = "CUT OFF: " .. st.cut_off end
+      if st.toll then warn[#warn + 1] = st.toll.text end
       if #warn > 0 then h.warn = table.concat(warn, "; ") end
       if st.forced then h.forced = st.forced end
       short[i] = h
@@ -871,6 +966,7 @@ function R.travel(target, opts)
   local done = {}
   local walkOpts = { on_encounter = opts.on_encounter, hp_guard = opts.hp_guard }
   local warns, seenWarn, scenes, sceneCount = {}, {}, {}, {}
+  local tollsPaid = {}
   local money0 = A.money(P.game())
   local function stop(reason, extra)
     local r = P.brief()
@@ -881,6 +977,7 @@ function R.travel(target, opts)
     if money0 and m1 and m1 ~= money0 then r.money_change = m1 - money0 end
     if #warns > 0 then r.warn = warns end
     if #scenes > 0 then r.scenes = scenes end
+    if #tollsPaid > 0 then r.tolls_paid = tollsPaid end
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
   end
@@ -908,6 +1005,10 @@ function R.travel(target, opts)
     local mAfter = A.money(P.game())
     if mBefore and mAfter and mAfter ~= mBefore then
       entry.money_change = mAfter - mBefore  -- a toll (Route 43 Gate) or a gift
+      if TOLLS[entry.map] and mAfter < mBefore then
+        entry.toll_paid = mBefore - mAfter
+        tollsPaid[#tollsPaid + 1] = { map = entry.map, paid = mBefore - mAfter }
+      end
     end
     scenes[#scenes + 1] = entry
     return true
@@ -1115,7 +1216,7 @@ function R.trainersLeft(opts)
   end
   local out = {}
   for _, mapId in ipairs(world.ids) do
-    if not world.outOfScope[mapId] then
+    if not world.outOfScope[mapId] and (not opts.map or opts.map == mapId) then
       for _, obj in ipairs(world.maps[mapId].objects or {}) do
         local t = obj.trainer
         -- spawned (its object flag), unbeaten, and reachable below
@@ -1139,9 +1240,30 @@ function R.trainersLeft(opts)
     return a.map < b.map
   end)
   local limit = opts.limit or 40
-  local shown = {}
-  for i = 1, math.min(limit, #out) do shown[i] = out[i] end
-  return { count = #out, trainers_left = shown, from = { map = map, x = px, y = py } }
+  local shown, blocked = {}, {}
+  -- each one shown is checked with route_to's own plan, so the list never
+  -- names a trainer route_to would refuse (it moves to `blocked`, with what
+  -- is missing)
+  local t0 = os.clock()
+  for i = 1, #out do
+    if #shown >= limit then break end
+    local t = out[i]
+    local ok, plan = true, nil
+    if os.clock() - t0 < 5 then
+      ok, plan = pcall(R.plan, { map = t.map, x = t.x, y = t.y }, { assume = opts.assume, brief = true })
+    end
+    if ok and plan and plan.ok == false then
+      t.missing = plan.missing or json.null
+      t.reason = plan.reason
+      blocked[#blocked + 1] = t
+    else
+      if plan and plan.hops then t.hops = plan.hops end
+      shown[#shown + 1] = t
+    end
+  end
+  local r = { count = #out - #blocked, trainers_left = shown, from = { map = map, x = px, y = py } }
+  if #blocked > 0 then r.blocked = blocked end
+  return r
 end
 
 return R

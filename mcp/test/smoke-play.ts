@@ -19,6 +19,10 @@
 // checkpoint keeping them), icepath (hole boulders), union (boulder past water).
 // Round 7: forget (teach drops the move named), cap (level cap, markers and
 // grind at_cap via debug_exports), lance (league_next through Lance's scene).
+// Round 8 (johto 4242 checkpoints): switchroom (the emergency switch), candy
+// (level_to_cap through a learn prompt and an evolution), rope, pocket (the
+// Mortar pocket warning, blackout_only, the Route 43 toll), shift (the switch
+// offer, trainers_left), blackout (black_out to the respawn).
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -54,7 +58,12 @@ const alive = (p: number) => { try { process.kill(p, 0); return true; } catch { 
 
 try {
   await client.connect(transport);
-  const launched = await call("launch_game", { port: PORT, speed: 10, seed: 12345, scope: "johto" });
+  // SMOKE_PRESET=0: leave the identity's options.lua alone (no seed/scope
+  // preset, mods kept as stored), for segments that only load checkpoints
+  const preset = process.env.SMOKE_PRESET !== "0";
+  const launched = await call("launch_game", preset
+    ? { port: PORT, speed: 10, seed: 12345, scope: "johto" }
+    : { port: PORT, speed: 10, mods: "keep" });
   pid = launched.pid as number;
   log("launch_game", { pid, port: launched.port });
 
@@ -207,6 +216,7 @@ try {
     const full = (await client.callTool({ name: "route_to", arguments: { key_area: "BUGSY", brief: false } }, undefined, { timeout: 120_000 }).then((r) => (r.content as Array<{ text: string }>)[0]!.text));
     calls += 2;
     const b = JSON.parse(brief) as R;
+    assert.equal(b.ok, true, `route_to BUGSY from j12345b-07 failed: ${brief.slice(0, 300)}`);
     log("route_to brief", { hops: b.hops, brief_bytes: brief.length, full_bytes: full.length, first: (b.steps as R[])[0] });
     assert.ok(brief.length < full.length);
   }
@@ -526,6 +536,75 @@ try {
     log("league_next to Lance", { reason: l.reason, map: l.map });
     assert.equal(l.reason, "battle");
     assert.equal(l.map, "LANCES_ROOM");
+  }
+
+  // round 8: johto 4242 checkpoints (the identity's level cap is on) ----------
+
+  if (want("switchroom")) {
+    await call("checkpoint_load", { name: "j4242-10-blocked-switch-room" });  // warehouse side (22,11)
+    const p = await call("solve_puzzle");
+    log("switch room from the warehouse side", { solved: p.solved, flips: p.flips, emergency: p.emergency_switch, reason: p.reason });
+    assert.equal(p.solved, true);
+    assert.equal(p.emergency_switch, "flipped");
+    assert.deepEqual(p.flips, []);
+    const w = await call("walk_to", { x: 10, y: 2 });
+    assert.equal(w.reason, "arrived");
+  }
+
+  if (want("candy")) {
+    await call("checkpoint_load", { name: "j4242-03-glacierbadge" });          // Chikorita L9, cap 16
+    const c = await call("level_to_cap", { learn: 2 });
+    log("level_to_cap through a learn prompt and an evolution", { ok: c.ok, stopped: c.stopped, party: c.party });
+    assert.equal(c.ok, true);
+    assert.equal(c.stopped, undefined);
+    assert.ok((c.party as string[])[0]?.startsWith("BAYLEEF L16"));
+  }
+
+  if (want("rope")) {
+    await call("checkpoint_load", { name: "j4242-09-burned-rival" });          // Burned Tower 1F, a dungeon
+    const r = await call("use_item", { item: "ESCAPE_ROPE" });
+    log("Escape Rope", { used: r.used, map: r.map, from: r.from_map, text: r.text });
+    assert.equal(r.used, 1);
+    assert.notEqual(r.map, "BURNED_TOWER_1F");
+  }
+
+  if (want("pocket")) {
+    await call("checkpoint_load", { name: "j4242-01-starter" });
+    const r = await call("route_to", { key_area: "PRYCE" });
+    log("Pryce route warns of the Mortar pocket", r.warn);
+    assert.ok((r.warn as string[] ?? []).some((w) => w.includes("no way back")));
+    await call("checkpoint_load", { name: "j4242-07-plainbadge" });           // the Whitney pocket
+    const st = await call("get_state");
+    const out = await call("route_to", { map: (st.respawn as R).map as string });
+    log("blackout_only from the Whitney pocket", { reason: out.reason, hint: out.hint, respawn: out.respawn });
+    assert.equal(out.hint, "blackout_only");
+    await call("checkpoint_load", { name: "j4242-04-pidgey-caught" });        // Route 43
+    const gate = await call("route_to", { map: "ROUTE_43_GATE" });
+    log("Route 43 Gate toll", gate.warn);
+    assert.ok((gate.warn as string[] ?? []).some((w) => w.startsWith("toll:")));
+  }
+
+  if (want("shift")) {
+    await call("checkpoint_load", { name: "j4242-05-whitney-gym" });
+    await call("talk_to", { x: 9, y: 6 });                                       // Lass Bridget, three Pokemon
+    let f = await call("fight", { shift: true });
+    for (let i = 0; i < 4 && f.stopped === "action"; i++) f = await call("fight", { shift: true });
+    log("the switch offer", { stopped: f.stopped, chose: f.chose });
+    assert.equal(f.stopped, "switch_offer");
+    const sw = await call("switch", { slot: 2 });
+    log("switch at the offer", { chose: sw.chose, stopped: sw.stopped });
+    assert.equal((sw.chose as R).after_offer, true);
+    const left = await call("route_to", { trainers_left: true });
+    assert.ok(!(left.trainers_left as R[]).some((t) => t.missing), "listed trainers are all reachable");
+  }
+
+  if (want("blackout")) {
+    await call("checkpoint_load", { name: "j4242-04-pidgey-caught" });        // Route 43, cap-level party
+    const st = await call("get_state");
+    const b = await call("black_out");
+    log("black_out", { reason: b.reason, battles: b.battles, turns: b.turns, landed: b.landed, respawn: st.respawn });
+    assert.equal(b.reason, "blacked_out");
+    assert.equal(b.landed, (st.respawn as R).map);
   }
 
   const stopped = await call("stop_game");
