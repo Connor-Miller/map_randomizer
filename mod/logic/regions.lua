@@ -77,9 +77,9 @@ function Regions.build(def, tileset, obstacles, solids, stoppers)
       warpAt[k] = warpAt[k] or i
     end
   end
-  local obsAt = {}
+  local obsAt, obsPass = {}, {}
   for _, o in ipairs(obstacles or {}) do
-    if inb(o.x, o.y) then obsAt[key(o.x, o.y)] = o.id end
+    if inb(o.x, o.y) then obsAt[key(o.x, o.y)] = o.id; obsPass[key(o.x, o.y)] = o.pass end
   end
 
   local solidAt = {}
@@ -126,7 +126,12 @@ function Regions.build(def, tileset, obstacles, solids, stoppers)
 
   local function enterTag(fromCl, toCl, k, dir)
     if toCl == "cut" then return "CUT" end
-    if toCl == "obs" then return "obs:" .. obsAt[k] end
+    if toCl == "obs" then
+      -- a guard that pushes you on in the direction you came (`pass`) is free
+      -- that way
+      if obsPass[k] == dir then return false end
+      return "obs:" .. obsAt[k]
+    end
     if toCl == "land" then return false end
     if toCl == "water" or toCl == "current" then
       if WATERISH[fromCl] then return false end
@@ -204,7 +209,9 @@ function Regions.build(def, tileset, obstacles, solids, stoppers)
         -- leaving an obstacle needs its requirement too: a player who
         -- arrives behind a guard (a staircase whose step-down lands on him)
         -- must not walk through him
-        if here == "obs" and tag == false then tag = "obs:" .. obsAt[key(x, y)] end
+        if here == "obs" and tag == false and obsPass[key(x, y)] ~= dir then
+          tag = "obs:" .. obsAt[key(x, y)]
+        end
       end
       if tag ~= nil and stopAt[key(nx, ny)] and tag == false then
         -- a step into a cell where a stopper may stand: blocked while it is

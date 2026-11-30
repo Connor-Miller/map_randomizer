@@ -47,6 +47,9 @@ whirlpool), `WATERFALL` (climbing a waterfall tile; going down is free), `CUT`,
 or an obstacle id. Ledge drops and currents are free one-way edges. Entering
 *and* leaving an obstacle cell need its requirement, so a player who arrives
 behind a guard (a staircase whose forced step lands on him) cannot walk past.
+An obstacle with a `pass` direction is free in that direction only: Route 32's
+Cooltrainer scene pushes you up toward Violet, so `pass = "up"` lets the
+player head north without the egg and still stops them going south.
 
 A person who never moves away is a wall on every map: a standing movement
 (`catalog.standingMovements`: STILL, STANDING_*, SPINRANDOM_*, POKEMON,

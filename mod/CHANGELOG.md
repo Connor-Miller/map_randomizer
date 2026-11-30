@@ -84,6 +84,9 @@
 - People who always stand on a cell (a standing movement and no event flag)
   are walls in the logic. The Route 32 Cooltrainer (19,8) no longer gives a
   way round the Togepi-egg coord event. `LOGIC_VERSION` 2026-11-29.7.
+- That gate is one-way: the scene pushes you two steps up, toward Violet, so
+  heading north past him never needs the egg (catalog obstacles take a
+  `pass` direction). `LOGIC_VERSION` 2026-11-29.8.
 - Completion is sticky. Each item beaten goes into a per-save record
   (`exports.completed`), so the Elite Four and Lance stay counted after Indigo
   Plateau's Center clears their flags for a rematch.

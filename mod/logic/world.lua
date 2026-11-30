@@ -93,17 +93,17 @@ function World.build(maps, tilesets, catalog, data, scope)
   local obstaclesByMap = {}       -- map -> list of { x, y, id }
   local patchesByMap = {}
   local scriptedTiles = {}        -- map -> { [warpIndex] = reason }
-  local function addObstacle(map, x, y, id, r)
+  local function addObstacle(map, x, y, id, r, pass)
     obstacleReq[id] = r
     local list = obstaclesByMap[map] or {}
     obstaclesByMap[map] = list
-    list[#list + 1] = { x = x, y = y, id = id }
+    list[#list + 1] = { x = x, y = y, id = id, pass = pass }
   end
 
   for _, o in ipairs(catalog.obstacles or {}) do
     local w, h = o.w or 1, o.h or 1
     for dy = 0, h - 1 do
-      for dx = 0, w - 1 do addObstacle(o.map, o.x + dx, o.y + dy, o.id, o.req) end
+      for dx = 0, w - 1 do addObstacle(o.map, o.x + dx, o.y + dy, o.id, o.req, o.pass) end
     end
   end
 

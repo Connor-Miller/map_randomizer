@@ -394,19 +394,21 @@ do
   check(w.info.ROUTE_32.classAt(19, 8) == nil, "Route 32 (19,8) is a wall (the Cooltrainer)")
   local adjR = {}
   for _, e in ipairs(w.edges) do adjR[e.from] = adjR[e.from] or {}; table.insert(adjR[e.from], e) end
-  local function southOf(has)
+  local function reaches(fromY, toY, has)
     local seen, q, h = {}, {}, 1
-    for _, n in ipairs(w.nodesAt("ROUTE_32", 18, 5)) do seen[n] = true; q[#q + 1] = n end
+    for _, n in ipairs(w.nodesAt("ROUTE_32", 18, fromY)) do seen[n] = true; q[#q + 1] = n end
     while h <= #q do
       local n = q[h]; h = h + 1
       for _, e in ipairs(adjR[n] or {}) do
         if w.nodes[e.to].map == "ROUTE_32" and not seen[e.to] and Req.eval(e.req, has) then seen[e.to] = true; q[#q + 1] = e.to end
       end
     end
-    for _, n in ipairs(w.nodesAt("ROUTE_32", 18, 10)) do if seen[n] then return true end end
+    for _, n in ipairs(w.nodesAt("ROUTE_32", 18, toY)) do if seen[n] then return true end end
     return false
   end
-  check(not southOf({}) and southOf({ ROUTE32_OPEN = true }), "Route 32 south of Violet needs ROUTE32_OPEN (no way round him)")
+  check(not reaches(5, 10, {}) and reaches(5, 10, { ROUTE32_OPEN = true }), "Route 32 south of Violet needs ROUTE32_OPEN (no way round him)")
+  -- the scene pushes you UP, so heading north past him is never stopped
+  check(reaches(10, 5, {}), "Route 32 north to Violet is free (the push is one-way)")
 end
 
 -- ------------------------------------------------------------ static battles

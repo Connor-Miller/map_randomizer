@@ -153,25 +153,27 @@ C.pocketMaps = {
 -- Elevator cars: their 0xff door reaches every floor with a door into them.
 C.elevators = { "GOLDENROD_DEPT_STORE_ELEVATOR", "CELADON_DEPT_STORE_ELEVATOR" }
 
-local function cells(list, map, req, id, note)
+local function cells(list, map, req, id, note, pass)
   local out = {}
   for _, c in ipairs(list) do
-    out[#out + 1] = { id = id, map = map, x = c[1], y = c[2], req = req, note = note }
+    out[#out + 1] = { id = id, map = map, x = c[1], y = c[2], req = req, note = note, pass = pass }
   end
   return out
 end
 
 C.obstacles = {}
-local function obstacle(map, xy, req, id, note)
-  for _, o in ipairs(cells(xy, map, req, id, note)) do C.obstacles[#C.obstacles + 1] = o end
+local function obstacle(map, xy, req, id, note, pass)
+  for _, o in ipairs(cells(xy, map, req, id, note, pass)) do C.obstacles[#C.obstacles + 1] = o end
 end
 
 -- NewBarkTown.asm coord_events 1,8 / 1,9: the teacher stops you leaving west
 obstacle("NEW_BARK_TOWN", { { 1, 8 }, { 1, 9 } }, "STARTER", "new_bark_teacher")
 -- ElmsLab.asm LabTryToLeaveScript (scene CANT_LEAVE)
 obstacle("ELMS_LAB", { { 4, 6 }, { 5, 6 } }, "STARTER", "elms_lab_cant_leave")
--- Route32.asm Route32CooltrainerMStopsYouScene until the Togepi egg
-obstacle("ROUTE_32", { { 18, 8 } }, "ROUTE32_OPEN", "route32_cooltrainer")
+-- Route32.asm Route32CooltrainerMStopsYouScene until the Togepi egg. The
+-- scene pushes you two steps UP (Movement_Route32CooltrainerMPushesYouBackToViolet),
+-- so heading north is never stopped: the gate is one-way.
+obstacle("ROUTE_32", { { 18, 8 } }, "ROUTE32_OPEN", "route32_cooltrainer", nil, "up")
 -- AzaleaTown.asm: the Slowpoke Tail Rocket at the well until Kurt goes in
 obstacle("AZALEA_TOWN", { { 31, 9 } }, "KURT_TALKED", "azalea_well_rocket")
 -- Route36.asm SudowoodoScript: checkitem SQUIRTBOTTLE

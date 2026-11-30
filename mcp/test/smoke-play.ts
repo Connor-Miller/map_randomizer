@@ -438,7 +438,14 @@ try {
   if (want("menu")) {
     await call("checkpoint_load", { name: "j12345d-19-dept-shopped" });
     await call("travel_to", { map: "GOLDENROD_DEPT_STORE_6F" });
-    await call("walk_to", { x: 9, y: 2 });
+    // the machines (8-11,1) are read from y=2, where the Lass walks 9..11:
+    // retry until the player stands under one rather than facing her
+    let under = false;
+    for (let i = 0; i < 6 && !under; i++) {
+      const w = await call("walk_to", { x: 9 + (i % 3), y: 2 });
+      under = w.reason === "arrived" && w.y === 2;
+    }
+    assert.ok(under, "stood under a vending machine");
     await call("press", { buttons: ["up", "a"] });                  // the vending machine above
     const m = await call("advance_dialogue");
     log("vending machine menu", { reason: m.reason, menu: m.menu });
