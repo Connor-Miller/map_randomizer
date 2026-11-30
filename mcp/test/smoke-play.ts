@@ -189,10 +189,11 @@ try {
       }
     }
     assert.ok(target, "no target 2+ shuffled doors away without trainers on the way");
-    // a trainer may still walk into the way (spinners, walkers): fight and go on
+    // a trainer may still walk into the way (spinners, walkers), or a wild
+    // Wrap/Bind may trap you (no run): fight and go on
     let t = await call("travel_to", { map: target, on_encounter: "run" });
     const hops: R[] = [...(t.hops_done as R[])];
-    for (let i = 0; i < 3 && (t.reason === "trainer" || t.reason === "battle"); i++) {
+    for (let i = 0; i < 3 && ["trainer", "battle", "trapped"].includes(t.reason as string); i++) {
       await call("fight", { repeat: true, lethal_risk: false, on_faint: "next" });
       await call("advance_dialogue");
       t = await call("travel_to", { map: target, on_encounter: "run" });
