@@ -2697,12 +2697,20 @@ for e in ([[EFFECT_POISON EFFECT_TOXIC EFFECT_BURN EFFECT_LEECH_SEED EFFECT_SAND
   EFFECT_CONVERSION EFFECT_COUNTER EFFECT_MIRROR_COAT EFFECT_BIDE EFFECT_PAIN_SPLIT
   EFFECT_PRESENT EFFECT_BATON_PASS EFFECT_SPLASH]]):gmatch("%S+") do NOT_HARMLESS[e] = true end
 
+-- A move the battle will take now: PP left and not Disabled (choosing a
+-- Disabled one is refused and spends no turn).
+local function moveUsable(st, mv)
+  local b = st and st.battle
+  local vol = b and b.player and b.volatile and b:volatile(b.player) or {}
+  return (mv.pp or 0) > 0 and vol.disabled ~= mv.id
+end
+
 local function harmlessMove(st)
   local g = game()
   local best, bestPp
   for i, mv in ipairs(A.battleMoves(st)) do
     local def = g.data and g.data.moves and g.data.moves[mv.id]
-    if def and (def.power or 0) == 0 and (mv.pp or 0) > 0 and not NOT_HARMLESS[def.effect or ""] then
+    if def and (def.power or 0) == 0 and moveUsable(st, mv) and not NOT_HARMLESS[def.effect or ""] then
       if not bestPp or mv.pp > bestPp then best, bestPp = i, mv.pp end
     end
   end
@@ -2837,8 +2845,9 @@ function C.black_out(req)
               for i, mv in ipairs(A.battleMoves(st)) do
                 local def = game().data.moves[mv.id]
                 local pw = def and def.power or 0
-                if (mv.pp or 0) > 0 and pw > 0 and (not wp or pw < wp) then weakest, wp = i, pw end
+                if moveUsable(st, mv) and pw > 0 and (not wp or pw < wp) then weakest, wp = i, pw end
               end
+              -- (none usable: the default pick, Struggle when every move is dry)
               r = fightOnce({ move = weakest, on_faint = "next" })
             end
           end
