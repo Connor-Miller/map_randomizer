@@ -1,5 +1,6 @@
 // Integration smoke test for the player tools against the REAL game, over
-// this MCP server on stdio. Johto seed 12345 (the playtest seed). Segments:
+// this MCP server on stdio. Segments (SMOKE_PRESET=0 keeps the identity's options.lua
+// as it is; the default presets johto seed 12345 first):
 //   starter  a new game through Mom, Elm and the Cyndaquil ball: the jingle
 //            page ("received CYNDAQUIL!") and the picture box in advance_dialogue
 //   battle   a wild battle on Route 29: fight, then run
@@ -7,12 +8,14 @@
 //   buy      one Poke Ball at the shuffled Mahogany Mart door
 //   travel   travel_to across two shuffled doors (Cherrygrove -> Ecruteak ->
 //            Earl's Academy)
-// The later segments start from the playtest checkpoints j12345-02-cherrygrove
-// and j12345-14-route30-healed (crystal-dev identity). Run: npm run smoke:play
+// The later segments start from playtest checkpoints with a stored layout
+// (j12345c-*, j12345d-*, j4242-*; crystal-dev identity). The older j12345-*
+// and j12345b-* saves predate stored layouts (every load rebuilds the layout
+// with today's logic), so no segment uses them. Run: npm run smoke:play
 // (SMOKE_ONLY=heal,buy picks segments). Later segments: poison (hp_low and
 // heal go, set up with debug_party), repeat (fight repeat), scaled (trainer
 // level previews, trainers_left), brief (route_to sizes), puzzle (manual_step
-// then solve_puzzle in the Omanyte chamber, from j12345b-08-beat-nathan), grind.
+// then solve_puzzle in the Omanyte chamber, set up from j12345c-01-starter), grind.
 // Round 6: faint (stop at the switch prompt in Karen's room), hatch (an Egg
 // hatching mid-grind), door (stairs you stand on, the pocket Center 2F), pc,
 // menu (a vending machine's script menu), cianwood (path boulders and the
@@ -94,7 +97,7 @@ try {
   }
 
   if (want("battle")) {
-    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
     await call("debug_teleport", { map: "ROUTE_29", x: 48, y: 12 });
     let met: R | undefined;
     for (let i = 0; i < 20 && !met; i++) {
@@ -123,7 +126,7 @@ try {
   // heal, buy and travel do not assume a door layout: the seed's layout
   // changes whenever the logic's catalog does.
   if (want("heal")) {
-    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
     await call("debug_party", { slot: 1, hp: 9 });
     // test setup: inside a Center (the route there depends on the layout of
     // the day, and may cross trainers); heal({go}) is covered by healpoint
@@ -135,7 +138,7 @@ try {
   }
 
   if (want("buy")) {
-    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
     await call("debug_teleport", { map: "MAHOGANY_MART_1F", x: 3, y: 6 });  // test setup: a mart that sells balls
     const b = await call("buy", { item: "POKE_BALL", count: 1 });
     log("buy", { bought: b.bought, spent: b.spent, money: b.money, stock: b.stock, problem: b.problem });
@@ -143,7 +146,7 @@ try {
   }
 
   if (want("travel")) {
-    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
     let target: string | undefined;
     for (const m of ["ECRUTEAK_CITY", "AZALEA_TOWN", "VIOLET_CITY", "GOLDENROD_CITY", "OLIVINE_CITY", "MAHOGANY_TOWN",
       "BLACKTHORN_CITY", "CIANWOOD_CITY", "ROUTE_32", "ROUTE_31", "ROUTE_34", "ROUTE_35", "ROUTE_36", "ROUTE_37",
@@ -169,7 +172,7 @@ try {
 
   if (want("poison")) {
     // poison-aware walking (debug_party sets up the poisoned, low-HP lead)
-    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
     await call("debug_teleport", { map: "ROUTE_29", x: 40, y: 8 });
     await call("debug_party", { slot: 1, hp: 8, status: "poison" });
     const w = await call("walk_to", { x: 8, y: 8, on_encounter: "run" });
@@ -183,7 +186,7 @@ try {
   }
 
   if (want("repeat")) {
-    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
     await call("debug_teleport", { map: "ROUTE_29", x: 48, y: 12 });
     let met = false;
     for (let i = 0; i < 20 && !met; i++) {
@@ -200,29 +203,36 @@ try {
   }
 
   if (want("scaled")) {
-    await call("checkpoint_load", { name: "j12345b-07-ruins-before-nathan" });
+    await call("checkpoint_load", { name: "j12345c-02-route32" });            // Route 32's Fishers, unbeaten
     const st = await call("get_state");
-    const nathan = (st.nearby_trainers as R[]).find((t) => String(t.name).includes("NATHAN"));
-    log("scaled trainer", nathan && { name: nathan.name, party_levels: nathan.party_levels, vanilla_levels: nathan.vanilla_levels, species: nathan.party_species });
-    assert.ok(nathan && (nathan.party_levels as number[])[0]! < (nathan.vanilla_levels as number[])[0]!);
+    const tr = (st.nearby_trainers as R[]).find((t) => !t.beaten && Array.isArray(t.vanilla_levels));
+    log("scaled trainer", tr && { name: tr.name, party_levels: tr.party_levels, vanilla_levels: tr.vanilla_levels });
+    assert.ok(tr && Math.max(...(tr.party_levels as number[])) < Math.max(...(tr.vanilla_levels as number[])));
     const left = await call("route_to", { trainers_left: true });
     log("trainers_left", { count: left.count, first: (left.trainers_left as R[]).slice(0, 3) });
   }
 
   if (want("brief")) {
-    await call("checkpoint_load", { name: "j12345b-07-ruins-before-nathan" });
-    const res = await client.callTool({ name: "route_to", arguments: { key_area: "BUGSY" } }, undefined, { timeout: 120_000 });
+    await call("checkpoint_load", { name: "j12345c-04-natpark" });
+    // the first gym the layout lets you reach from here (several hops away)
+    let area = "";
+    for (const k of ["BUGSY", "WHITNEY", "FALKNER", "MORTY", "CHUCK", "JASMINE", "PRYCE", "CLAIR"]) {
+      const p = await call("route_to", { key_area: k });
+      if (p.ok && (p.hops as number) >= 3) { area = k; break; }
+    }
+    assert.ok(area, "no gym 3+ hops away is reachable from j12345c-04");
+    const res = await client.callTool({ name: "route_to", arguments: { key_area: area } }, undefined, { timeout: 120_000 });
     const brief = (res.content as Array<{ text: string }>)[0]!.text;
-    const full = (await client.callTool({ name: "route_to", arguments: { key_area: "BUGSY", brief: false } }, undefined, { timeout: 120_000 }).then((r) => (r.content as Array<{ text: string }>)[0]!.text));
+    const full = (await client.callTool({ name: "route_to", arguments: { key_area: area, brief: false } }, undefined, { timeout: 120_000 }).then((r) => (r.content as Array<{ text: string }>)[0]!.text));
     calls += 2;
     const b = JSON.parse(brief) as R;
-    assert.equal(b.ok, true, `route_to BUGSY from j12345b-07 failed: ${brief.slice(0, 300)}`);
+    assert.equal(b.ok, true, `route_to ${area} failed: ${brief.slice(0, 300)}`);
     log("route_to brief", { hops: b.hops, brief_bytes: brief.length, full_bytes: full.length, first: (b.steps as R[])[0] });
     assert.ok(brief.length < full.length);
   }
 
   if (want("puzzle")) {
-    await call("checkpoint_load", { name: "j12345b-08-beat-nathan" });
+    await call("checkpoint_load", { name: "j12345c-01-starter" });            // Omanyte puzzle unsolved
     await call("debug_teleport", { map: "RUINS_OF_ALPH_OMANYTE_CHAMBER", x: 3, y: 6 });
     const t = await call("travel_to", { map: "RUINS_OF_ALPH_INNER_CHAMBER" });
     log("travel_to before the puzzle", { reason: t.reason, manual: t.manual });
@@ -235,7 +245,7 @@ try {
   }
 
   if (want("grind")) {
-    await call("checkpoint_load", { name: "j12345-02-cherrygrove" });
+    await call("checkpoint_load", { name: "j12345c-01-starter" });
     await call("debug_teleport", { map: "ROUTE_29", x: 48, y: 12 });
     const gr = await call("grind", { battles: 2 });
     log("grind", { reason: gr.reason, battles: gr.battles, heals: gr.heals, level_before: gr.level_before, level_after: gr.level_after });
@@ -275,7 +285,14 @@ try {
 
   if (want("scene")) {
     await call("checkpoint_load", { name: "j12345c-03-peter-beaten" });
-    const t = await call("travel_to", { map: "VIOLET_CITY", on_encounter: "run" });
+    await call("debug_party", { slot: 1, hp: 99 });  // test setup: the save's lead is at 5 HP
+    // a wandering trainer may spot you on the way: fight, then carry on
+    let t = await call("travel_to", { map: "VIOLET_CITY", on_encounter: "run" });
+    for (let i = 0; i < 4 && (t.reason === "trainer" || t.reason === "battle"); i++) {
+      await call("fight", { repeat: true, lethal_risk: false, on_faint: "next" });
+      await call("advance_dialogue");
+      t = await call("travel_to", { map: "VIOLET_CITY", on_encounter: "run" });
+    }
     log("travel through Route 32", { ok: t.ok, reason: t.reason, scenes: t.scenes });
     assert.equal(t.ok, true);
   }
@@ -300,8 +317,17 @@ try {
   }
 
   if (want("intro")) {
-    await call("checkpoint_load", { name: "j12345b-07-ruins-before-nathan" });
-    const w = await call("walk_to", { x: 4, y: 21, avoid_trainers: false });
+    await call("checkpoint_load", { name: "j12345c-02-route32" });
+    // step into an unbeaten trainer's sight
+    const here = await call("get_state");
+    let w: R = {};
+    for (const t of (here.nearby_trainers as R[]).filter((t) => !t.beaten)) {
+      for (const c of (t.sight_cells as number[][]).slice().reverse()) {
+        w = await call("walk_to", { x: c[0]!, y: c[1]!, avoid_trainers: false });
+        if (w.reason === "trainer") break;
+      }
+      if (w.reason === "trainer") break;
+    }
     assert.equal(w.reason, "trainer");
     const f = await call("fight", {});  // no advance_dialogue: fight reads the intro itself
     log("fight after a trainer spots you", { stopped: f.stopped, text: (f.text as string[]).slice(0, 4) });
@@ -545,8 +571,11 @@ try {
     const p = await call("solve_puzzle");
     log("switch room from the warehouse side", { solved: p.solved, flips: p.flips, emergency: p.emergency_switch, reason: p.reason });
     assert.equal(p.solved, true);
-    assert.equal(p.emergency_switch, "flipped");
-    assert.deepEqual(p.flips, []);
+    // Alone, the switches are behind the shutters here and the emergency
+    // switch does it (flips []). After the "switches" segment in the same
+    // session the shutters stay open across checkpoint_load (state the save
+    // does not reset), so 3, 2, 1 are reachable and really flipped.
+    assert.ok(p.emergency_switch === "flipped" ? (p.flips as number[]).length === 0 : (p.flips as number[]).length > 0);
     const w = await call("walk_to", { x: 10, y: 2 });
     assert.equal(w.reason, "arrived");
   }
