@@ -1088,6 +1088,21 @@ end
 -- battle, dialogue, a requirement the player does not hold, or anything
 -- unexpected, and says where.
 local puzzleFor
+
+-- The cell solve_puzzle aims at: the walk's own goal, unless a person
+-- stands on it (a key area's leader, Chuck at (4,1)); then a free cell next
+-- to it. A warp tile is a good target, the solver walks onto ladders and
+-- doors: Union Cave B1F's ladder (3,11) is the goal, and the old
+-- "standable" rule (plain floor, no warp tile) moved it to (2,11), from
+-- which no push sequence exists (full 4242, travel_to(SABRINA)).
+function R.puzzleGoal(g, goal)
+  if not goal then return nil end
+  if A.npcAt(g, goal.x, goal.y) then
+    local nx, ny = A.standableNear(g, goal.x, goal.y)
+    return { x = nx, y = ny }
+  end
+  return goal
+end
 local function world0() return (context()) end
 
 -- A walk that failed on a puzzle map: the puzzle, as a manual step. The
@@ -1122,12 +1137,9 @@ puzzleFor = function(r)
     known = ok and type(list) == "table" and #list > 0
   end
   local npc = r.blocked_by_npc
-  -- the walk's goal may be a person's cell (a key area's leader, Chuck at
-  -- (4,1)): aim the boulder solver at a free cell next to it instead
   if r.goal then
-    local g = P.game()
-    local nx, ny = A.standableNear(g, r.goal.x, r.goal.y)
-    if nx ~= r.goal.x or ny ~= r.goal.y then r = setmetatable({ goal = { x = nx, y = ny } }, { __index = r }) end
+    local goal = R.puzzleGoal(P.game(), r.goal)
+    if goal.x ~= r.goal.x or goal.y ~= r.goal.y then r = setmetatable({ goal = goal }, { __index = r }) end
   end
   if (known or (npc and npc.sprite == "SPRITE_BOULDER")) and r.goal and not PUZZLE_MAPS[map] then
     return { id = map .. ":boulders", label = "Strength boulders on " .. map, map = map,
