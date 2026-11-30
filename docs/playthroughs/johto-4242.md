@@ -48,3 +48,42 @@ the run restarts as a new game: seed 4242 now builds a different layout
 (LOGIC_VERSION 2026-11-29.9, derived 4242, beatable, 0 strandings).
 Restart checkpoints are named `j4242r-<nn>-<label>`; the `j4242-*` ones
 belong to the old layout.
+
+## Restart segment 1 (seed 4242, frozen at 7919f7e)
+
+1. **Result: 5 badges, then truly blocked.** `get_progress` 5/13. Launch confirmed seed 4242, `logic_version` 2026-11-29.9, `level_cap_on` true, cap 9, SUPER_RARE_CANDY in bag. (HEAD moved to 3275ab4 mid-run: smoke test and README only, no runtime change.)
+   - Starter Chikorita (`j4242r-01-starter`), candied to L9 (Razor Leaf).
+   - **Pryce** (`-03`, `-04-glacierbadge`): Razor Leaf sweep. Then a deliberate `black_out` out of the pocket.
+   - **Falkner** (`-05`, `-07`, `-08-zephyrbadge`): lost once (a crit Gust on a Bayleef solo) and kept the whiteout. Caught Machop and Geodude in Mortar; Geodude's Rock Throw won.
+   - **Whitney** (`-09`, `-10-plainbadge`): won on the 5th try (4 reloads). What worked: Reflect + PoisonPowder on Miltank, then Machop, then Geodude.
+   - **Chuck** (`-11`, `-12-stormbadge`); then the rival in Victory Road (won, no checkpoint first: the scene started mid-travel).
+   - **Jasmine** (`-13-secretpotion`, `-14`, `-15-mineralbadge`): Machoke's Karate Chop.
+   - HM Strength, HM Surf (nobody can learn it) and SecretPotion collected.
+2. **Party at the end:** Bayleef L31 (Synthesis, PoisonPowder, Razor Leaf, Reflect, fainted), Machoke L31 (Strength, Attract, Dynamicpunch, Karate Chop; 55/96, PAR), Graveler L31 (Selfdestruct, Harden, Rock Throw, Magnitude). All at the cap of 31.
+   - `-16-blocked-blackthorn-1f` is softlocked. **Resume from `j4242r-15-mineralbadge`** and push the Blackthorn 2F boulders before stepping on 2F (8,7).
+   - The game was stopped gracefully; no `love` process left.
+3. **Calls ≈ 300:** battle ~116, travel 61, state 39, services 26 (incl. 4 `black_out`), dialogue 21, checkpoints 20, puzzles 6, shell 7, launch/stop 2, ToolSearch 1.
+4. **Observations**
+   - **Level cap:** 9→16→20→25→30→31. It never made a battle unwinnable. Whitney's Miltank at the cap took 5 tries.
+   - **Super Candy:** 8 uses, every time a single call. `learn` slot replacement worked; Bayleef, Graveler and Machoke evolutions played. One `learn` value applies to every prompt (Machop was forced to trade Low Kick for Foresight).
+   - **Markers:** right on every spot-check. Falkner and Chuck showed `trainer`. **Whitney kept `story` after the battle until PLAINBADGE/TM45** (the Segment 1 miss is fixed). Strength guy `story`. Cyndaquil's ball showed `story ELM_EGG`, not `gift`.
+   - **New tools:**
+     - `hint: blackout_only` and `black_out` (1 call each, ×3) are big wins. `respawn` is now correct.
+     - `switch_offer`/`shift` works, and `fight` answers it "no" when you name a move.
+     - The toll warning and `tolls_paid` work (₽824 taken).
+     - Type-aware default move works for simple cases.
+5. **Bugs and friction, ranked**
+   1. **Blocker, logic/planner:** `route_to({key_area:"CLAIR"})` reports `BLACKTHORN_BOULDER_1/3` as `held:true` while `EVENT_BOULDER_IN_BLACKTHORN_GYM_1..3` are false. `travel_to` then took the one-way BLACKTHORN_GYM_2F#4 (8,7) into a 1F pocket (plus Dance Theater). That pocket has no wild cells and no reachable trainer. `route_to` says `hint: blackout_only` but `black_out()` gives `no_wild_here`. `route_to({trainers_left})` listed Lola (9,2) at hops 0; `talk_to(9,2)` gives `no_path`. Softlock.
+   2. **`fight` default move:**
+      - chose SELFDESTRUCT against a Teleport-only Abra (Graveler fainted itself);
+      - chose STRENGTH into Gastly ("doesn't affect") for 5 repeat turns;
+      - kept choosing a DISABLEd Tackle (`chose.refused`, 30 empty turns);
+      - in repeat mode, a named status move with 0 PP silently fell back to Dynamicpunch and won a battle I was trying to lose;
+      - ignores accuracy (Dynamicpunch first) and undervalues Magnitude.
+   3. **Cianwood Gym:** `travel_to`'s `manual.how` says `solve_puzzle({x=4,y=1})`, which is Chuck's own cell. It returns "no push sequence found… come in by another entrance". `solve_puzzle({x:4,y:2})` solved it in 3 pushes.
+   4. **`heal({go:true})`** from Mortar 1F (3,17) dropped a one-way ledge into the Cianwood PC pocket. The only warning was "does not move your whiteout respawn". It cost a blackout.
+   5. **RNG:** `checkpoint_load` replays an identical RNG stream (same damage on the same inputs), so a retry only changes if you vary inputs. Miltank's Stomp flinched about 11 of 16 times when it moved first, with 5 crits in about 22. Worth a headless check of the flinch and crit rolls.
+   6. Thunder Wave "didn't affect" Machoke and Bayleef once each (engine oddity).
+   7. `buy` without x,y picks the Dept Store 2F clerk that sells no balls, and doesn't name the other clerk.
+   8. `until: hp_below:12` still acted with Machoke already at 11.
+   9. Mom's "save money?" call stops `travel_to` as `interrupted`.
