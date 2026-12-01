@@ -84,7 +84,7 @@ local outC = Runtime.call("trainer.party", function(_, _, p) return p end, "CLAI
 for _, m in ipairs(outC) do Mon.refreshStats(m, data) end
 print(("  Clair at 0 badges: %s %d, %s %d"):format(tostring(outC[1].species), outC[1].level, tostring(outC[2].species), outC[2].level))
 check(outC[2].level == 9 and outC[1].level == 6, "Clair's team keeps its spread with the ace at 9")
-check(outC[1].species == "DRATINI" and outC[2].species == "HORSEA", "and devolves to fit (Dratini, Horsea)")
+check(outC[1].species == "DRAGONAIR" and outC[2].species == "KINGDRA", "and never devolves (Dragonair, Kingdra)")
 
 -- the rival at 0 badges fields his Cherrygrove team (ADR 0008 amendment):
 -- full 4242 put Mt. Moon's rival (Sneasel, Golbat, Magneton, Gengar,
@@ -122,7 +122,7 @@ end
 check(lows >= 2 and highs <= 6, ("wild Lv 26 rolls land in 2..6 at 0 badges (saw %d..%d)"):format(lows, highs))
 local fish = Runtime.call("encounter.fishing", function() return { species = "GYARADOS", level = 40 } end, "SUPER_ROD",
   "ROUTE_26", {}, { data = data })
-check(fish and fish.level <= 6 and fish.species == "MAGIKARP", ("a Lv 40 Gyarados on the line comes out a low Magikarp (%s %s)")
+check(fish and fish.level <= 6 and fish.species == "GYARADOS", ("a Lv 40 Gyarados on the line comes out a low Gyarados, never devolved (%s %s)")
   :format(tostring(fish and fish.species), tostring(fish and fish.level)))
 
 -- static battles (ADR 0010): TinTower1F's `loadwildmon SUICUNE, 40 /
@@ -296,6 +296,37 @@ local candySave = { inventory = {} }
 Runtime.emit("save.created", { save = candySave })
 Runtime.emit("save.loaded", { save = candySave })
 check(candySave.inventory.SUPER_RARE_CANDY == 1, "a new save gets one SUPER CANDY, and a load does not add a second")
+
+-- difficulty (ADR 0017), through the real hook dispatch at 0 badges (cap 9)
+loader.modOptions.map_randomizer = { difficulty = "hard" }
+local moonH = Runtime.call("trainer.party", function(_, _, p) return p end, "RIVAL2", "RIVAL2_1_TOTODILE",
+  roster("RIVAL2", "RIVAL2_1_TOTODILE"))
+local hn, hOk = {}, #moonH == 4
+for i, m in ipairs(moonH) do
+  Mon.refreshStats(m, data)
+  hn[i] = tostring(m.species) .. " " .. tostring(m.level)
+  if not (m.level >= 7 and m.level <= 9 and m.hp == m.maxHp and m.maxHp > 0 and #(m.moves or {}) > 0) then hOk = false end
+  local d = data.pokemon[m.species]
+  for _, t in ipairs(d and d.types or {}) do if t == "GHOST" then hOk = false end end
+end
+check(hOk and moonH[1].species == "TOTODILE",
+  "hard: the Mt. Moon rival at 0 badges fields 4, Lv 7-9, full HP, no Ghost (" .. table.concat(hn, ", ") .. ")")
+local falkH = Runtime.call("trainer.party", function(_, _, p) return p end, "FALKNER", "FALKNER1", roster("FALKNER", "FALKNER1"))
+check(#falkH == 4 and falkH[2].level == 9, "hard: Falkner at 0 badges fields 4 with his ace at 9 (" .. #falkH .. ")")
+local hl, hh = 99, 0
+for _ = 1, 40 do
+  local enc = Runtime.call("encounter.roll", function() return { species = "GIRAFARIG", level = 26 } end, {},
+    { mapId = "ROUTE_36", terrain = "grass", kind = "wild", data = data })
+  hl, hh = math.min(hl, enc.level), math.max(hh, enc.level)
+end
+check(hl >= 7 and hh <= 9, ("hard: wild rolls at 0 badges land in 7..9 (saw %d..%d)"):format(hl, hh))
+local suiH = runStatic("SUICUNE", 40)
+check(suiH and suiH.level == 9, "hard: a static legendary at the cap (9)")
+check(runStatic("SUDOWOODO", 20).level == 8, "hard: a static non-legendary one under the cap (8)")
+loader.modOptions.map_randomizer = { difficulty = "medium" }
+local natM = Runtime.call("trainer.party", function(_, _, p) return p end, "PSYCHIC_T", "NATHAN", nathan())
+check(natM[1].level == 5, "medium at 0 badges plays as easy (no previous cap): Nathan Lv " .. natM[1].level)
+loader.modOptions.map_randomizer = {}
 
 -- off: vanilla levels
 loader.modOptions.map_randomizer = { scaling = "off" }

@@ -122,11 +122,14 @@ local function def(pokemon, sp) return pokemon[sp] or pokemon[ALIAS[sp] or ""] e
 local function native(sp) return ALIAS[sp] or sp end
 local function public(sp, like) if like and INVERSE[sp] and like == INVERSE[sp] then return like end return INVERSE[sp] and INVERSE[sp] or sp end
 
--- pre-evolution index from the player's own evolution rows. A level or stat
--- evolution keeps its level; an item, trade or happiness evolution has none,
--- so it devolves below OTHER_EVOLUTION_LEVEL (authored: about where vanilla
--- trainers start fielding those forms, e.g. the first Kingdra is Clair's 40,
--- the first Crobat Koga's 44, but Whitney's Clefairy line is earlier).
+-- pre-evolution index from the player's own evolution rows: species ->
+-- { species = its pre-evolution, level = the level it is first natural at }.
+-- A level or stat evolution keeps its level; an item, trade or happiness
+-- evolution has none, so it counts from OTHER_EVOLUTION_LEVEL (authored:
+-- about where vanilla trainers start fielding those forms, e.g. the first
+-- Kingdra is Clair's 40, the first Crobat Koga's 44, but Whitney's Clefairy
+-- line is earlier). Only Hard's extra team members (Scaling.padTeam) read
+-- the level; nothing devolves any more (2026-12-01).
 Scaling.OTHER_EVOLUTION_LEVEL = 25
 local preCache = setmetatable({}, { __mode = "k" })
 local LEVEL_METHODS = { EVOLVE_LEVEL = true, EVOLVE_STAT = true }
@@ -150,17 +153,12 @@ local function preEvolutions(pokemon)
   return pre
 end
 
--- Fit a species to a level: devolve while the level is under the evolution's
--- level (see above), evolve while a single level-up evolution is due. Only
--- level evolutions ever evolve upward.
+-- Fit a species to a level: it evolves while a single level-up evolution is
+-- due, and never devolves (user decision, 2026-12-01: a Lv 8 Feraligatr
+-- stays a Feraligatr). Only level evolutions ever evolve upward.
 function Scaling.fitSpecies(sp, level, pokemon)
   if not pokemon then return sp end
   local id = native(sp)
-  local pre = preEvolutions(pokemon)
-  for _ = 1, 3 do
-    local p = pre[id]
-    if p and level < p.level then id = p.species else break end
-  end
   for _ = 1, 3 do
     local d = pokemon[id]
     local nextId
@@ -224,10 +222,19 @@ function Scaling.movesFor(sp, level, oldMoves, pokemon, force)
 end
 
 -- A wild roll: { species, level } at k badges. rng(lo, hi) -> integer.
-function Scaling.wild(species, level, k, rng, pokemon)
+-- `window` (Scaling.difficultyWindow, nil on Easy) moves the level:
+--   medium: a roll under the floor lands in floor .. floor + WILD_SPREAD
+--           (never over the cap);
+--   hard:   cap - HARD_SPREAD .. cap.
+function Scaling.wild(species, level, k, rng, pokemon, window)
   local c = Scaling.CURVE[badgeIndex(k)]
   local s = Scaling.WILD_SPREAD
   local lv = c + (rng and rng(-s, s) or 0)
+  if window and window.mode == "hard" then
+    lv = window.cap - (rng and rng(0, Scaling.HARD_SPREAD) or 0)
+  elseif window and lv < window.floor then
+    lv = math.min(window.cap, window.floor + (rng and rng(0, s) or 0))
+  end
   lv = clamp(lv, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
   return Scaling.fitSpecies(species, lv, pokemon), lv
 end
@@ -247,14 +254,34 @@ end
 -- badges: every member shifts by the same amount, so the team's internal
 -- spread is kept and its ace lands on trainerAce. Returns a new list of
 -- { species, level, moves, movesChanged } (same order).
-function Scaling.party(classId, party, k, pokemon)
+-- `window` (Scaling.difficultyWindow, nil on Easy) then moves the levels:
+--   medium: if the lowest member is under the floor, the whole team goes up
+--           by the difference, each member stopping at the cap (and never
+--           going below its Easy level);
+--   hard:   the team's ace lands on the cap (a major battle,
+--           Scaling.isMajor) or one under it (anyone else), and every member
+--           stays within HARD_SPREAD of the cap.
+function Scaling.party(classId, party, k, pokemon, window)
   local ace = 0
   for _, m in ipairs(party) do if (m.level or 0) > ace then ace = m.level end end
   local target = Scaling.trainerAce(classId, k)
   local shift = target - ace
+  local levels, low = {}, nil
+  for i, m in ipairs(party) do
+    levels[i] = clamp((m.level or 1) + shift, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
+    if not low or levels[i] < low then low = levels[i] end
+  end
+  if window and window.mode == "hard" then
+    local top = Scaling.isMajor(classId) and window.cap or window.cap - 1
+    local bottom = window.cap - Scaling.HARD_SPREAD
+    for i, m in ipairs(party) do levels[i] = clamp((m.level or 1) + top - ace, bottom, top) end
+  elseif window and low and low < window.floor then
+    local up = window.floor - low
+    for i, lv in ipairs(levels) do levels[i] = math.max(lv, math.min(lv + up, window.cap)) end
+  end
   local out = {}
   for i, m in ipairs(party) do
-    local lv = clamp((m.level or 1) + shift, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
+    local lv = clamp(levels[i], Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
     local sp = Scaling.fitSpecies(m.species, lv, pokemon)
     -- a new species always gets its own default set, plus the old moves it
     -- can also know
@@ -307,11 +334,21 @@ function Scaling.matchTeam(party, team, pokemon)
   return out
 end
 
--- The band any wild roll lands in at k badges.
-function Scaling.wildBand(k)
+-- The band any wild roll lands in at k badges (and `window`, see
+-- Scaling.wild).
+function Scaling.wildBand(k, window)
   local c = Scaling.CURVE[badgeIndex(k)]
-  return { center = c, min = math.max(Scaling.MIN_LEVEL, c - Scaling.WILD_SPREAD),
-    max = clamp(c + Scaling.WILD_SPREAD, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL) }
+  local lo, hi = c - Scaling.WILD_SPREAD, c + Scaling.WILD_SPREAD
+  if window and window.mode == "hard" then
+    lo, hi = window.cap - Scaling.HARD_SPREAD, window.cap
+  elseif window and lo < window.floor then
+    -- rolls under the floor land in floor .. floor + spread (capped)
+    lo = window.floor
+    hi = math.max(math.min(hi, window.cap), math.min(window.cap, window.floor + Scaling.WILD_SPREAD))
+  end
+  lo = clamp(lo, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
+  hi = clamp(hi, lo, Scaling.MAX_LEVEL)
+  return { center = math.floor((lo + hi) / 2), min = lo, max = hi }
 end
 
 -- Static battles (ADR 0010): a script's `loadwildmon` pair (Tin Tower's
@@ -332,11 +369,18 @@ end
 Scaling.LEGENDARY = { SUICUNE = true, RAIKOU = true, ENTEI = true, LUGIA = true, HO_OH = true, CELEBI = true }
 Scaling.STATIC_BONUS = 4
 
-function Scaling.staticLevel(species, k)
+-- `window` (Scaling.difficultyWindow, nil on Easy): medium lifts the level
+-- to the floor; hard puts a legendary at the cap and anything else one under.
+function Scaling.staticLevel(species, k, window)
   k = badgeIndex(k)
   local lv
   if Scaling.LEGENDARY[species] then lv = Scaling.GYM_ACES[math.min(k + 1, 16)]
   else lv = Scaling.CURVE[k] + Scaling.STATIC_BONUS end
+  if window and window.mode == "hard" then
+    lv = Scaling.LEGENDARY[species] and window.cap or window.cap - 1
+  elseif window then
+    lv = math.max(lv, window.floor)
+  end
   return clamp(lv, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
 end
 
@@ -377,21 +421,232 @@ function Scaling.levelCap(k, league, scope)
   return nil
 end
 
+-- ---- Difficulty (option `difficulty`, ADR 0017) ---------------------------
+-- Easy is the curve above. Medium and Hard are tuned for a player who keeps
+-- the team near the level cap (the SUPER CANDY), and they measure every
+-- enemy Pokemon -- wild, fishing, static and trainer -- against the cap:
+--   medium: at or above the previous cap + 1 (the cap one step of progress
+--           back), so nothing is weaker than what the last required fight
+--           allowed; never over the cap unless Easy already was;
+--   hard:   within HARD_SPREAD of the cap, and major battles (gym leaders,
+--           the Elite Four, Lance, Red, the rival) field 4-6 Pokemon
+--           (Scaling.teamSize, Scaling.padTeam).
+-- They need LEVEL SCALING on; the LEVEL CAP option only decides whether the
+-- player's EXP stops there.
+Scaling.DIFFICULTIES = { easy = true, medium = true, hard = true }
+Scaling.HARD_SPREAD = 2
+
+-- the cap one step of progress back from (k, league): one gym fewer in a gym
+-- stage, one Elite Four member fewer in the league. nil before the first.
+function Scaling.previousCap(k, league, scope)
+  k = badgeIndex(k)
+  league = math.max(0, math.min(6, math.floor(tonumber(league) or 0)))
+  if k < 8 then
+    if k == 0 then return nil end
+    return (Scaling.levelCap(k - 1, league, scope))
+  end
+  if league < 5 then
+    if league > 0 then return (Scaling.levelCap(k, league - 1, scope)) end
+    return (Scaling.levelCap(k - 1, 0, scope))
+  end
+  if league == 6 then return (Scaling.levelCap(k, 5, scope)) end
+  if k > 8 then return (Scaling.levelCap(k - 1, 5, scope)) end
+  return (Scaling.levelCap(k, 4, scope))
+end
+
+-- cap, previous cap. Once nothing is next (johto after Lance, full after
+-- Red) the last required fight's pair stands.
+function Scaling.capWindow(k, league, scope)
+  k = badgeIndex(k)
+  league = math.max(0, math.min(6, math.floor(tonumber(league) or 0)))
+  scope = scope or "full"
+  local cap = Scaling.levelCap(k, league, scope)
+  if not cap then
+    if scope == "johto" then league = 4 else k, league = 16, 5 end
+    cap = Scaling.levelCap(k, league, scope)
+  end
+  return cap, Scaling.previousCap(k, league, scope)
+end
+
+-- { mode, cap, floor } for medium and hard; nil for easy (and for medium
+-- before the first required fight, where there is no previous cap).
+function Scaling.difficultyWindow(difficulty, k, league, scope)
+  if difficulty ~= "medium" and difficulty ~= "hard" then return nil end
+  local cap, prev = Scaling.capWindow(k, league, scope)
+  if not cap then return nil end
+  if difficulty == "hard" then
+    return { mode = "hard", cap = cap, floor = math.max(Scaling.MIN_LEVEL, cap - Scaling.HARD_SPREAD) }
+  end
+  if not prev then return nil end
+  return { mode = "medium", cap = cap, floor = math.min(prev + 1, cap) }
+end
+
+-- Major battles: the fights the level cap is measured against, and the rival.
+function Scaling.isMajor(classId)
+  return (Scaling.GYM_LEADERS[classId] or Scaling.LEAGUE[classId] or Scaling.RIVALS[classId]) and true or false
+end
+
+-- Hard's team size for a major battle at k badges: 4 at 0-3, 5 at 4-7, 6
+-- from 8. A bigger team keeps its size.
+function Scaling.teamSize(k)
+  k = badgeIndex(k)
+  if k < 4 then return 4 elseif k < 8 then return 5 end
+  return 6
+end
+
+-- No extra Ghost while the cap is under this: by Lv 13 every starter's line
+-- has a non-Normal attack (ADR 0008 amendment), and a Ghost is immune to
+-- Normal.
+Scaling.GHOST_SAFE_CAP = 13
+-- never picked as an extra member
+Scaling.NO_PAD = { MEWTWO = true, MEW = true, ARTICUNO = true, ZAPDOS = true, MOLTRES = true, UNOWN = true }
+
+local function hasType(d, t)
+  for _, x in ipairs(d and d.types or {}) do if x == t then return true end end
+  return false
+end
+local function hash(str)
+  local h = 0
+  for i = 1, #str do h = (h * 31 + str:byte(i)) % 2147483647 end
+  return h
+end
+
+-- Hard's extra members for a major battle (Scaling.isMajor) whose team is
+-- smaller than Scaling.teamSize(k). `team` is the scaled party
+-- ({ species, level }), `window` Hard's (cap, floor). Each extra member is
+-- one Pokemon line the team does not have yet, at the cap - 1, fitted
+-- upward from its first form (Scaling.fitSpecies):
+--   the rival:  the lines of `pool` (his final team), in its order;
+--   any other:  a line of the team's main type (the type most of its members
+--               share; see below for ties), then of its next types when the
+--               main one runs out (Clair's Dragons do at once), picked by a
+--               hash of `key` and the slot, so the same fight always fields
+--               the same team. A line is a candidate once a form of that
+--               type is natural at that level (Scaling.firstLevel).
+-- No legendary, no Unown, and no Ghost while the cap is under
+-- GHOST_SAFE_CAP. Returns a list of { species, level, moves }.
+function Scaling.padTeam(classId, key, team, k, pokemon, window, pool)
+  if not (window and window.mode == "hard" and pokemon and Scaling.isMajor(classId)) then return {} end
+  local want = Scaling.teamSize(k) - #team
+  if want <= 0 then return {} end
+  local level = clamp(window.cap - 1, Scaling.MIN_LEVEL, Scaling.MAX_LEVEL)
+  local have = {}
+  for _, m in ipairs(team) do have[Scaling.baseForm(m.species, pokemon)] = true end
+  local function allowed(base)
+    if have[base] or Scaling.NO_PAD[base] or Scaling.LEGENDARY[base] then return false end
+    local d = pokemon[base]
+    if not (type(d) == "table" and d.types and d.levelMoves and #d.levelMoves > 0) then return false end
+    local sp = native(Scaling.grownForm(base, level, pokemon, ""))
+    if window.cap < Scaling.GHOST_SAFE_CAP and (hasType(pokemon[sp], "GHOST") or hasType(d, "GHOST")) then
+      return false
+    end
+    return true
+  end
+  local picks = {}
+  local function add(base)
+    have[base] = true
+    local sp = Scaling.grownForm(base, level, pokemon, tostring(key) .. "#" .. (#picks + 1))
+    local moves = Scaling.movesFor(sp, level, nil, pokemon, true)
+    picks[#picks + 1] = { species = sp, level = level, moves = moves }
+  end
+  if Scaling.RIVALS[classId] then
+    for _, sp in ipairs(pool or {}) do
+      if #picks >= want then break end
+      local base = Scaling.baseForm(sp, pokemon)
+      if allowed(base) then add(base) end
+    end
+    return picks
+  end
+  -- the team's types, most shared first (a tie goes to a type other than
+  -- Normal, then to the first member's): Falkner's Normal/Flying birds are
+  -- Flying, Clair's Dragon/Water team is Dragon
+  local count, order = {}, {}
+  for _, m in ipairs(team) do
+    local d = def(pokemon, m.species)
+    for _, t in ipairs(d and d.types or {}) do
+      if not count[t] then count[t] = 0; order[#order + 1] = t end
+      count[t] = count[t] + 1
+    end
+  end
+  local rank = {}
+  for i, t in ipairs(order) do rank[t] = i end
+  table.sort(order, function(a, b)
+    if count[a] ~= count[b] then return count[a] > count[b] end
+    if (a == "NORMAL") ~= (b == "NORMAL") then return b == "NORMAL" end
+    return rank[a] < rank[b]
+  end)
+  local ids = {}
+  for id in pairs(pokemon) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local slot = 0
+  for _, typ in ipairs(order) do
+    if #picks >= want then break end
+    local candidates = {}
+    for _, id in ipairs(ids) do
+      local d = pokemon[id]
+      if type(d) == "table" and hasType(d, typ) then
+        local base = Scaling.baseForm(id, pokemon)
+        if Scaling.firstLevel(id, pokemon) <= level then candidates[base] = true end
+      end
+    end
+    local list = {}
+    for _, id in ipairs(ids) do if candidates[id] then list[#list + 1] = id end end
+    while #picks < want do
+      local open = {}
+      for _, base in ipairs(list) do if allowed(base) then open[#open + 1] = base end end
+      if #open == 0 then break end
+      slot = slot + 1
+      add(open[hash(tostring(key) .. "#" .. slot) % #open + 1])
+    end
+  end
+  return picks
+end
+
+-- An extra member's form: from the first form, every evolution natural by
+-- `level` is taken -- a level or stat evolution at its level, an item,
+-- trade or happiness one from OTHER_EVOLUTION_LEVEL -- and a branch (Tyrogue,
+-- Gloom, Poliwhirl) is picked by a hash of `key`. So a Lv 30 Tyrogue is a
+-- Hitmon and a Lv 40 Gloom a Vileplume or Bellossom.
+function Scaling.grownForm(base, level, pokemon, key)
+  local id = native(base)
+  for step = 1, 3 do
+    local due = {}
+    local d = pokemon[id]
+    for _, ev in ipairs(d and d.evolutions or {}) do
+      local at = LEVEL_METHODS[ev.method] and ev.level or Scaling.OTHER_EVOLUTION_LEVEL
+      if ev.into and pokemon[ev.into] and level >= (at or Scaling.OTHER_EVOLUTION_LEVEL) then due[#due + 1] = ev.into end
+    end
+    if #due == 0 then break end
+    id = due[hash(tostring(key) .. "/" .. step) % #due + 1]
+  end
+  return public(id, base)
+end
+
+-- The level a species is first natural at: 2 for a first form, else the
+-- level its pre-evolution evolves (OTHER_EVOLUTION_LEVEL for an item,
+-- trade or happiness evolution).
+function Scaling.firstLevel(sp, pokemon)
+  local p = preEvolutions(pokemon)[native(sp)]
+  return p and p.level or Scaling.MIN_LEVEL
+end
+
 -- Deterministic previews (see the header):
 --   Scaling.preview("trainer", classId, party, badges, pokemon)
 --   Scaling.preview("wild", nil, rows, badges, pokemon)
 --   Scaling.preview("static", nil, { { species, level } }, badges, pokemon)
 --     -> { { species, level } }: the species kept, the level staticLevel's
-function Scaling.preview(kind, classId, party, k, pokemon)
+-- `window` (optional, Scaling.difficultyWindow) previews Medium or Hard; a
+-- trainer preview does not include Hard's extra members (Scaling.padTeam).
+function Scaling.preview(kind, classId, party, k, pokemon, window)
   if kind == "static" then
     local out = {}
     for i, row in ipairs(party or {}) do
-      out[i] = { species = row.species, level = Scaling.staticLevel(row.species, k) }
+      out[i] = { species = row.species, level = Scaling.staticLevel(row.species, k, window) }
     end
     return out
   end
   if kind == "wild" then
-    local band = Scaling.wildBand(k)
+    local band = Scaling.wildBand(k, window)
     local out, seen = {}, {}
     for _, row in ipairs(party or {}) do
       local sp = row.species and Scaling.fitSpecies(row.species, band.center, pokemon)
@@ -404,7 +659,7 @@ function Scaling.preview(kind, classId, party, k, pokemon)
   end
   local rows = {}
   for i, m in ipairs(party or {}) do rows[i] = { species = m.species, level = m.level, moves = m.moves or {} } end
-  local scaled = Scaling.party(classId, rows, k, pokemon)
+  local scaled = Scaling.party(classId, rows, k, pokemon, window)
   local out = {}
   for i, m in ipairs(scaled) do
     out[i] = { species = m.species, level = m.level, moves = (party[i].moves or m.movesChanged) and m.moves or nil }

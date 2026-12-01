@@ -47,6 +47,15 @@ end
 
 -- Is the mod scaling battles right now? exports.scaling.on (ADR 0008); no
 -- export at all means an older mod without scaling.
+-- The mod's difficulty window (exports.scaling.window, ADR 0017): nil on
+-- Easy. Previews take it, so Medium and Hard levels are what they show
+-- (Hard's extra members are not in a trainer preview).
+function L.window()
+  local inp = A.routeInputs(P.game())
+  local s = inp.exports and inp.exports.scaling
+  return type(s) == "table" and type(s.window) == "table" and s.window or nil
+end
+
 local function scalingOn()
   local inp = A.routeInputs(P.game())
   local s = inp.exports and inp.exports.scaling
@@ -79,7 +88,7 @@ function L.trainerPreview(info)
   local own = Scaling.GYM_LEADERS and Scaling.GYM_LEADERS[classId]
   if own and A.flag(g, own) then k = math.max(0, k - 1) end  -- his own badge never counts
   if type(Scaling.preview) == "function" then
-    local ok, r = pcall(Scaling.preview, "trainer", classId, plain, k, g.data and g.data.pokemon)
+    local ok, r = pcall(Scaling.preview, "trainer", classId, plain, k, g.data and g.data.pokemon, L.window())
     if ok and type(r) == "table" then result = r end
   end
   if not result and type(Scaling.party) == "function" then
@@ -105,7 +114,7 @@ function L.staticLevel(row)
   if Scaling and type(Scaling.preview) == "function" and scalingOn() then
     local g = P.game()
     local ok, r = pcall(Scaling.preview, "static", nil, { { species = row.species, level = row.level } },
-      badgeCount(Scaling), g.data and g.data.pokemon)
+      badgeCount(Scaling), g.data and g.data.pokemon, L.window())
     if ok and type(r) == "table" and r[1] and r[1].level then return r[1].level end
   end
   return row.level

@@ -1650,6 +1650,10 @@ function C.use_item(req)
     out.party = A.partyBrief(game())
   elseif #changed > 0 and out.used == 0 then
     out.used = 1  -- a key item that levelled the party (the Super Candy)
+  elseif out.used == 0 and A.exportsOf(game()) and item == A.exportsOf(game()).permarepelItem then
+    -- the PERMAREPEL (ADR 0018) is a switch: used, nothing consumed
+    out.used, out.ok, out.reason = 1, true, nil
+    out.permarepel = A.exportsOf(game()).permarepel == true
   elseif out.used == 0 and #changed == 0 then
     out.ok = false
     if #text > 0 then

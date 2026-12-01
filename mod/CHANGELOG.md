@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0] - 2026-12-01
+
+### Added
+- DIFFICULTY option: EASY (default, as before), MEDIUM and HARD (ADR 0017).
+  Medium keeps every enemy Pokemon above the previous level cap; Hard keeps
+  them within 2 of the cap, and gym leaders, the Elite Four, Lance, Red and
+  the rival field 4-6 Pokemon.
+- PERMAREPEL key item: switches a REPEL that never runs out on or off
+  (ADR 0018).
+
+### Changed
+- Level scaling never devolves: a scaled-down Pokemon keeps its species.
+
 ## [0.1.3] - 2026-11-30
 
 ### Fixed

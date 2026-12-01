@@ -217,6 +217,53 @@ do
 end
 
 if Loader.endSession then pcall(Loader.endSession) end
+-- ---- PERMAREPEL (permarepel.lua, ADR 0018) ----------------------------------
+check(exports.permarepelItem == "PERMAREPEL" and exports.permarepelState == "key item",
+  "PERMAREPEL registered (" .. tostring(exports.permarepelState) .. ")")
+local pdef = data.items.PERMAREPEL
+check(pdef and pdef.pocket == "KEY_ITEM" and pdef.canToss == false, "PERMAREPEL sits in Key Items and cannot be tossed")
+do
+  local rsv = { inventory = {}, party = { Mon.new(data, "CYNDAQUIL", 12, {}) } }
+  loader.modSave.map_randomizer = {}
+  Runtime.emit("save.created", { save = rsv })
+  Runtime.emit("save.loaded", { save = rsv })
+  check(rsv.inventory.PERMAREPEL == 1 and exports.permarepel == false and (rsv.repelSteps or 0) == 0,
+    "every save gets one, switched off")
+  local rpack = { showMessage = function(self, t) self.msg = t end }
+  local rgame = { data = data, save = rsv, stack = { top = function() return rpack end } }
+  loader.game = rgame
+  local claimed = Runtime.call("item.use", function() return "vanilla" end, rgame, nil, "PERMAREPEL", nil, rpack)
+  check(claimed ~= "vanilla" and exports.permarepel == true and rsv.repelSteps == 250
+    and tostring(rpack.msg):find("ON"), "used from the PACK: on, a full REPEL (" .. tostring(rpack.msg) .. ")")
+  check(loader.modSave.map_randomizer.permarepel == true, "the switch is kept with the save")
+  -- the engine counts the step after world.stepped; the counter never runs out
+  local StepEvents = require("src.world.gen2.StepEvents")
+  local wore = false
+  for _ = 1, 600 do
+    Runtime.emit("world.stepped", { mapId = "ROUTE_30", x = 1, y = 1 })
+    if StepEvents.repelStep(rsv) then wore = true end
+  end
+  check(not wore and rsv.repelSteps >= 249, "600 steps later it has not worn off (" .. tostring(rsv.repelSteps) .. ")")
+  -- the engine's own REPEL rule: below the lead's level stays away
+  local okW, World = pcall(require, "src.world.gen2.World")
+  if okW and World.repelSuppresses then
+    local fw = setmetatable({ game = rgame }, { __index = World })
+    check(fw:repelSuppresses(11) and not fw:repelSuppresses(12), "a Lv 11 wild stays away from a Lv 12 lead; a Lv 12 one does not")
+  end
+  -- SELECT reaches the same claim with no PACK on top
+  rgame.stack = { top = function() return nil end }
+  local said
+  rgame.say = function(_, t) said = t end
+  Runtime.call("item.use", function() return "vanilla" end, rgame, nil, "PERMAREPEL", nil, nil)
+  check(exports.permarepel == false and rsv.repelSteps == 0 and tostring(said):find("OFF"),
+    "used again (SELECT): off, the counter cleared (" .. tostring(said) .. ")")
+  Runtime.emit("world.stepped", { mapId = "ROUTE_30", x = 1, y = 1 })
+  check(rsv.repelSteps == 0, "off: steps no longer refill it")
+  local other = Runtime.call("item.use", function() return "vanilla" end, rgame, nil, "POTION", nil, nil)
+  check(other == "vanilla", "other items pass through")
+  loader.modSave.map_randomizer = {}
+end
+
 -- ---- a PACK menu row with no label (packlabel.lua) ---------------------------
 -- Gen1WildUI's Modern Bag appends PIN to every item's menu; the engine's
 -- submenuLabel raises for an id outside the cart's packSubmenu table.

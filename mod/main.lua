@@ -36,6 +36,9 @@ return function(mod)
     -- ADR 0008: wild and trainer levels follow the badges held (read live)
     { key = "scaling", label = "LEVEL SCALING", type = "choice", default = "on",
       choices = { { "ON", "on" }, { "OFF", "off" } } },
+    -- ADR 0017: how far enemy levels sit toward the level cap (scaling only, read live)
+    { key = "difficulty", label = "DIFFICULTY", type = "choice", default = "easy",
+      choices = { { "EASY", "easy" }, { "MEDIUM", "medium" }, { "HARD", "hard" } } },
     -- ADR 0012: no EXP past the next required opponent's ace (scaling only)
     { key = "level_cap", label = "LEVEL CAP", type = "choice", default = "off",
       choices = { { "OFF", "off" }, { "ON", "on" } } },
@@ -62,6 +65,8 @@ return function(mod)
   modRequire("packlabel")(mod)
   -- ---- a box name asked for without the game's text (another mod's box) reads BOX<n>: boxname.lua ----
   modRequire("boxname")(mod)
+  -- ---- PERMAREPEL: a key item that switches a never-ending REPEL (ADR 0018): permarepel.lua ----
+  modRequire("permarepel")(mod, exports)
   -- ---- end NPC markers ----
 
   -- Completion (logic/completion.lua): the scope's list for the bridge, and a
@@ -450,6 +455,28 @@ return function(mod)
     exports.scaling.on = on
     return on
   end
+  -- league progress (defined with the level cap below)
+  local leagueProgress
+  -- the difficulty's window (ADR 0017): nil on Easy; k is the badge count
+  -- the battle is scaled for
+  local function difficulty()
+    local d = mod.options:get("difficulty")
+    if not Scaling.DIFFICULTIES[d] then d = "easy" end
+    exports.scaling.difficulty = d
+    return d
+  end
+  -- exports.scaling.window and .band (the wild band now) are for the
+  -- bridge's previews; refreshed with the level cap and at every battle
+  local function window(k)
+    local d = difficulty()
+    local w
+    if d ~= "easy" then
+      w = Scaling.difficultyWindow(d, k, leagueProgress and leagueProgress() or 0, exports.scope or "full")
+    end
+    exports.scaling.window = w
+    exports.scaling.band = w and Scaling.wildBand(k, w) or nil
+    return w
+  end
   local function badges()
     local n = 0
     for _, flag in ipairs(Scaling.BADGE_FLAGS) do
@@ -465,7 +492,8 @@ return function(mod)
   end
   local function scaleRoll(enc)
     if not (enc and enc.species and enc.level) then return enc end
-    local sp, lv = Scaling.wild(enc.species, enc.level, badges(), randomInt, speciesTable())
+    local k = badges()
+    local sp, lv = Scaling.wild(enc.species, enc.level, k, randomInt, speciesTable(), window(k))
     enc.species, enc.level = sp, lv
     return enc
   end
@@ -519,7 +547,8 @@ return function(mod)
           exports.rivalTeam = { member = tostring(memberId), as = earlier, size = #party }
         end
       end
-      local scaled = Scaling.party(classId, plain, k, speciesTable())
+      local w = window(k)
+      local scaled = Scaling.party(classId, plain, k, speciesTable(), w)
       local moveData = state.data and state.data.moves or {}
       for i, mon in ipairs(party) do
         local s = scaled[i]
@@ -537,6 +566,31 @@ return function(mod)
         -- the stats for the new level and caps HP to the real maximum
         mon.maxHp, mon.hp = 999, 999
       end
+      -- Hard: a major battle fields 4-6 (Scaling.padTeam); the rival's extra
+      -- members come from his final team
+      local pool
+      if Scaling.RIVALS[classId] and w then
+        local starter = tostring(memberId):match("_(%u+)$")
+        local final = state.data and state.data.trainers
+        final = final and final.classes and final.classes.RIVAL2
+        for _, t in pairs(final and final.trainers or {}) do
+          if starter and t.id == "RIVAL2_2_" .. starter then
+            pool = {}
+            for _, m in ipairs(t.party or {}) do pool[#pool + 1] = m.species end
+          end
+        end
+      end
+      local extra = Scaling.padTeam(classId, tostring(classId) .. ":" .. tostring(memberId), scaled, k,
+        speciesTable(), w, pool)
+      for _, e in ipairs(extra) do
+        local rows = {}
+        for j, name in ipairs(e.moves or {}) do
+          local pp = moveData[name] and moveData[name].pp
+          rows[j] = pp and { id = name, pp = pp, maxPp = pp } or { id = name }
+        end
+        party[#party + 1] = { species = e.species, level = e.level, moves = rows, maxHp = 999, hp = 999 }
+      end
+      if #extra > 0 then exports.lastPadded = { member = tostring(memberId), added = #extra, size = #party } end
       return party
     end, party)
   end)
@@ -548,7 +602,7 @@ return function(mod)
   local LevelUp = modRequire("logic.levelup")
   local LEAGUE_FLAGS = { "EVENT_BEAT_ELITE_4_WILL", "EVENT_BEAT_ELITE_4_KOGA", "EVENT_BEAT_ELITE_4_BRUNO",
     "EVENT_BEAT_ELITE_4_KAREN" }
-  local function leagueProgress()
+  leagueProgress = function()
     local record = syncCompleted()
     if record.RED then return 6 end
     if record.LANCE or liveFlag("EVENT_BEAT_ELITE_FOUR") then return 5 end
@@ -565,6 +619,7 @@ return function(mod)
   end
   local function capOn() return scalingOn() and mod.options:get("level_cap") == "on" end
   local function levelCap()
+    if scalingOn() then window(badges()) else exports.scaling.window, exports.scaling.band = nil, nil end
     local cap = capOn() and nextAce() or nil
     exports.levelCapOn = capOn()
     exports.levelCap = cap
@@ -803,7 +858,8 @@ return function(mod)
     if name == "loadwildmon" and type(cmd) == "table" and cmd.level and scalingOn() then
       local level = guarded("static", function()
         local sp = speciesId(cmd.species)
-        return sp and Scaling.staticLevel(sp, badges())
+        local k = badges()
+        return sp and Scaling.staticLevel(sp, k, window(k))
       end, nil)
       if level and level ~= cmd.level then
         -- the API 3 boundary writes a changed field back into the native row

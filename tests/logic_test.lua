@@ -375,12 +375,12 @@ do
   end
   check(hasTb and not hasAgility, "a taught TM move survives the rebuild, an unlearned level-up move does not")
   -- species
-  check(Scaling.fitSpecies("PIDGEOTTO", 7, pokemon) == "PIDGEY", "Pidgeotto at 7 is a Pidgey")
+  check(Scaling.fitSpecies("PIDGEOTTO", 7, pokemon) == "PIDGEOTTO", "Pidgeotto at 7 stays a Pidgeotto (no devolving)")
   check(Scaling.fitSpecies("PIDGEY", 40, pokemon) == "PIDGEOT", "Pidgey at 40 is a Pidgeot")
-  check(Scaling.fitSpecies("KINGDRA", 9, pokemon) == "HORSEA", "a trade evolution devolves below Lv 25")
+  check(Scaling.fitSpecies("KINGDRA", 9, pokemon) == "KINGDRA", "a trade evolution stays too")
   check(Scaling.fitSpecies("GIRAFARIG", 5, pokemon) == "GIRAFARIG", "a species with no line stays")
   local sp, lv = Scaling.wild("GOLBAT", 30, 0, function() return 0 end, pokemon)
-  check(sp == "ZUBAT" and lv == 4, "a wild Lv 30 Golbat at 0 badges is a Lv 4 Zubat")
+  check(sp == "GOLBAT" and lv == 4, "a wild Lv 30 Golbat at 0 badges is a Lv 4 Golbat")
 end
 
 -- ------------------------------------------------------------ manual steps / chamber gates
@@ -418,7 +418,8 @@ do
   local again = Scaling.preview("trainer", "PSYCHIC_T", { { species = "GIRAFARIG", level = 26 } }, 0, pokemon)
   check(again[1].level == t[1].level, "preview is deterministic")
   local w = Scaling.preview("wild", nil, { { species = "GOLBAT", level = 30 }, { species = "ZUBAT", level = 28 } }, 0, pokemon)
-  check(#w == 1 and w[1].species == "ZUBAT" and w[1].min == 2 and w[1].max == 6, "preview: a Golbat/Zubat table at 0 badges is Zubat 2-6")
+  check(#w == 2 and w[1].species == "GOLBAT" and w[2].species == "ZUBAT" and w[1].min == 2 and w[1].max == 6,
+    "preview: a Golbat/Zubat table at 0 badges is Golbat and Zubat 2-6")
   local band = Scaling.wildBand(8)
   check(band.center == 31 and band.min == 29 and band.max == 33, "wildBand(8) is 29-33")
 end
@@ -1008,6 +1009,24 @@ do
         if k == 0 then
           check(#scaled == 1 and scaled[1].species == starter, id .. " at 0 badges is the counter-starter alone")
         end
+        -- Medium and Hard (ADR 0017): the same rule, Hard's extra members
+        -- (from his final team) included
+        local pool = {}
+        for _, m in ipairs(teamOf("RIVAL2", "RIVAL2_2_" .. starter) or {}) do pool[#pool + 1] = m.species end
+        for _, d in ipairs({ "medium", "hard" }) do
+          local w = Scaling.difficultyWindow(d, k, 0, "full")
+          local team = Scaling.party(e.class, plain, k, pokemon, w)
+          local extra = Scaling.padTeam(e.class, id, team, k, pokemon, w, pool)
+          for _, x in ipairs(extra) do team[#team + 1] = x end
+          for _, m in ipairs(team) do
+            if isGhost(m.species) and w and w.cap < need then
+              bad[#bad + 1] = ("%s %s at %d badges: %s Lv %d under cap %d"):format(d, id, k, m.species, m.level, w.cap)
+            end
+          end
+          if d == "hard" and #team < Scaling.teamSize(k) then
+            bad[#bad + 1] = ("hard %s at %d badges fields %d"):format(id, k, #team)
+          end
+        end
       end
     end
   end
@@ -1042,6 +1061,122 @@ do
   check(east and west and not seen[west], "without the flute, Route 11's edge of Vermilion does not walk to the west")
   local seen2 = Logic.sweep(wv, adj, { POKE_FLUTE = true, SNORLAX_AWAKE = true }, { east })
   check(seen2[west], "with the flute it does")
+end
+
+section("difficulty (ADR 0017)")
+do
+  local Scaling = require("logic.scaling")
+  local pokemon = Cache.load("pokemon")
+  local trainers = Cache.load("trainers")
+  -- the windows: easy has none; medium starts at the previous cap + 1;
+  -- hard is cap-2..cap
+  check(Scaling.difficultyWindow("easy", 3, 0, "full") == nil, "easy has no window")
+  check(Scaling.difficultyWindow("medium", 0, 0, "full") == nil, "medium at 0 badges is easy (no previous cap)")
+  local m2 = Scaling.difficultyWindow("medium", 2, 0, "full")
+  check(m2.cap == 20 and m2.floor == 17, "medium at 2 badges: Whitney's cap 20, floor Bugsy's 16 + 1")
+  local h0 = Scaling.difficultyWindow("hard", 0, 0, "full")
+  check(h0.cap == 9 and h0.floor == 7, "hard at 0 badges: 7..9")
+  local m8 = Scaling.difficultyWindow("medium", 8, 2, "full")
+  check(m8.cap == 46 and m8.floor == 45, "medium in the league after Koga: Bruno's 46, floor Koga's 44 + 1")
+  local done = Scaling.difficultyWindow("hard", 8, 5, "johto")
+  check(done and done.cap == 50, "johto after Lance: the last cap (Lance's 50) stands")
+  local red = Scaling.difficultyWindow("medium", 16, 6, "full")
+  check(red and red.cap == 81 and red.floor == 61, "full after Red: Red's 81, floor 61")
+  -- every window: floor <= cap, and medium never under easy
+  local badWin = {}
+  for _, scope in ipairs({ "full", "johto" }) do
+    for k = 0, 16 do
+      for league = 0, 6 do
+        for _, d in ipairs({ "medium", "hard" }) do
+          local w = Scaling.difficultyWindow(d, k, league, scope)
+          if w and not (w.floor <= w.cap and w.floor >= Scaling.MIN_LEVEL) then
+            badWin[#badWin + 1] = ("%s %s k%d l%d"):format(d, scope, k, league)
+          end
+        end
+      end
+    end
+  end
+  check(#badWin == 0, "every window has floor <= cap (" .. table.concat(badWin, ", ") .. ")")
+  -- wild rolls
+  local function rolls(k, w)
+    local lo, hi = 100, 0
+    for a = -2, 2 do
+      for b = 0, 2 do
+        local calls = 0
+        local rng = function(x, y) calls = calls + 1; return calls == 1 and math.max(x, math.min(y, a)) or math.max(x, math.min(y, b)) end
+        local _, lv = Scaling.wild("RATTATA", 30, k, rng, pokemon, w)
+        lo, hi = math.min(lo, lv), math.max(hi, lv)
+      end
+    end
+    return lo, hi
+  end
+  local lo, hi = rolls(2, m2)
+  check(lo >= 17 and hi <= 20, ("medium wild at 2 badges: %d..%d within 17..20"):format(lo, hi))
+  lo, hi = rolls(0, h0)
+  check(lo == 7 and hi == 9, ("hard wild at 0 badges: %d..%d is 7..9"):format(lo, hi))
+  local b = Scaling.wildBand(2, m2)
+  check(b.min == 17 and b.max == 19, ("medium wild band at 2 badges: %d..%d"):format(b.min, b.max))
+  -- static battles
+  check(Scaling.staticLevel("SUDOWOODO", 2, m2) == 17, "medium: Sudowoodo at 2 badges lifted to the floor (17)")
+  check(Scaling.staticLevel("SUICUNE", 2, Scaling.difficultyWindow("hard", 2, 0, "full")) == 20, "hard: a legendary at the cap")
+  -- trainers
+  local nathan = { { species = "GIRAFARIG", level = 26, moves = {} } }
+  local t = Scaling.party("PSYCHIC_T", nathan, 2, pokemon, m2)
+  check(t[1].level == 17, "medium: Nathan at 2 badges is lifted to 17 (easy 12)")
+  local h2 = Scaling.difficultyWindow("hard", 2, 0, "full")
+  t = Scaling.party("PSYCHIC_T", nathan, 2, pokemon, h2)
+  check(t[1].level == 19, "hard: an ordinary trainer's ace is one under the cap (19)")
+  local function teamOf(class, id)
+    for _, tr in pairs(trainers.classes[class].trainers) do if tr.id == id then return tr.party end end
+  end
+  local function plainOf(class, id)
+    local out = {}
+    for i, m in ipairs(teamOf(class, id)) do out[i] = { species = m.species, level = m.level, moves = m.moves or {} } end
+    return out
+  end
+  local falk = Scaling.party("FALKNER", plainOf("FALKNER", "FALKNER1"), 0, pokemon, h0)
+  check(falk[#falk].level == 9 and falk[1].level >= 7, "hard: Falkner's ace at the cap (9), the rest within 2")
+  local extra = Scaling.padTeam("FALKNER", "FALKNER:FALKNER1", falk, 0, pokemon, h0)
+  check(#falk + #extra == 4, "hard: Falkner fields 4 at 0 badges (" .. (#falk + #extra) .. ")")
+  local flying, names = true, {}
+  for _, x in ipairs(extra) do
+    local d = pokemon[x.species]
+    local has = false
+    for _, ty in ipairs(d.types) do if ty == "FLYING" then has = true end end
+    flying = flying and has and x.level == 8 and #x.moves > 0
+    names[#names + 1] = x.species .. " " .. x.level
+  end
+  check(flying, "his extra members are Flying, Lv 8, with moves (" .. table.concat(names, ", ") .. ")")
+  local again = Scaling.padTeam("FALKNER", "FALKNER:FALKNER1", falk, 0, pokemon, h0)
+  check(again[1].species == extra[1].species and again[2].species == extra[2].species, "and the same every time")
+  check(#Scaling.padTeam("FALKNER", "FALKNER:FALKNER1", falk, 0, pokemon, nil) == 0, "easy pads nothing")
+  check(#Scaling.padTeam("YOUNGSTER", "YOUNGSTER:1", falk, 0, pokemon, h0) == 0, "an ordinary trainer is not padded")
+  -- every gym leader and league member on Hard, every badge count
+  local badPad = {}
+  local classes = {}
+  for c in pairs(Scaling.GYM_LEADERS) do classes[#classes + 1] = c end
+  for c in pairs(Scaling.LEAGUE) do classes[#classes + 1] = c end
+  table.sort(classes)
+  for _, c in ipairs(classes) do
+    local cls = trainers.classes[c]
+    local tr = cls and cls.trainers and cls.trainers[1]
+    if tr then
+      for k = 0, 16 do
+        local w = Scaling.difficultyWindow("hard", k, 0, "full")
+        local team = Scaling.party(c, plainOf(c, tr.id), k, pokemon, w)
+        local ex = Scaling.padTeam(c, c .. ":" .. tr.id, team, k, pokemon, w)
+        local size = #team + #ex
+        if size < math.min(6, math.max(#team, Scaling.teamSize(k))) then
+          badPad[#badPad + 1] = ("%s k%d: %d"):format(c, k, size)
+        end
+        for _, x in ipairs(ex) do
+          if Scaling.LEGENDARY[x.species] or Scaling.NO_PAD[x.species] then badPad[#badPad + 1] = c .. " got " .. x.species end
+          if x.level ~= w.cap - 1 then badPad[#badPad + 1] = ("%s k%d: %s Lv %d"):format(c, k, x.species, x.level) end
+        end
+      end
+    end
+  end
+  check(#badPad == 0, "hard: every gym and league fight fields its size, no legendaries (" .. table.concat(badPad, "; ") .. ")")
 end
 
 print(("%d passed, %d failed"):format(passes, failures))

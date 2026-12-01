@@ -1793,6 +1793,13 @@ function A.levelBand(g)
   local lf = type(exports) == "table" and exports.levelFor or nil
   if type(lf) ~= "table" then return nil end
   local k = A.badges(g).count
+  -- Medium or Hard (ADR 0017): the band the mod's window puts wild rolls in
+  local s = exports.scaling
+  local w = type(s) == "table" and type(s.window) == "table" and s.window or nil
+  if w and lf[k] and type(s.band) == "table" then
+    local b = s.band
+    return { center = b.center, min = b.min, max = b.max, gymAce = lf[k].gymAce, difficulty = s.difficulty }, k
+  end
   return lf[k], k
 end
 

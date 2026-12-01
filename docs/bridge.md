@@ -132,7 +132,7 @@ Notes on the fields:
 - **`markers`**: the mod's "!" markers on the current map (`exports.markers`: a list of `{x, y, kind, label}`, a table keyed by map id, or a function of the map id), cleaned to `{x, y, kind, label}`; `[]` when it publishes none.
 - **`battle.enemy_slot`** / **`player_slot`**: which party member is out on each side (`Battle.enemyIndex` / `playerIndex`), so two Pokémon of one species are told apart.
 - **`seed`** also has `layout_source`, `logic_version` and `layout_warning` from the mod's exports.
-- **`level_band`**: the mod's expected level band for the badges held, `exports.levelFor[badges]` (`{center, min, max, gymAce}`), or `null` when the mod publishes none. `level_band_badges` is the count used.
+- **`level_band`**: the mod's expected level band for the badges held, `exports.levelFor[badges]` (`{center, min, max, gymAce}`), or `null` when the mod publishes none. On MEDIUM or HARD it is the mod's `exports.scaling.band` instead, with `difficulty` (ADR 0017). `level_band_badges` is the count used.
 - **`nearby_trainers`**: every trainer object on the map: `name`, `x`, `y`, `facing`, `sight`, `sight_cells` (what it sees now; empty once beaten), `party_levels` (scaled, see route_to's trainer levels), `vanilla_levels`, `party_species`, `scaled`, `beaten`, `movement`.
 - The brief shape also carries `picture` (`{species}` while the picture box waits) and `party`.
 
@@ -421,7 +421,7 @@ What each step carries:
 - `trainers`: unbeaten trainers (from the map's objects and their beaten flags) whose sight may cover the likely walk to the exit. A standing trainer sees the way it faces; a spinner or walker sees any way.
 - `needs_before`: in-map requirements on the way, like CUT or SURF.
 
-**Trainer levels** (`trainers`, `nearby_trainers`, `trainers_left`) are what the mod will field. They come from the mod's read-only `Scaling.preview("trainer", class, party, badges, pokemon)` in `mod/logic/scaling.lua` (with `Scaling.party` as the fallback), counting the 16 `EVENT_BEAT_*` badge flags and not counting a gym leader's own badge. When `exports.scaling.on` is false, or the mod has no scaling, they are vanilla. `vanilla_levels` is always there.
+**Trainer levels** (`trainers`, `nearby_trainers`, `trainers_left`) are what the mod will field. They come from the mod's read-only `Scaling.preview("trainer", class, party, badges, pokemon)` in `mod/logic/scaling.lua` (with `Scaling.party` as the fallback), counting the 16 `EVENT_BEAT_*` badge flags and not counting a gym leader's own badge, with the difficulty window (`exports.scaling.window`, ADR 0017; Hard's extra members are not listed). When `exports.scaling.on` is false, or the mod has no scaling, they are vanilla. `vanilla_levels` is always there.
 
 Boulder pushes the player can make (STRENGTH held) count as pending manual steps the same way: a route across Blackthorn Gym 1F's bridges forms, and `travel_to` stops with `manual_step` at the gym. A walk that fails on a known puzzle map (Blackthorn Gym, Ice Path B1F/B2F) is also reported as `manual_step`. So is a walk that fails on any map where the logic lists a boulder puzzle (`Manual.boulders(world, map)`) or where a boulder stands in the way: `manual.how` is `solve_puzzle({x=..,y=..})` with the walk's goal (`manual.target`); a ladder or door stays the target (Union Cave B1F's (3,11)), and only a person's cell moves to a free cell beside it (`R.puzzleGoal`). `avoid: [map ids]` keeps a route out of those maps.
 

@@ -1,7 +1,7 @@
 {
   "id": "map_randomizer",
   "name": "Map Randomizer",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "api": 3,
   "entry": "main.lua",
   "profile": "overhaul",
