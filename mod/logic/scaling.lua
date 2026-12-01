@@ -48,12 +48,16 @@ Scaling.CURVE = { [0] = 4, 6, 11, 15, 16, 18, 22, 25, 31, 33, 35, 36, 38, 39, 41
 Scaling.WILD_SPREAD = 2
 
 -- The ace (highest level) of the nth gym fought, n = 1..16. Johto: vanilla
--- leaders' aces sorted into the order a vanilla run meets them
+-- leaders' aces in the order a vanilla run meets them
 -- (data/trainers/parties.asm: Falkner 9, Bugsy 16, Whitney 20, Morty 25,
--- Chuck 30, Pryce 31, Jasmine 35, Clair 40). Kanto (sorted, then kept above
--- Clair so the curve never falls): Janine 39 -> 41, Brock 44, Surge 46,
--- Erika 46 -> 47, Misty 47 -> 48, Sabrina 48 -> 49, Blaine 50, Blue 58.
-Scaling.GYM_ACES = { 9, 16, 20, 25, 30, 31, 35, 40, 41, 44, 46, 47, 48, 49, 50, 58 }
+-- Chuck 30, Pryce 31, Jasmine 35, Clair 40), stretched so no two required
+-- fights in a row are one level apart (user decision 2026-12-01, ADR 0019):
+-- the 6th gym 31 -> 34, the 7th 35 -> 37. Kanto (sorted, kept above Clair,
+-- then two apart): Janine 39 -> 42, Brock 44, Surge 46, Erika 46 -> 48,
+-- Misty 47 -> 50, Sabrina 48 -> 52, Blaine 50 -> 54, Blue 58. After the
+-- league the cap follows Lance (+10 on these), so Kanto's caps run
+-- 52, 54 ... 64, then Red.
+Scaling.GYM_ACES = { 9, 16, 20, 25, 30, 34, 37, 40, 42, 44, 46, 48, 50, 52, 54, 58 }
 
 -- trainer class id -> the badge it gives (its EVENT_BEAT_* flag counts as held)
 Scaling.GYM_LEADERS = {
@@ -70,11 +74,12 @@ for _, f in pairs(Scaling.GYM_LEADERS) do Scaling.BADGE_FLAGS[#Scaling.BADGE_FLA
 table.sort(Scaling.BADGE_FLAGS)
 
 -- League: ace = the last gym's ace (GYM_ACES[max(k, 1)]) + offset. With 8
--- badges that is Clair's 40, and the offsets give vanilla's league exactly:
--- Will 42, Koga 44, Bruno 46, Karen 47, Lance 50 (data/trainers/parties.asm).
+-- badges that is Clair's 40, and the offsets give vanilla's league:
+-- Will 42, Koga 44, Bruno 46, Lance 50 (data/trainers/parties.asm), and
+-- Karen 48 (vanilla 47, one over Bruno; ADR 0019).
 -- Red's +23 gives 81 with 16 badges, his vanilla ace. Below 8 badges the
 -- league stays a few levels above the gyms you could have beaten.
-Scaling.LEAGUE = { WILL = 2, KOGA = 4, BRUNO = 6, KAREN = 7, CHAMPION = 10, RED = 23 }
+Scaling.LEAGUE = { WILL = 2, KOGA = 4, BRUNO = 6, KAREN = 8, CHAMPION = 10, RED = 23 }
 -- Rivals: one level over the curve's trainer ace, like vanilla's rival
 -- (Cherrygrove 5 at 0 badges, Azalea 16, Burned Tower 22, Goldenrod
 -- Underground 32: a level or two above the routes around them).

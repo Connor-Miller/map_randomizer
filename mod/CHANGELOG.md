@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1] - 2026-12-01
+
+### Changed
+- Level caps stretched so no two required fights in a row are one level
+  apart, on every difficulty (ADR 0019): the 6th gym 31 -> 34, the 7th
+  35 -> 37, Karen 47 -> 48, and the Kanto gyms 42-54 in steps of two (after
+  the league the caps run 50, 52 ... 64, then Red 81). Medium at 5 badges
+  is now 31-34 instead of everything at 31.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

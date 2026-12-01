@@ -51,8 +51,8 @@ measured against two numbers:
 | major battles | as trainers | 4 Pokemon at 0-3 badges, 5 at 4-7, 6 from 8 (a bigger team keeps its size) |
 
 Examples (full scope): Medium at 2 badges is 17..20 (Bugsy's 16 + 1 to
-Whitney's 20); Hard at 0 badges is 7..9. Because the Johto aces are close
-together (Chuck 30, Pryce 31), Medium at 5 badges puts everything at 31.
+Whitney's 20); Hard at 0 badges is 7..9. Medium at 5 badges was everything
+at 31 (Chuck 30, Pryce 31); ADR 0019 stretched the caps, so it is 31..34.
 
 ### Hard's major battles (`Scaling.padTeam`)
 

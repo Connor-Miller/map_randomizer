@@ -353,8 +353,8 @@ do
   check(band[8].center == 31, "8 badges: Victory Road country (31)")
   -- the league with 8 badges is vanilla's
   check(Scaling.trainerAce("WILL", 8) == 42 and Scaling.trainerAce("KOGA", 8) == 44
-    and Scaling.trainerAce("BRUNO", 8) == 46 and Scaling.trainerAce("KAREN", 8) == 47
-    and Scaling.trainerAce("CHAMPION", 8) == 50, "8 badges: the league's aces are vanilla's (42 44 46 47 50)")
+    and Scaling.trainerAce("BRUNO", 8) == 46 and Scaling.trainerAce("KAREN", 8) == 48
+    and Scaling.trainerAce("CHAMPION", 8) == 50, "8 badges: the league's aces are vanilla's, Karen 48 (42 44 46 48 50)")
   check(Scaling.trainerAce("RED", 16) == 81, "16 badges: Red's ace is vanilla's 81")
   check(Scaling.trainerAce("FALKNER", 0) == 9 and Scaling.trainerAce("CLAIR", 0) == 9,
     "the first gym fought plays like Falkner, whoever it is")
@@ -430,12 +430,31 @@ do
   local Scaling = require("logic.scaling")
   local function cap(k, l, sc) return (Scaling.levelCap(k, l, sc)) end
   check(cap(0, 0) == 9 and cap(4, 0) == 30 and cap(7, 0) == 40, "gyms: the nth-gym ace for badges + 1 (9, 30, 40)")
-  check(cap(8, 0, "johto") == 42 and cap(8, 1, "johto") == 44 and cap(8, 2, "johto") == 46 and cap(8, 3, "johto") == 47
-    and cap(8, 4, "johto") == 50, "league at 8 badges: Will 42, Koga 44, Bruno 46, Karen 47, Lance 50")
+  check(cap(8, 0, "johto") == 42 and cap(8, 1, "johto") == 44 and cap(8, 2, "johto") == 46 and cap(8, 3, "johto") == 48
+    and cap(8, 4, "johto") == 50, "league at 8 badges: Will 42, Koga 44, Bruno 46, Karen 48, Lance 50")
   check(cap(8, 5, "johto") == nil, "johto: nothing after Lance")
-  check(cap(8, 5, "full") == 50 and cap(12, 5, "full") == 57 and cap(16, 5, "full") == 81 and cap(16, 6, "full") == nil,
+  check(cap(8, 5, "full") == 50 and cap(12, 5, "full") == 58 and cap(16, 5, "full") == 81 and cap(16, 6, "full") == nil,
     "full: Kanto gyms never below Lance's ace, then Red 81, then nothing")
   check(cap(3, 0, "johto") == cap(3, 0, "full"), "the scope only matters after the eighth badge")
+  -- ADR 0019: no two required fights in a row are one level apart (the 6th
+  -- gym is 34 after the 5th's 30). The stage between Lance and the 9th gym
+  -- keeps Lance's cap, so only rises are measured.
+  check(cap(4, 0) == 30 and cap(5, 0) == 34 and cap(6, 0) == 37, "gyms 5-7: 30, 34, 37")
+  for _, sc in ipairs({ "full", "johto" }) do
+    local steps = {}
+    for k = 0, 7 do steps[#steps + 1] = { k, 0 } end
+    for l = 0, 4 do steps[#steps + 1] = { 8, l } end
+    if sc == "full" then
+      for k = 8, 16 do steps[#steps + 1] = { k, 5 } end
+    end
+    local prev, tight = nil, {}
+    for _, st in ipairs(steps) do
+      local c = cap(st[1], st[2], sc)
+      if prev and c ~= prev and c - prev < 2 then tight[#tight + 1] = st[1] .. "/" .. st[2] end
+      prev = c
+    end
+    check(#tight == 0, sc .. ": each new cap is at least 2 over the last (" .. table.concat(tight, " ") .. ")")
+  end
   -- Route 32: the Cooltrainer at (19,8) always stands there, so going south
   -- past him is the coord event at (18,8), which waits for the Togepi egg
   local w = Seed.world(maps, tilesets, Cache.worldData())
@@ -1081,7 +1100,7 @@ do
   local done = Scaling.difficultyWindow("hard", 8, 5, "johto")
   check(done and done.cap == 50, "johto after Lance: the last cap (Lance's 50) stands")
   local red = Scaling.difficultyWindow("medium", 16, 6, "full")
-  check(red and red.cap == 81 and red.floor == 61, "full after Red: Red's 81, floor 61")
+  check(red and red.cap == 81 and red.floor == 65, "full after Red: Red's 81, floor 65")
   -- every window: floor <= cap, and medium never under easy
   local badWin = {}
   for _, scope in ipairs({ "full", "johto" }) do
