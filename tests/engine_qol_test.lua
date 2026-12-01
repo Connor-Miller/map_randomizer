@@ -227,5 +227,16 @@ local okPin, pinLabel = pcall(PackMenu.submenuLabel, menuScreen, "PIN")
 check(okPin and pinLabel == "PIN", "PACK menu: another mod's PIN row shows as PIN instead of crashing ("
   .. tostring(pinLabel) .. ")")
 
+-- ---- a box name without the game's text (boxname.lua) -----------------------
+-- Gen1WildUI's POKEMON BOX calls Boxes.name(save, index) with no data; the
+-- engine's defaultName raises for the missing SetDefaultBoxNames.Box text.
+local Boxes = require("src.core.gen2.Boxes")
+local boxData = { text = { ["SetDefaultBoxNames.Box"] = "BOX" } }
+check(Boxes.name({}, 3, boxData) == "BOX3", "box name: the cart's text still names box 3")
+check(Boxes.name({ boxNames = { "MINE" } }, 1) == "MINE", "box name: a renamed box keeps its name")
+local okBox, boxName = pcall(Boxes.name, {}, 2)
+check(okBox and boxName == "BOX2", "box name: no game text reads BOX2 instead of crashing ("
+  .. tostring(boxName) .. ")")
+
 print(failures == 0 and "engine_qol_test: all passed" or ("engine_qol_test: %d failure(s)"):format(failures))
 os.exit(failures == 0 and 0 or 1)

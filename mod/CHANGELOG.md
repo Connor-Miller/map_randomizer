@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3] - 2026-11-30
+
+### Fixed
+- A box that still has its default name no longer crashes the game when
+  another mod's box screen asks for the name without the game's text
+  (Gen1WildUI's POKEMON BOX on gen1recomp 0.4.6+). It reads BOX<n>
+  (`boxname.lua`). Seen on Android when opening Bill's PC.
+
 ## [0.1.2] - 2026-11-30
 
 ### Changed

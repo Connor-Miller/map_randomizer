@@ -60,6 +60,8 @@ return function(mod)
   modRequire("takeover").install(mod, exports)
   -- ---- a PACK menu row with no label (another mod's PIN) shows its id: packlabel.lua ----
   modRequire("packlabel")(mod)
+  -- ---- a box name asked for without the game's text (another mod's box) reads BOX<n>: boxname.lua ----
+  modRequire("boxname")(mod)
   -- ---- end NPC markers ----
 
   -- Completion (logic/completion.lua): the scope's list for the bridge, and a
