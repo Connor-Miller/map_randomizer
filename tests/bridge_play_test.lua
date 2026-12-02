@@ -176,6 +176,53 @@ check(P.enemyCrit({ "Enemy XATU used PSYCHIC!", "A critical hit!", "It's super-e
 check(P.enemyCrit({ "Wild DODRIO used TRI ATTACK!", "A critical hit!" }), "a wild Pokemon's crit counts too")
 check(not P.enemyCrit({ "Enemy XATU used PSYCHIC!", "FERALIGATR used SURF!", "A critical hit!" }), "your own crit is not the enemy's")
 
+-- ------------------------------------------------------------ default move
+-- Damage.calc stubbed as a tiny formula: power x matchup x STAB, halved
+-- (stats ignored); Fighting into Poison/Flying is resisted
+package.loaded["src.battle.gen2.Damage"] = {
+  calc = function(ctx)
+    local m = ctx.moveType == "FIGHTING" and 5 or 10
+    local stab = 1
+    for _, t in ipairs(ctx.attacker.types or {}) do if t == ctx.moveType then stab = 1.5 end end
+    return math.floor(ctx.power * m / 10 * stab / 2)
+  end,
+  typeMultiplier = function(t, types)
+    if t == "FIGHTING" and types[1] == "GHOST" then return 0 end
+    if t == "GHOST" and types[1] == "NORMAL" then return 0 end
+    return t == "FIGHTING" and 5 or 10
+  end,
+}
+G.data.moves.KARATE_CHOP = { name = "KARATE CHOP", power = 50, type = "FIGHTING", accuracy = 100 }
+G.data.moves.SEISMIC_TOSS = { name = "SEISMIC TOSS", power = 1, type = "FIGHTING", accuracy = 100, effect = "EFFECT_LEVEL_DAMAGE" }
+G.data.moves.NIGHT_SHADE = { name = "NIGHT SHADE", power = 1, type = "GHOST", accuracy = 100, effect = "EFFECT_LEVEL_DAMAGE" }
+G.data.moves.DRAGON_RAGE = { name = "DRAGON RAGE", power = 40, type = "DRAGON", accuracy = 100, effect = "EFFECT_STATIC_DAMAGE" }
+G.data.moves.BITE = { name = "BITE", power = 60, type = "DARK", accuracy = 100 }
+G.data.moves.HYDRO_PUMP = { name = "HYDRO PUMP", power = 120, type = "WATER", accuracy = 80 }
+local function pick(me, enemy, ids)
+  local moves = {}
+  for _, id in ipairs(ids) do moves[#moves + 1] = { id = id, pp = 10 } end
+  A.battleMoves = function() return moves end
+  local b = { player = me, enemy = enemy,
+    battlerTypes = function(_, m) return m.types end, matchupsAgainst = function() return {} end,
+    volatile = function() return {} end }
+  local i = P.moveIndex({ battle = b }, nil)
+  return moves[i].id
+end
+local machoke37 = { species = "MACHOKE", level = 37, hp = 100, types = { "FIGHTING" }, stats = { attack = 90 } }
+local golbat = { species = "GOLBAT", level = 35, hp = 100, types = { "POISON", "FLYING" }, stats = { defense = 70 } }
+check(pick(machoke37, golbat, { "KARATE_CHOP", "SEISMIC_TOSS" }) == "SEISMIC_TOSS",
+  "Seismic Toss (37) beats a resisted Karate Chop (18) against Golbat (johto 505)")
+local lowToss = pick({ level = 10, hp = 30, types = { "NORMAL" }, stats = {} },
+  { level = 10, hp = 100, types = { "WATER" }, stats = {} }, { "SEISMIC_TOSS", "BITE" })
+check(lowToss == "BITE", "Bite (30) beats a level-10 Seismic Toss (10): " .. lowToss)
+check(pick({ level = 40, hp = 100, types = { "WATER" }, stats = {} }, { level = 40, hp = 30, types = { "NORMAL" }, stats = {} },
+  { "HYDRO_PUMP", "DRAGON_RAGE" }) == "DRAGON_RAGE",
+  "Dragon Rage (40, sure) beats Hydro Pump (90 at 80%) when 30 HP are left: both knock it out")
+check(pick({ level = 40, hp = 100, types = { "WATER" }, stats = {} }, { level = 40, hp = 200, types = { "NORMAL" }, stats = {} },
+  { "DRAGON_RAGE", "HYDRO_PUMP" }) == "HYDRO_PUMP", "Hydro Pump beats Dragon Rage on a full 200 HP target")
+check(pick({ level = 40, hp = 100, types = { "GHOST" }, stats = {} }, { level = 40, hp = 200, types = { "NORMAL" }, stats = {} },
+  { "NIGHT_SHADE", "TACKLE" }) == "TACKLE", "Night Shade is never picked against a Normal type (immune)")
+
 -- ------------------------------------------------------------ pace cells
 -- Route 27's tables (data.gen2Encounters, trimmed): Dodrio in the grass,
 -- Tentacruel on the water

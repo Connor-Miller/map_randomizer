@@ -845,11 +845,13 @@ function moveIndex(st, want, noFallback)
   local moves = A.battleMoves(st)
   if want == nil then
     -- default: the move with PP that should do the most damage to this enemy:
-    -- average power (Magnitude, Present, Return, multi-hits) x the battle's
-    -- own type matchup (Damage.typeMultiplier over Battle:matchupsAgainst,
-    -- x10 = neutral) x STAB x accuracy. Never a move it is immune to, a
-    -- Disabled one, Selfdestruct/Explosion, an OHKO move, or Dream Eater on
-    -- a target that is awake.
+    -- the battle's damage formula (Damage.calc with both battlers' stats,
+    -- Battle:matchupsAgainst's type rows, STAB) at an average power
+    -- (Magnitude, Present, Return, multi-hits), or the fixed damage of
+    -- Seismic Toss, Night Shade, Sonic Boom, Dragon Rage, Super Fang and
+    -- Psywave, capped at the HP the target has left, x accuracy. Never a
+    -- move it is immune to, a Disabled one, Selfdestruct/Explosion, an OHKO
+    -- move, or Dream Eater on a target that is awake.
     local g, best, bestScore = game(), nil, 0
     local b = st and st.battle
     local okD, Damage = pcall(require, "src.battle.gen2.Damage")
@@ -860,6 +862,24 @@ function moveIndex(st, want, noFallback)
     local rows = b and b.matchupsAgainst and b:matchupsAgainst(enemy)
       or (g.data and g.data.type_chart and g.data.type_chart.matchups)
     local vol = me and b.volatile and b:volatile(me) or {}
+    local eVol = enemy and b.volatile and b:volatile(enemy) or {}
+    -- a move's damage by the battle's formula (as P.threat does for the
+    -- enemy's), or nil without the stats for it
+    local dmgOf
+    if Damage and Damage.calc and me and enemy and me.stats and enemy.stats then
+      local chart = g.data and g.data.type_chart or {}
+      dmgOf = function(def, power)
+        local ok, d = pcall(Damage.calc, {
+          level = me.level or 1, power = power, moveType = def.type,
+          attacker = { attack = me.stats.attack, specialAttack = me.stats.specialAttack,
+            types = myTypes, stages = vol.stages },
+          defender = { defense = enemy.stats.defense, specialDefense = enemy.stats.specialDefense,
+            types = enemyTypes, stages = eVol.stages },
+          types = chart.types, matchups = rows, critical = false, variation = 236,
+        })
+        return ok and tonumber(d) or nil
+      end
+    end
     local SKIP = { EFFECT_SELFDESTRUCT = true, EFFECT_OHKO = true }
     local immune, statusMoves, anyPp = {}, {}, false
     for i, mv in ipairs(moves) do
@@ -880,12 +900,38 @@ function moveIndex(st, want, noFallback)
         if SKIP[e] then power = 0 end
         if e == "EFFECT_DREAM_EATER" and not (enemy and enemy.status == "sleep") then power = 0 end
         if e == "EFFECT_SNORE" and not (me and me.status == "sleep") then power = 0 end
+        -- fixed damage (BattleCommand_ConstantDamage, Effects.fixedDamage):
+        -- Seismic Toss and Night Shade do the user's level, Sonic Boom and
+        -- Dragon Rage their stored power (20, 40), Super Fang half the
+        -- target's HP, Psywave 1..level*1.5-1. No STAB, no type rows; only an
+        -- immune target stops them. Their power byte (1 for the level moves)
+        -- is no formula input, so they are scored by that damage
+        local fixed
+        if e == "EFFECT_LEVEL_DAMAGE" then fixed = me and me.level
+        elseif e == "EFFECT_STATIC_DAMAGE" then fixed = def.power
+        elseif e == "EFFECT_SUPER_FANG" then fixed = enemy and enemy.hp and math.floor(enemy.hp / 2)
+        elseif e == "EFFECT_PSYWAVE" then fixed = me and me.level and math.floor(me.level * 3 / 4)
+        end
+        if fixed then power = (fixed > 0) and 1 or 0 end
         local score = 0
         if power > 0 and def.type then
           local mult = Damage and rows and Damage.typeMultiplier(def.type, enemyTypes, rows) or 10
           if mult == 0 then immune[#immune + 1] = mv.id end
-          score = power * mult / 10
-          for _, t in ipairs(myTypes) do if t == def.type then score = score * 1.5 break end end
+          -- the damage it should do: the battle's own formula (Damage.calc,
+          -- mid roll, no crit) on both battlers' stats and stages, so a
+          -- fixed-damage move compares in HP; capped at the HP the target
+          -- has left (two moves that both knock it out tie on accuracy)
+          local dmg
+          if mult == 0 then dmg = 0
+          elseif fixed then dmg = fixed
+          elseif dmgOf then dmg = dmgOf(def, power) end
+          if dmg then
+            score = (enemy and enemy.hp and enemy.hp > 0) and math.min(dmg, enemy.hp) or dmg
+          elseif not fixed then
+            -- no stats to work with: power x matchup x STAB
+            score = power * mult / 10
+            for _, t in ipairs(myTypes) do if t == def.type then score = score * 1.5 break end end
+          end
           local acc = def.accuracy
           if acc == nil and def.accuracyRaw then acc = def.accuracyRaw * 100 / 255 end
           if e ~= "EFFECT_ALWAYS_HIT" and acc and acc > 0 then score = score * math.min(acc, 100) / 100 end
@@ -932,6 +978,8 @@ function moveIndex(st, want, noFallback)
   for _, mv in ipairs(moves) do known[#known + 1] = mv.id end
   reject("move_unavailable", "the active Pokemon has no move " .. tostring(want) .. " (has " .. table.concat(known, ", ") .. ")")
 end
+
+P.moveIndex = function(...) return moveIndex(...) end
 
 -- One action, then play the turn out to the next decision.
 local function act(req, doIt)

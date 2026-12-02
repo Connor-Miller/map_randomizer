@@ -361,7 +361,7 @@ export function createServer(session = new Session()): McpServer {
       "no move is made, acted false)." + battleNote,
     inputSchema: {
       move: z.union([z.string(), z.number().int().min(1).max(4)]).optional()
-        .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the move with PP expected to hit this enemy hardest (average power x type matchup from the battle's own chart x STAB x accuracy); never Selfdestruct/Explosion, an OHKO move, a Disabled move or one the target is immune to."),
+        .describe("Move name/id (\"EMBER\") or slot 1-4. Default: the move with PP expected to hit this enemy hardest (the battle's damage formula on both Pokemon's stats, type matchup and STAB; Seismic Toss, Night Shade, Sonic Boom, Dragon Rage and Super Fang by their fixed damage; capped at the HP it has left, x accuracy); never Selfdestruct/Explosion, an OHKO move, a Disabled move or one the target is immune to."),
       repeat: z.boolean().optional().describe("Keep fighting until the battle ends or until trips."),
       until: z.string().regex(/^(end|status|hp_below:\d+%?)$/).optional()
         .describe("With repeat: end (default), status (your Pokemon got a status), hp_below:N or hp_below:N% (your active Pokemon's HP)."),
