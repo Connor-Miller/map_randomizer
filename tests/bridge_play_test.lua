@@ -176,5 +176,21 @@ check(P.enemyCrit({ "Enemy XATU used PSYCHIC!", "A critical hit!", "It's super-e
 check(P.enemyCrit({ "Wild DODRIO used TRI ATTACK!", "A critical hit!" }), "a wild Pokemon's crit counts too")
 check(not P.enemyCrit({ "Enemy XATU used PSYCHIC!", "FERALIGATR used SURF!", "A critical hit!" }), "your own crit is not the enemy's")
 
+-- ------------------------------------------------------------ pace cells
+-- Route 27's tables (data.gen2Encounters, trimmed): Dodrio in the grass,
+-- Tentacruel on the water
+local enc = {
+  grass = { ROUTE_27 = { slots = { DAY = { { species = "DODUO" }, { species = "DODRIO" } }, NITE = { { species = "QUAGSIRE" } } } } },
+  water = { ROUTE_27 = { slots = { { species = "TENTACOOL" }, { species = "TENTACRUEL" } } } },
+}
+local k = P.encounterKinds(enc, "ROUTE_27", { DODRIO = true, DODUO = true })
+check(k and k.land and not k.water, "a grass species paces the grass only")
+k = P.encounterKinds(enc, "ROUTE_27", { TENTACRUEL = true })
+check(k and k.water and not k.land, "a surfing species paces the water only")
+k = P.encounterKinds(enc, "ROUTE_27", { QUAGSIRE = true, TENTACOOL = true })
+check(k and k.water and k.land, "species in both tables pace both")
+check(P.encounterKinds(enc, "ROUTE_27", nil) == nil, "no species named: any encounter cell")
+check(P.encounterKinds(enc, "ROUTE_27", { MEW = true }) == nil, "a species the tables don't list here: any cell")
+
 print(failures == 0 and "bridge_play_test: all passed" or ("bridge_play_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)

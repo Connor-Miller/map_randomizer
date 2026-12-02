@@ -2571,15 +2571,20 @@ end
 
 -- Two neighbouring encounter cells near the player on this map, or nil.
 -- (Only cells reachable from here on foot count: a map like Route 42 has
--- grass in pockets the walk cannot get to.)
-local function grindPair()
+-- grass in pockets the walk cannot get to.) kinds: { land, water } to keep
+-- only grass / cave floor or only surfing water (pace after one species);
+-- nil = both, water only when SURF is usable.
+local function grindPair(kinds)
   local g = game()
   local surf = A.fieldMoveUser(g, "SURF") ~= nil or A.surfing(g)
   local reach = A.reachable(g, { surf = surf })
+  local map = A.map(g)
   local cells, set = {}, {}
   for _, c in ipairs(A.encounterCells(g, { water = surf })) do
     local k = c.y * 4096 + c.x
-    if reach[k] then cells[#cells + 1] = c; set[k] = c end
+    local wet = A.isWater(map, c.x, c.y)
+    local keep = not kinds or (wet and kinds.water) or (not wet and kinds.land)
+    if reach[k] and keep then cells[#cells + 1] = c; set[k] = c end
   end
   local px, py = A.pos(g)
   table.sort(cells, function(a, b)
@@ -2758,6 +2763,47 @@ function C.grind(req)
   return finish("battles_done")
 end
 
+-- Which encounter cells can hold the species wanted on `map`, from the
+-- game's own tables (data.gen2Encounters: `grass` per time of day, which
+-- covers cave floors too, and `water` for surfing): { land, water }, or nil
+-- when no species is named or the tables don't list it here (then any
+-- cell). Route 27 lists Dodrio in grass only, so pacing its water once SURF
+-- was usable ran 20 Tentacruel (johto 303).
+function P.encounterKinds(enc, map, want)
+  if not (want and next(want) and enc) then return nil end
+  local function lists(slots)
+    for _, sl in ipairs(slots or {}) do
+      if type(sl) == "table" and sl.species and want[tostring(sl.species):upper()] then return true end
+    end
+    return false
+  end
+  local land, water = false, false
+  local grass = enc.grass and enc.grass[map]
+  for _, slots in pairs((grass and grass.slots) or {}) do
+    if lists(slots) then land = true end
+  end
+  local sea = enc.water and enc.water[map]
+  if sea and lists(sea.slots) then water = true end
+  if not land and not water then return nil end
+  return { land = land, water = water }
+end
+
+-- The first Pokemon able to battle (the one a wild battle sends out), when
+-- it is under `pct` % of its max HP: { slot, name, hp, max_hp }.
+local function leadLow(pct)
+  if not pct or pct <= 0 then return nil end
+  for i, mon in ipairs((game().save and game().save.party) or {}) do
+    if not mon.isEgg and (mon.hp or 0) > 0 then
+      if (mon.hp or 0) < pct / 100 * (mon.maxHp or 0) then
+        return { slot = i, name = mon.nickname or mon.name or mon.species, hp = mon.hp, max_hp = mon.maxHp,
+          below = pct, advice = "heal (use_item a potion, or heal({go:true})), or swap_party a healthier lead, then pace again" }
+      end
+      return nil
+    end
+  end
+  return nil
+end
+
 -- Walk back and forth on this map's encounter cells until a wild battle
 -- starts, without fighting it: catching, or looking for one species.
 -- species (a name or a list): run from any other and keep pacing, up to
@@ -2773,6 +2819,10 @@ function C.pace(req)
     for _, sp in ipairs(req.species) do want[tostring(sp):upper():gsub("[^%w]", "_")] = true end
   end
   local maxEnc = int(req.encounters, want and 20 or 1, 1, 200, "encounters")
+  -- the lead's HP line: failed runs let the wild Pokemon hit (Graveler at
+  -- 1/48 after 25 Ilex Forest encounters, johto 303), as grind's flee_below
+  local healBelow = int(req.heal_below, 25, 0, 100, "heal_below")
+  local kinds = P.encounterKinds(A.routeInputs(game()).encounters, A.mapId(game()), want)
   local seen = {}
   local function finish(reason, extra)
     local r = P.brief()
@@ -2780,12 +2830,15 @@ function C.pace(req)
     r.ok = reason == "battle"
     r.encounters = seen
     r.battle = A.battle(game())
+    if kinds then r.cells = (kinds.land and kinds.water) and "grass and water" or kinds.land and "grass" or "water" end
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
   end
-  local a, b = grindPair()
+  local a, b = grindPair(kinds)
   if not a and not (A.battleState(game()) or A.battleStarting(game())) then
-    return finish("no_area", { note = "no two neighbouring encounter cells you can walk to on this map: route_to({wild_here:true}) or {catch:...} names some" })
+    local note = "no two neighbouring encounter cells you can walk to on this map: route_to({wild_here:true}) or {catch:...} names some"
+    if kinds and kinds.water and not kinds.land then note = "the species is only in this map's surfing table: you need SURF to reach its water" end
+    return finish("no_area", { note = note })
   end
   local toggle, stuck = false, 0
   while true do
@@ -2807,7 +2860,9 @@ function C.pace(req)
       end
       P.settle(300, 8)
     else
-      if not a then a, b = grindPair() end
+      local low = leadLow(healBelow)
+      if low then return finish("hp_low", { hp_low = low }) end
+      if not a then a, b = grindPair(kinds) end
       if not a then return finish("lost_area") end
       toggle = not toggle
       local goal = toggle and a or b
@@ -2823,7 +2878,7 @@ function C.pace(req)
           if A.busy(game()) and not A.battleState(game()) then stuck = stuck + 1 else stuck = 0 end
         end
       elseif w.reason == "no_path" or w.reason == "blocked" or w.reason == "map_changed" then
-        a, b = grindPair()
+        a, b = grindPair(kinds)
         if not a then return finish("lost_area", { walk = w }) end
       end
     end

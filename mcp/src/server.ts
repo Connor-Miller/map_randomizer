@@ -456,7 +456,9 @@ export function createServer(session = new Session()): McpServer {
     description:
       "Walk back and forth on two neighbouring encounter cells you can reach on this map (grass, cave floor, water with " +
       "SURF) until a wild battle starts, and stop in it without fighting: for catching. species (a name or a list) runs " +
-      "from any other species and keeps pacing, up to encounters battles (default 20 with species, else 1). Runs check " +
+      "from any other species and keeps pacing, up to encounters battles (default 20 with species, else 1), only on the cells " +
+      "whose encounter table lists the species (grass or surfing water; cells says which). It stops hp_low when the lead " +
+      "drops under heal_below % (failed runs let wild Pokemon hit). Runs check " +
       "the next hit first (a slow or paralyzed lead switches to a safer one, or stops). Reasons: battle (the one you " +
       "want is out), encounters_done (still in the last battle), hp_low, trainer, no_area, lost_area, " +
       "battle_needs_you (a run failed), choice/screen, stuck, time_budget. Returns encounters (species, level) and battle.",
@@ -464,6 +466,7 @@ export function createServer(session = new Session()): McpServer {
       species: z.union([z.string(), z.array(z.string())]).optional().describe("Species id(s) to wait for, e.g. \"MACHOP\"."),
       encounters: z.number().int().min(1).max(200).optional(),
       hp_guard: z.number().int().min(0).max(999).optional().describe("Stop (hp_low) when a poisoned Pokemon is at or under this HP. Default 5; 0 = off."),
+      heal_below: z.number().int().min(0).max(100).optional().describe("Stop (hp_low) before walking on when the lead is under this % of its max HP. Default 25; 0 = off."),
     },
   }, (args) => guard(async () => ok(await session.request("pace", args, 600_000))));
 
