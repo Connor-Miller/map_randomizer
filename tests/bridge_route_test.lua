@@ -52,5 +52,12 @@ check(#seen == 0, "a trainer standing facing left never sees the column below it
 seen = R.trainersOnWalk(corridor(4, Npc.STANDING_DOWN), "M", 0, 2, 6, 2)
 check(#seen == 1, "one standing facing down does (Sailor Kent, Lighthouse 4F, over the only way to the stairs)")
 
+-- keyAreaMissing: what a key area's own requirement lacks
+local TAKEOVER_ONLY = { any = { { none = "TAKEOVER" }, "CLEARED_RADIO_TOWER" } }
+local miss = R.keyAreaMissing({ req = TAKEOVER_ONLY }, { TAKEOVER = true })
+check(#miss == 1 and miss[1] == "CLEARED_RADIO_TOWER", "RADIO_CARD during the takeover misses CLEARED_RADIO_TOWER")
+miss = R.keyAreaMissing({ req = { none = "HELP_LANCE" } }, { HELP_LANCE = true })
+check(#miss == 1 and miss[1] == "not HELP_LANCE", "a gate that only closes is named as it reads (" .. tostring(miss[1]) .. ")")
+
 print(failures == 0 and "bridge_route_test: all passed" or ("bridge_route_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)

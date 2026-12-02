@@ -910,6 +910,19 @@ local function forcedOn(world, mapId)
   return out
 end
 
+-- What a key area's own requirement lacks: the names it mentions that are
+-- not held (RADIO_CARD during the takeover, (not TAKEOVER | CLEARED_RADIO_TOWER):
+-- CLEARED_RADIO_TOWER). A gate that only closes (MART_MAHOGANY's
+-- not HELP_LANCE) has no name to fetch, so it is named as it reads.
+local function keyAreaMissing(keyArea, has)
+  local Req = logicReq("logic.req")
+  local missing = {}
+  for _, name in ipairs(Req.names(keyArea.req)) do if not has[name] then missing[#missing + 1] = name end end
+  if #missing == 0 then missing[1] = Req.show(keyArea.req) end
+  return missing
+end
+R.keyAreaMissing = keyAreaMissing
+
 local function goalNodes(world, target)
   local goals, label, keyArea = {}, nil, nil
   if target.nearest == "POKECENTER" or target.nearest == "HEAL" then
@@ -1176,12 +1189,23 @@ function R.plan(target, opts)
           end
         end
       end
+      -- the key area's own requirement counts too, not only the gates on
+      -- the way (RADIO_CARD during the takeover behind a gate: both)
+      if keyArea and keyArea.req ~= nil and not Req.eval(keyArea.req, has) then
+        for _, name in ipairs(keyAreaMissing(keyArea, has)) do
+          if not seen[name] then seen[name] = true; missing[#missing + 1] = name end
+        end
+        out.key_area_missing = keyAreaMissing(keyArea, has)
+      end
       out.missing = missing
       if viaWhiteout then out.via_whiteout = true end
       local help = fieldMoveHelp(world, missing)
       if next(help) then out.help = help end
       out.steps = opts.brief and R.briefSteps(steps) or steps
       out.final_needs = tail
+    elseif keyArea and keyArea.req ~= nil and not Req.eval(keyArea.req, has) then
+      out.key_area_missing = keyAreaMissing(keyArea, has)
+      out.missing = out.key_area_missing
     end
     if #unmapped > 0 then out.unmapped_flags = unmapped end
     return out
@@ -1190,8 +1214,7 @@ function R.plan(target, opts)
   -- before JASMINE_RETURNED): the walk is there, the battle or gift is not.
   -- Say what is missing instead of ok (travel_to stops, no_route)
   if keyArea and keyArea.req ~= nil and not Req.eval(keyArea.req, has) then
-    local missing = {}
-    for _, name in ipairs(Req.names(keyArea.req)) do if not has[name] then missing[#missing + 1] = name end end
+    local missing = keyAreaMissing(keyArea, has)
     local steps0, tail0 = buildSteps(world, layout, path, has, px, py, pending)
     out.ok = false
     out.reason = "key_area_requirements"

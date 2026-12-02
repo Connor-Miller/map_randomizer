@@ -543,7 +543,8 @@ export function createServer(session = new Session()): McpServer {
       "steps: a poisoned Pokemon loses 1 HP per 4). If no route exists with " +
       "what you hold, ok=false with missing (the requirements in the way, fewest first) and the route that would work once you have them; " +
       "from a pocket that route may start with a whiteout step (via_whiteout: black out or use the RETURN WING, then it still needs missing). " +
-      "A key area you can walk to but whose own requirement you lack is ok=false, reason key_area_requirements, with missing. " +
+      "A key area you can walk to but whose own requirement you lack is ok=false, reason key_area_requirements, with missing " +
+      "(a key area you can't reach lists its own unmet requirement in missing and key_area_missing too). " +
       "Inside an Elite Four room any target outside the chain is reason in_league (the doors lock behind you; leaving ends the league run). " +
       "after_win (and a warn) when winning a key area changes the world so you can't get back (Pryce's 7th badge starts " +
       "the takeover). " +
