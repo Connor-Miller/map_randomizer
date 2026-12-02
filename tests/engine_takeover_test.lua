@@ -64,7 +64,8 @@ local function fresh(badges, flags)
     engineFlagId = function(_, name) return name end,
     engineFlag = function(_, name) return engine[name] == true end,
     setEngineFlag = function(_, name, v) engine[name] = v and true or nil end,
-    setSpecialCall = function(self, id) self.specialCall = id end,
+    setSpecialCall = function(self, id) self.call = id end,
+    specialCall = function(self) return self.call or 0 end,
     rebuildPeople = function(self) self.rebuilt = (self.rebuilt or 0) + 1 end,
   }
   loader.game.world = world
@@ -78,7 +79,7 @@ local function setUpLikeTheScript()
   return world:engineFlag("ENGINE_ROCKETS_IN_RADIO_TOWER") and ev("EVENT_GOLDENROD_CITY_CIVILIANS")
     and ev("EVENT_RADIO_TOWER_BLACKBELT_BLOCKS_STAIRS") and not ev("EVENT_RADIO_TOWER_ROCKET_TAKEOVER")
     and not ev("EVENT_USED_THE_CARD_KEY_IN_THE_RADIO_TOWER") and ev("EVENT_MAHOGANY_TOWN_POKEFAN_M_BLOCKS_EAST")
-    and world.mapScenes.MAHOGANY_TOWN == 1 and world.specialCall == 4
+    and world.mapScenes.MAHOGANY_TOWN == 1 and world.call == 4
 end
 
 -- 1. the 7th badge is Kanto's (Koga's Soul Badge): no gym script checks, the
@@ -106,7 +107,7 @@ world.events:set(ids.EVENT_RADIO_TOWER_BLACKBELT_BLOCKS_STAIRS, true)
 world.events:set(ids.EVENT_RADIO_TOWER_ROCKET_TAKEOVER, false)
 world.events:set(ids.EVENT_MAHOGANY_TOWN_POKEFAN_M_BLOCKS_EAST, true)
 Runtime.emit("map.entered", { mapId = "MAHOGANY_TOWN" })
-check(exports.takeoverGuard.fired == 0 and world.specialCall == nil,
+check(exports.takeoverGuard.fired == 0 and world.call == nil,
   "a vanilla Johto 7th (Pryce): the cart does it, the guard does nothing")
 
 -- 3. a save already stuck (nine badges, no takeover) repairs on load
@@ -124,25 +125,25 @@ check(exports.takeoverGuard.fired == 0 and ev("EVENT_RADIO_TOWER_ROCKET_TAKEOVER
 -- well is cleared; with the well cleared first the guard does it
 local function rocketGone() return ev("EVENT_AZALEA_TOWN_SLOWPOKETAIL_ROCKET") == true end
 fresh({}, { EVENT_RADIO_TOWER_ROCKET_TAKEOVER = true })
-exports.wellRocketGuard.fired = 0
+exports.orderGuards.well_rocket.fired = 0
 Runtime.emit("map.entered", { mapId = "AZALEA_TOWN" })
-check(exports.wellRocketGuard.fired == 0 and not rocketGone(), "well not cleared: the Rocket stays")
+check(exports.orderGuards.well_rocket.fired == 0 and not rocketGone(), "well not cleared: the Rocket stays")
 fresh({}, { EVENT_CLEARED_SLOWPOKE_WELL = true })
-exports.wellRocketGuard.fired = 0
+exports.orderGuards.well_rocket.fired = 0
 Runtime.emit("map.entered", { mapId = "AZALEA_TOWN" })
-check(exports.wellRocketGuard.fired == 1 and rocketGone() and world.rebuilt == 1,
+check(exports.orderGuards.well_rocket.fired == 1 and rocketGone() and world.rebuilt == 1,
   "well cleared without Kurt: the guard sends the Rocket off and refreshes the people")
 Runtime.emit("flag.changed", { name = 1, value = true })
-check(exports.wellRocketGuard.fired == 1, "idempotent")
+check(exports.orderGuards.well_rocket.fired == 1, "idempotent")
 fresh({}, { EVENT_CLEARED_SLOWPOKE_WELL = true, EVENT_AZALEA_TOWN_SLOWPOKETAIL_ROCKET = true })
-exports.wellRocketGuard.fired = 0
+exports.orderGuards.well_rocket.fired = 0
 Runtime.emit("save.loaded", { save = {} })
-check(exports.wellRocketGuard.fired == 0 and rocketGone(), "Kurt already sent him: nothing to do")
+check(exports.orderGuards.well_rocket.fired == 0 and rocketGone(), "Kurt already sent him: nothing to do")
 fresh({})
-exports.wellRocketGuard.fired = 0
+exports.orderGuards.well_rocket.fired = 0
 world.events:set(ids.EVENT_CLEARED_SLOWPOKE_WELL, true)
 Runtime.emit("flag.changed", { name = ids.EVENT_CLEARED_SLOWPOKE_WELL, value = true })
-check(exports.wellRocketGuard.fired == 1 and rocketGone(), "the moment the well is cleared (flag.changed) the Rocket goes")
+check(exports.orderGuards.well_rocket.fired == 1 and rocketGone(), "the moment the well is cleared (flag.changed) the Rocket goes")
 
 -- PROF. ELM after the ZEPHYRBADGE (ADR 0022): his branch, transcribed from
 -- ElmsLab.asm ElmCheckGotEggAgain, run through the engine's script VM
@@ -179,6 +180,42 @@ check(not talkToElm(true, GOT, false), "with the badge but no egg in the bag: th
 check(not talkToElm(true, {}, true), "before Mr. Pokemon's egg: the cart's aide line")
 local given = talkToElm(true, { EVENT_GOT_MYSTERY_EGG_FROM_MR_POKEMON = true, EVENT_GAVE_MYSTERY_EGG_TO_ELM = true }, true)
 check(given and exports.elmEggFix.skipped == 1, "egg already given: the badge check runs as on the cart")
+
+-- order guards (ADR 0023)
+local function guardRun(id, badges, flags, call)
+  fresh(badges or {}, flags)
+  if call then world.call = call end
+  exports.orderGuards[id].fired = 0
+  Runtime.emit("map.entered", { mapId = "ROUTE_36" })
+  return exports.orderGuards[id].fired
+end
+-- card key: the tower cleared before the warehouse director was met
+loader.game.save = { modData = {}, inventory = {} }
+check(guardRun("card_key", {}, { EVENT_CLEARED_RADIO_TOWER = true }) == 1 and ev("EVENT_RECEIVED_CARD_KEY")
+  and ev("EVENT_GOLDENROD_DEPT_STORE_B1F_LAYOUT_1") and not ev("EVENT_GOLDENROD_DEPT_STORE_B1F_LAYOUT_2")
+  and ev("EVENT_USED_THE_CARD_KEY_IN_THE_RADIO_TOWER") and loader.game.save.inventory.CARD_KEY == 1,
+  "card_key: tower cleared without the director: CARD KEY given, B1F layout 1, the 3F shutter open")
+check(guardRun("card_key", {}, { EVENT_CLEARED_RADIO_TOWER = true, EVENT_RECEIVED_CARD_KEY = true }) == 0,
+  "card_key: the director already gave it: nothing")
+check(guardRun("card_key", {}, {}) == 0, "card_key: tower not cleared: nothing")
+-- Floria: not met, still hidden (Goldenrod City never entered)
+check(guardRun("floria", {}, { EVENT_FLORIA_AT_SUDOWOODO = true }) == 1 and not ev("EVENT_FLORIA_AT_SUDOWOODO"),
+  "floria: Route 36 before Goldenrod: Floria stands at Sudowoodo")
+check(guardRun("floria", {}, { EVENT_FLORIA_AT_SUDOWOODO = true, EVENT_MET_FLORIA = true }) == 0 and ev("EVENT_FLORIA_AT_SUDOWOODO"),
+  "floria: already met (she went back to the shop): left hidden")
+-- Elm's aide: Falkner beaten, the assistant call overwritten
+local AIDE = { EVENT_BEAT_FALKNER = true, EVENT_ELMS_AIDE_IN_VIOLET_POKEMON_CENTER = true }
+check(guardRun("elms_aide", { "ZEPHYR" }, AIDE, 3) == 0, "elms_aide: the assistant call still pending: wait for it")
+check(guardRun("elms_aide", { "ZEPHYR" }, AIDE, 4) == 1 and not ev("EVENT_ELMS_AIDE_IN_VIOLET_POKEMON_CENTER")
+  and ev("EVENT_ELMS_AIDE_IN_LAB"), "elms_aide: the call overwritten: the aide is in the Violet Pokemon Center")
+check(guardRun("elms_aide", { "ZEPHYR" }, { EVENT_BEAT_FALKNER = true, EVENT_ELMS_AIDE_IN_VIOLET_POKEMON_CENTER = true,
+  EVENT_GOT_TOGEPI_EGG_FROM_ELMS_AIDE = true }, 0) == 0, "elms_aide: the egg already given: nothing")
+-- the takeover guard leaves a pending call alone
+fresh({ "ZEPHYR", "HIVE", "PLAIN", "BOULDER", "THUNDER", "RAINBOW", "SOUL" })
+world.call = 3
+exports.takeoverGuard.fired = 0
+Runtime.emit("map.entered", { mapId = "FUCHSIA_CITY" })
+check(exports.takeoverGuard.fired == 1 and world.call == 3, "the takeover guard does not overwrite a pending call (Elm's aide)")
 
 if Loader.endSession then pcall(Loader.endSession) end
 print(failures == 0 and "engine_takeover_test: all passed" or ("engine_takeover_test: " .. failures .. " failed"))

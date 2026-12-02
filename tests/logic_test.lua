@@ -634,6 +634,20 @@ do
   check(not Forced.guardHolds(rg, getFlag), "during the takeover: the fake director fires")
   flags.EVENT_GOT_CLEAR_BELL = true
   check(not Forced.guardHolds(tg, getFlag), "with the Clear Bell: Suicune fires (scaled)")
+  -- ADR 0023: the Dragon Shrine's quiz waits for Clair
+  local dg
+  for _, g in ipairs(catalog.sceneGuards) do if g.id == "dragon_shrine_test" then dg = g end end
+  check(dg and byId.dragon_shrine_test == maps.DRAGON_SHRINE.sceneScripts[0].scriptKey, "the shrine guard holds scene 0's script")
+  check(dg and Forced.guardHolds(dg, getFlag), "Clair not beaten: the Dragon Shrine's quiz waits")
+  flags.EVENT_BEAT_CLAIR = true
+  check(dg and not Forced.guardHolds(dg, getFlag), "Clair beaten: the quiz runs")
+  -- ADR 0023: grants that need their script's precondition
+  local ka = {}
+  for _, k in ipairs(catalog.keyAreas) do ka[k.id] = k end
+  check(not Req.eval(ka.RADIO_CARD.req, { TAKEOVER = true }) and Req.eval(ka.RADIO_CARD.req, {})
+    and Req.eval(ka.RADIO_CARD.req, { TAKEOVER = true, CLEARED_RADIO_TOWER = true }),
+    "RADIO_CARD: not while the Rockets hold the tower")
+  check(ka.COPYCAT_MET.req == "POWER_RESTORED", "COPYCAT_MET: only once the machine part is back")
   -- nothing in the logic hands out the Rainbow Wing any more
   for _, k in ipairs(w.keyAreas) do
     for _, gr in ipairs(k.grants or {}) do check(gr ~= "RAINBOW_WING", k.id .. " does not grant RAINBOW_WING") end

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.6] - 2026-12-01
+
+### Fixed
+Story steps that shuffled doors can put out of order (ADR 0023, from an
+audit of the game's scripts):
+- Beating the Radio Tower boss before meeting the director in the
+  Underground warehouse no longer loses the CARD KEY.
+- The Dragon Shrine's quiz waits until Clair is beaten; taking it first
+  made Clair skip her battle and kept the Dragon's Den door blocked.
+- Elm's aide comes to the Violet Pokemon Center even when another phone
+  call replaced Elm's.
+- Floria waits at Sudowoodo even if Route 36 comes before Goldenrod City.
+- The seed logic no longer expects the RADIO CARD during the takeover or
+  the Copycat's lost-doll hint before the power is back. Seeds build new
+  layouts (logic 2026-12-01.16).
+
 ## [0.2.5] - 2026-12-01
 
 ### Fixed

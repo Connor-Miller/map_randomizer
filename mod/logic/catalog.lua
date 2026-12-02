@@ -224,7 +224,7 @@ obstacle("ROUTE_32", { { 18, 8 } }, "ROUTE32_OPEN", "route32_cooltrainer", nil, 
 -- AzaleaTown.asm: the Slowpoke Tail Rocket at the well until Kurt goes in
 -- (Kurt1 sets EVENT_AZALEA_TOWN_SLOWPOKETAIL_ROCKET, but only before the
 -- well is cleared). With the well cleared first, the mod's guard sets the
--- flag itself (mod/wellrocket.lua, ADR 0020), so either opens the way. One
+-- flag itself (mod/orderguards.lua, ADR 0020), so either opens the way. One
 -- derived name (WELL_ROCKET_GONE, below) so the strand check can pin it.
 obstacle("AZALEA_TOWN", { { 31, 9 } }, "WELL_ROCKET_GONE", "azalea_well_rocket")
 -- Route36.asm SudowoodoScript: checkitem SQUIRTBOTTLE
@@ -426,7 +426,9 @@ C.keyAreas = {
     note = "apprentice and Farfetch'd appear after the well; herding them earns HM01" },
   { id = "WHITNEY", map = "GOLDENROD_GYM", x = 8, y = 3, req = "STARTER", grants = { "PLAIN" } },
   { id = "BICYCLE", map = "GOLDENROD_BIKE_SHOP", x = 7, y = 2, grants = { "BICYCLE" } },
-  { id = "RADIO_CARD", map = "RADIO_TOWER_1F", x = 12, y = 6, grants = { "RADIO_CARD" } },
+  -- RadioTower1F.asm: the quiz woman is hidden by EVENT_GOLDENROD_CITY_CIVILIANS
+  -- during the takeover (ADR 0023)
+  { id = "RADIO_CARD", map = "RADIO_TOWER_1F", x = 12, y = 6, req = DURING_TAKEOVER_ONLY, grants = { "RADIO_CARD" } },
   { id = "FLORIA", map = "ROUTE_36", x = 33, y = 12, grants = { "MET_FLORIA" } },
   { id = "SQUIRTBOTTLE", map = "GOLDENROD_FLOWER_SHOP", x = 2, y = 4, req = { "MET_FLORIA", "PLAIN" }, grants = { "SQUIRTBOTTLE" } },
   { id = "SUDOWOODO", map = "ROUTE_36", x = 35, y = 9, req = { "SQUIRTBOTTLE", "STARTER" }, grants = { "TM_ROCK_SMASH" },
@@ -525,7 +527,9 @@ C.keyAreas = {
   { id = "BLUE", map = "VIRIDIAN_GYM", x = 5, y = 3, req = { "BLUE_AT_GYM", "STARTER" }, grants = { "EARTH" } },
   { id = "EXPN_CARD", map = "LAV_RADIO_TOWER_1F", x = 9, y = 1, req = "POWER_RESTORED", grants = { "EXPN_CARD" } },
   { id = "SNORLAX", map = "VERMILION_CITY", x = 34, y = 8, req = { "POKE_FLUTE", "STARTER" }, grants = { "SNORLAX_AWAKE" } },
-  { id = "COPYCAT_MET", map = "COPYCATS_HOUSE_2F", x = 4, y = 3, grants = { "MET_COPYCAT" } },
+  -- CopycatsHouse2F.asm: she only mentions the lost doll (the flag the Fan
+  -- Club checks) after the machine part is back (ADR 0023)
+  { id = "COPYCAT_MET", map = "COPYCATS_HOUSE_2F", x = 4, y = 3, req = "POWER_RESTORED", grants = { "MET_COPYCAT" } },
   { id = "LOST_ITEM", map = "POKEMON_FAN_CLUB", x = 2, y = 4, req = { "MET_COPYCAT", "POWER_RESTORED" }, grants = { "LOST_ITEM" } },
   { id = "PASS", map = "COPYCATS_HOUSE_2F", x = 4, y = 3, req = "LOST_ITEM", grants = { "PASS" } },
   { id = "ROUTE_20", map = "ROUTE_20", anywhere = true, grants = { "ROCKS_CLEARED" }, note = "Route20ClearRocksCallback" },
@@ -672,6 +676,11 @@ C.sceneGuards = {
   -- until it is beaten or caught (a loss skips `setscene`). Vanilla reaches it
   -- only through the sages, who want the Clear Bell.
   { id = "tin_tower_suicune", map = "TIN_TOWER_1F", scene = 0, flag = "EVENT_GOT_CLEAR_BELL", is = true },
+  -- DragonShrine.asm scene 0 starts the quiz on entry with no check on Clair,
+  -- and its RISINGBADGE makes Clair skip her battle for good
+  -- (BlackthornGym1F.asm: checkflag ENGINE_RISINGBADGE first), so the gramps
+  -- never leaves the Dragon's Den door. Wait until Clair is beaten (ADR 0023).
+  { id = "dragon_shrine_test", map = "DRAGON_SHRINE", scene = 0, flag = "EVENT_BEAT_CLAIR", is = true },
   -- RadioTower5F.asm coord 0,3 (scene 0) fires with no takeover check: before
   -- the takeover it hands over the Basement Key and arms the boss at 16,5,
   -- whose win clears the tower and gives the Clear Bell. The 7th badge then

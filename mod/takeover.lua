@@ -97,7 +97,11 @@ function Takeover.install(mod, exports)
       -- the script's order: the engine flag first
       if w.setEngineFlag and w.engineFlagId then w:setEngineFlag(w:engineFlagId(Takeover.ENGINE_FLAG), true) end
       for _, e in ipairs(Takeover.EVENTS) do mod.world:setFlag(e[1], e[2]) end
-      if w.setSpecialCall then w:setSpecialCall(Takeover.SPECIAL_CALL) end
+      -- the call goes in the one pending slot only when it is free: the
+      -- cart's script overwrites it, but here the 7th badge can come before
+      -- Elm's aide call (Falkner's) has rung (ADR 0023)
+      local pending = w.specialCall and w:specialCall()
+      if w.setSpecialCall and (pending == nil or pending == 0) then w:setSpecialCall(Takeover.SPECIAL_CALL) end
       if type(w.mapScenes) == "table" then w.mapScenes[Takeover.MAP_SCENE[1]] = Takeover.MAP_SCENE[2] end
       -- standing in Goldenrod or Mahogany: show or hide their people now
       if w.rebuildPeople then w:rebuildPeople({ seamless = true }) end

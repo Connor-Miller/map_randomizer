@@ -20,11 +20,11 @@ the Rocket open on KURT_TALKED, which it treated as always available.
 
 ## Decision
 
-- **Guard** (`mod/wellrocket.lua`, the ADR 0016 pattern): whenever the well
+- **Guard** (`mod/orderguards.lua`, rule `well_rocket`, the ADR 0016 pattern): whenever the well
   is cleared and the Rocket's flag is not set, the mod sets it, as Kurt
   would have, and refreshes the people on the map. Checked on every
   `flag.changed`, map entry and save load, so a save already stuck (like
-  seed 303's) repairs itself. `exports.wellRocketGuard = { fired, on }`.
+  seed 303's) repairs itself. `exports.orderGuards.well_rocket = { fired, on }`.
 - **Logic**: the obstacle needs `WELL_ROCKET_GONE`, derived as KURT_TALKED
   or CLEARED_SLOWPOKE_WELL. A derived name, not an inline `any`, so the
   strand check can pin it as one necessary name (an inline `any` dropped the

@@ -61,8 +61,8 @@ return function(mod)
   modRequire("hmfree")(mod, exports)
   -- ---- the Radio Tower takeover at 7 badges, any order (ADR 0016): takeover.lua ----
   modRequire("takeover").install(mod, exports)
-  -- ---- the Azalea well Rocket, Kurt or no Kurt (ADR 0020): wellrocket.lua ----
-  modRequire("wellrocket").install(mod, exports)
+  -- ---- story steps done out of order (ADR 0020, 0023): orderguards.lua ----
+  modRequire("orderguards").install(mod, exports)
   -- ---- PROF. ELM takes the egg after the ZEPHYRBADGE too (ADR 0022): elmegg.lua ----
   modRequire("elmegg")(mod, exports)
   -- ---- a PACK menu row with no label (another mod's PIN) shows its id: packlabel.lua ----
