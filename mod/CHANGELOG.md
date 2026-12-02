@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.4] - 2026-12-01
+
+### Fixed
+- The seed logic no longer counts a Strength boulder as passable from a
+  side where it jams against a wall (Whirl Island B1F's, from the north;
+  ADR 0021).
+- Entering the Elite Four before the 8th badge: once Will is beaten the
+  level cap follows the next member instead of staying at the 8th gym's
+  (ADR 0012 amendment). Seeds build new layouts (logic 2026-12-01.15).
+
 ## [0.2.3] - 2026-12-01
 
 ### Fixed

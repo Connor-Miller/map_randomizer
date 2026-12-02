@@ -397,7 +397,9 @@ end
 --   6     Red is beaten (full scope)
 -- `scope` is "full" (default) or "johto". The next required opponent, in
 -- this order:
---   1. a gym, while k < 8: the nth-gym ace for k + 1 (GYM_ACES[k + 1]);
+--   1. a gym, while k < 8: the nth-gym ace for k + 1 (GYM_ACES[k + 1]); once
+--      Will is beaten with fewer than 8 badges, the next league member's ace
+--      when it is higher;
 --   2. the league, until it is done: the next member (Will, Koga, Bruno,
 --      Karen, then Lance), at trainerAce(member, k);
 --   3. full scope only: a gym, while k < 16 (GYM_ACES[k + 1]);
@@ -414,7 +416,19 @@ function Scaling.levelCap(k, league, scope)
   scope = scope or "full"
   local floor = league >= 5 and Scaling.trainerAce("CHAMPION", k) or 0
   local function capped(level, label) return math.max(level, floor), label end
-  if k < 8 then return capped(Scaling.GYM_ACES[k + 1], "gym " .. (k + 1)) end
+  if k < 8 then
+    -- the league entered early (shuffled doors reach it before the 8th
+    -- badge): once Will is beaten the next member is the next opponent too,
+    -- and the cap follows whichever is higher (johto 101 AI run: Lance at
+    -- 47 against a cap held at the 8th gym's 40)
+    local gym = Scaling.GYM_ACES[k + 1]
+    if league >= 1 and league < 5 then
+      local member = Scaling.LEAGUE_ORDER[league + 1]
+      local ace = Scaling.trainerAce(member, k)
+      if ace > gym then return capped(ace, LEAGUE_LABEL[member]) end
+    end
+    return capped(gym, "gym " .. (k + 1))
+  end
   if league < 5 then
     local member = Scaling.LEAGUE_ORDER[league + 1]
     return capped((Scaling.trainerAce(member, k)), LEAGUE_LABEL[member])
@@ -447,6 +461,8 @@ function Scaling.previousCap(k, league, scope)
   k = badgeIndex(k)
   league = math.max(0, math.min(6, math.floor(tonumber(league) or 0)))
   if k < 8 then
+    -- inside an early league, one member back
+    if league >= 1 and league < 5 then return (Scaling.levelCap(k, league - 1, scope)) end
     if k == 0 then return nil end
     return (Scaling.levelCap(k - 1, league, scope))
   end

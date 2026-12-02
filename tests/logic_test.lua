@@ -440,6 +440,13 @@ do
   -- gym is 34 after the 5th's 30). The stage between Lance and the 9th gym
   -- keeps Lance's cap, so only rises are measured.
   check(cap(4, 0) == 30 and cap(5, 0) == 34 and cap(6, 0) == 37, "gyms 5-7: 30, 34, 37")
+  -- the league entered with 7 badges: the cap follows the members after Will
+  check(cap(7, 0, "johto") == 40 and cap(7, 1, "johto") == 41 and cap(7, 4, "johto") == 47,
+    ("league at 7 badges: 40 before Will, then Koga 41 .. Lance 47 (%s %s %s)"):format(
+      tostring(cap(7, 0, "johto")), tostring(cap(7, 1, "johto")), tostring(cap(7, 4, "johto"))))
+  check(Scaling.previousCap(7, 2, "johto") == cap(7, 1, "johto"), "and the previous cap is one member back")
+  check(cap(1, 1, "johto") == 16 and cap(1, 4, "johto") == 19,
+    "with 1 badge a member lifts the cap only when higher than the next gym (Koga 13 < 16; Lance 19)")
   for _, sc in ipairs({ "full", "johto" }) do
     local steps = {}
     for k = 0, 7 do steps[#steps + 1] = { k, 0 } end
@@ -957,6 +964,22 @@ do
   end
   check(found and opens({ "KURT_TALKED" }) and opens({ "CLEARED_SLOWPOKE_WELL" }) and not opens({ "STARTER" }),
     "the Azalea Rocket gives way to KURT_TALKED or CLEARED_SLOWPOKE_WELL, not to nothing")
+end
+
+-- ------------------------------------------------------------ boulders that jam
+-- a Strength boulder pushed from a side where it jams is no way across
+-- (johto 101 AI run: Whirl Island B1F's boulder clears only from the south)
+section("boulders that jam")
+do
+  local info = world.info.WHIRL_ISLAND_B1F
+  local k = 26 * info.width + 23 + 1
+  local b = info.boulderBlocks and info.boulderBlocks[k]
+  check(b and b.down and not b.up, "Whirl Island B1F (23,26): no crossing from the north, a push from the south works")
+  check(next(world.info.BLACKTHORN_GYM_2F.boulderBlocks or {}) == nil and next(world.info.ICE_PATH_B1F.boulderBlocks or {}) == nil,
+    "pit puzzles (Blackthorn 2F, Ice Path B1F) are left to the puzzle machinery")
+  local n = 0
+  for _, i in pairs(world.info) do for _ in pairs(i.boulderBlocks or {}) do n = n + 1 end end
+  check(n <= 8, "only a handful of boulder sides jam across the game (" .. n .. ")")
 end
 
 -- ------------------------------------------------------------ HM badges

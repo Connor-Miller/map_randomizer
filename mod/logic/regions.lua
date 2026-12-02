@@ -77,9 +77,9 @@ function Regions.build(def, tileset, obstacles, solids, stoppers)
       warpAt[k] = warpAt[k] or i
     end
   end
-  local obsAt, obsPass = {}, {}
+  local obsAt, obsPass, obsBoulder = {}, {}, {}
   for _, o in ipairs(obstacles or {}) do
-    if inb(o.x, o.y) then obsAt[key(o.x, o.y)] = o.id; obsPass[key(o.x, o.y)] = o.pass end
+    if inb(o.x, o.y) then obsAt[key(o.x, o.y)] = o.id; obsPass[key(o.x, o.y)] = o.pass; obsBoulder[key(o.x, o.y)] = o.boulder end
   end
 
   local solidAt = {}
@@ -124,12 +124,107 @@ function Regions.build(def, tileset, obstacles, solids, stoppers)
   local LANDISH = { land = true, cut = true, obs = true }
   local WATERISH = { water = true, whirl = true, fall = true, current = true }
 
+  -- Strength boulders that cannot be pushed through from one side. A
+  -- boulder is an obstacle cell crossed with STRENGTH, but on the cart it
+  -- moves ahead of the player and may jam in a corner: Whirl Island B1F's at
+  -- (23,26) clears only from the south (johto 101 AI run). For each side a
+  -- player can step onto the boulder from, a small push search (player and
+  -- this one boulder; other obstacles, cut trees and water are walls; within
+  -- BOULDER_RADIUS of it) asks whether the player can reach floor on another
+  -- side of it. When not, that entry is no edge at all. Conservative: a
+  -- crossing that needs another boulder moved first, a ledge hop or a swim
+  -- counts as impossible. Boulders pushed into pits (Blackthorn Gym 2F, Ice
+  -- Path B1F) are the puzzle machinery's (obstacles without `boulder`).
+  local BOULDER_RADIUS = 7
+  local boulderBlock = {}
+  do
+    -- floor components with every obstacle as a wall: the sides of a boulder
+    local side = {}
+    local function floor(x, y) return cls(x, y) == "land" end
+    local nside = 0
+    for y = 0, H - 1 do
+      for x = 0, W - 1 do
+        if floor(x, y) and not side[key(x, y)] then
+          nside = nside + 1
+          local q, h = { { x, y } }, 1
+          side[key(x, y)] = nside
+          while h <= #q do
+            local cx, cy = q[h][1], q[h][2]; h = h + 1
+            for _, dir in ipairs(DIRS) do
+              local d = DELTA[dir]
+              local nx, ny = cx + d[1], cy + d[2]
+              if floor(nx, ny) and not side[key(nx, ny)] and C.stepPermitted(collAt, cx, cy, dir) then
+                side[key(nx, ny)] = nside
+                q[#q + 1] = { nx, ny }
+              end
+            end
+          end
+        end
+      end
+    end
+    for k in pairs(obsBoulder) do
+      do
+        local bx, by = (k - 1) % W, math.floor((k - 1) / W)
+        local function near(x, y) return math.abs(x - bx) <= BOULDER_RADIUS and math.abs(y - by) <= BOULDER_RADIUS end
+        local function open(x, y) return floor(x, y) or (x == bx and y == by) end
+        for _, dir in ipairs(DIRS) do
+          local d = DELTA[dir]
+          local px, py = bx - d[1], by - d[2]
+          if floor(px, py) and C.stepPermitted(collAt, px, py, dir) then
+            local home = side[key(px, py)]
+            -- BFS over (player, boulder) positions
+            local function sk(ax, ay, qx, qy) return ax .. "," .. ay .. ":" .. qx .. "," .. qy end
+            local seen = { [sk(px, py, bx, by)] = true }
+            local q, h, ok = { { px, py, bx, by } }, 1, false
+            while h <= #q and not ok do
+              local ax, ay, qx, qy = q[h][1], q[h][2], q[h][3], q[h][4]; h = h + 1
+              for _, e in ipairs(DIRS) do
+                local ed = DELTA[e]
+                local nx, ny = ax + ed[1], ay + ed[2]
+                local nqx, nqy = qx, qy
+                local legal = near(nx, ny) and C.stepPermitted(collAt, ax, ay, e)
+                if legal and nx == qx and ny == qy then
+                  -- push: the boulder needs floor ahead (its own start cell
+                  -- is floor once it has left it)
+                  nqx, nqy = qx + ed[1], qy + ed[2]
+                  if cls(nqx, nqy) == "hole" and C.isPit(collAt(nqx, nqy)) and C.stepPermitted(collAt, qx, qy, e) then
+                    -- it falls through a pit and is gone from this floor
+                    nqx, nqy = -1, -1
+                  else
+                    legal = near(nqx, nqy) and open(nqx, nqy) and C.stepPermitted(collAt, qx, qy, e)
+                  end
+                elseif legal then
+                  legal = open(nx, ny)
+                end
+                if legal then
+                  local s = sk(nx, ny, nqx, nqy)
+                  if not seen[s] then
+                    seen[s] = true
+                    local there = side[key(nx, ny)]
+                    if there and there ~= home then ok = true break end
+                    q[#q + 1] = { nx, ny, nqx, nqy }
+                  end
+                end
+              end
+            end
+            if not ok then
+              boulderBlock[k] = boulderBlock[k] or {}
+              boulderBlock[k][dir] = true
+            end
+          end
+        end
+      end
+    end
+  end
+
   local function enterTag(fromCl, toCl, k, dir)
     if toCl == "cut" then return "CUT" end
     if toCl == "obs" then
       -- a guard that pushes you on in the direction you came (`pass`) is free
       -- that way
       if obsPass[k] == dir then return false end
+      -- a boulder that jams when pushed from this side: no way across
+      if boulderBlock[k] and boulderBlock[k][dir] then return nil end
       return "obs:" .. obsAt[k]
     end
     if toCl == "land" then return false end
@@ -463,6 +558,8 @@ function Regions.build(def, tileset, obstacles, solids, stoppers)
     regionOf = regionOf,
     classAt = cls,
     collAt = collAt,
+    -- obstacle cell key -> { [dir] = true }: boulder sides that jam
+    boulderBlocks = boulderBlock,
   }
 end
 

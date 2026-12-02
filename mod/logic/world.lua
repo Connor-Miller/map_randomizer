@@ -95,12 +95,16 @@ function World.build(maps, tilesets, catalog, data, scope, opts)
   local obstaclesByMap = {}       -- map -> list of { x, y, id }
   local patchesByMap = {}
   local scriptedTiles = {}        -- map -> { [warpIndex] = reason }
-  local function addObstacle(map, x, y, id, r, pass)
+  local function addObstacle(map, x, y, id, r, pass, boulder)
     obstacleReq[id] = r
     local list = obstaclesByMap[map] or {}
     obstaclesByMap[map] = list
-    list[#list + 1] = { x = x, y = y, id = id, pass = pass }
+    list[#list + 1] = { x = x, y = y, id = id, pass = pass, boulder = boulder }
   end
+  -- maps whose boulders are puzzles pushed into pits (key areas with a
+  -- `hole`): the puzzle machinery handles them, so no push search there
+  local pitPuzzle = {}
+  for _, k in ipairs(catalog.keyAreas or {}) do if k.hole then pitPuzzle[k.map] = true end end
 
   for _, o in ipairs(catalog.obstacles or {}) do
     local w, h = o.w or 1, o.h or 1
@@ -123,7 +127,8 @@ function World.build(maps, tilesets, catalog, data, scope, opts)
     for i, obj in ipairs(maps[mapId].objects or {}) do
       local rule = ruleFor(obj)
       if rule then
-        addObstacle(mapId, obj.x, obj.y, ("%s:%s@%d,%d"):format(rule.id, mapId, obj.x, obj.y), rule.req)
+        addObstacle(mapId, obj.x, obj.y, ("%s:%s@%d,%d"):format(rule.id, mapId, obj.x, obj.y), rule.req, nil,
+          rule.id == "boulder" and not pitPuzzle[mapId] or nil)
       end
     end
   end

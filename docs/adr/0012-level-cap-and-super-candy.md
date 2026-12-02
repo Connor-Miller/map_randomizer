@@ -141,3 +141,13 @@ gaining EXP after an update. It only applies with `scaling` on.
 - **The EXP line.** A capped Pokémon's "gained 0 EXP. Points!" is now
   "<MON> is at the level cap (nn)", through `battle.exp_award`.
 - ADR 0015 has the details and limits.
+
+## Amendment (2026-12-01): an early league
+
+Shuffled doors can reach the Elite Four before the 8th badge. The cap used
+to stay at the next gym's ace there (40 with 7 badges) while the league
+scaled to Lance's 47, and the AI run on johto seed 101 lost to Lance that
+way. Now, with fewer than 8 badges and Will beaten, the cap is the next
+member's ace when it is higher than the next gym's (7 badges: 40 before
+Will, then 41, 43, 45, 47), and the previous cap (ADR 0017) is one member
+back. Before Will the cap is unchanged: Will is under the next gym's ace.
