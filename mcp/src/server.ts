@@ -289,7 +289,7 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("heal", {
     title: "Heal at a Pokemon Center",
-    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before, party, respawn (where your NEXT whiteout lands: the mod's last safe Center, else home; respawn_at has the cell) and last_whiteout (where the last one landed). With go=true it first travels to the nearest heal point (over the randomized doors); when the trip can't get there and the RETURN WING would, it says hint return_home.",
+    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before, party, respawn (where your NEXT whiteout lands: the mod's last safe Center, else home; respawn_at has the cell) and last_whiteout (where the last one landed). With go=true it first travels to the nearest heal point (over the randomized doors); when the trip can't get there and the RETURN WING would, it says hint return_home. Inside the Elite Four rooms go returns reason in_league (heal with items: leaving ends the league run).",
     inputSchema: {
       go: z.boolean().optional().describe("Not at a heal point? Travel to the nearest one first (a Center nurse, Elm's lab healing machine or the Route 26 heal house; running from wild battles, but switching to a safer Pokemon or stopping first when a failed run could faint the lead; poison is treated with a cure, then the smallest potion, from the bag on the way, or not at all when the Center is close enough to make on the HP left), then heal."),
       centers_only: z.boolean().optional().describe("With go: only Pokemon Centers."),
@@ -531,7 +531,10 @@ export function createServer(session = new Session()): McpServer {
       "trainers (unbeaten trainers whose sight may cover the walk to that exit, with levels), wild (wild Pokemon on the way), " +
       "needs_before (in-map requirements like CUT or SURF). warn names one-way drops with no way back (leaving needs a " +
       "whiteout, with the next respawn) and tolls (the Route 43 Gate's 1000, whether you can pay). If no route exists with " +
-      "what you hold, ok=false with missing (the requirements in the way) and the route that would work once you have them; " +
+      "what you hold, ok=false with missing (the requirements in the way, fewest first) and the route that would work once you have them; " +
+      "from a pocket that route may start with a whiteout step (via_whiteout: black out or use the RETURN WING, then it still needs missing). " +
+      "A key area you can walk to but whose own requirement you lack is ok=false, reason key_area_requirements, with missing. " +
+      "Inside an Elite Four room any target outside the chain is reason in_league (the doors lock behind you; leaving ends the league run). " +
       "after_win (and a warn) when winning a key area changes the world so you can't get back (Pryce's 7th badge starts " +
       "the takeover). " +
       "hint blackout_only (with respawn) when a whiteout would put you on a working route and black_out can lose a battle " +
