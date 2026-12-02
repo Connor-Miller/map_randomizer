@@ -318,7 +318,13 @@ return function(mod, exports, qol, host)
       -- on-screen notice was removed at the user's request (ADR 0015
       -- amendment, 2026-12-01)
       out.reason = "no way back on foot"
-    elseif hit.gym then
+    end
+    -- the takeover warning is checked in a gym that is itself a dead end too
+    -- (it used to sit behind the stuck branch). It still needs the win to cut
+    -- the player off further (DeadEnd.afterWin): in Chuck's gym on johto 505
+    -- and Pryce's on johto 4242, both pockets with 6 badges, it does not, and
+    -- the warning stays off; a blackout or the RETURN WING gets out either way.
+    if hit.gym then
       out.reason = "winning here starts the Rocket takeover; Goldenrod closes"
       out.warning = hit.gym
       out.lines = { "WINNING HERE STARTS THE ROCKET", "TAKEOVER: GOLDENROD CLOSES AND",

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.8] - 2026-12-01
+
+### Fixed
+- The Rocket takeover warning in a gym is no longer skipped when the gym
+  itself is a dead end; it still only shows when winning would cut you off
+  further.
+
 ## [0.2.7] - 2026-12-01
 
 ### Fixed
