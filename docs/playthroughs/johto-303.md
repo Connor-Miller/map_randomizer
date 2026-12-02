@@ -210,3 +210,217 @@ Notes in order:
       (walk onto it, then talk); `solve_puzzle` was interrupted by gym
       trainers 5 times (each one call to fight, one to resume); the Route
       43 toll was paid and reported (`tolls_paid`).
+
+## Segment 2 (resumed on ad06b76)
+
+Same launch (identity `crystal-run3`, port 8773, seed 303, scope `johto`,
+scaling/level_cap/hm_free on, difficulty medium, npc_markers on). Mod and
+tools frozen at ad06b76; nothing edited but this log.
+
+Notes in order:
+
+- Launch: `logic_version` 2026-12-01.15 (new game screen). On loading a save
+  `seed.logic_version` reads the save's 2026-11-30.13 and `layout_check`
+  `{beatable: true, from 2026-11-30.13, logicVersion 2026-12-01.15,
+  strandings 0}`; **no `layout_warning`** on either checkpoint.
+- **Well Rocket guard (ADR 0020) worked.** `j303-20-blocked-kurt` (Kurt's
+  House): straight after load, `EVENT_AZALEA_TOWN_SLOWPOKETAIL_ROCKET` true
+  (with `EVENT_CLEARED_SLOWPOKE_WELL` true); in Segment 1 it stayed false on
+  this very save. `wellRocketGuard` is not shown by get_state, and
+  `debug_exports({set:{}})` only returns `{set: []}` (it writes, it does not
+  read), so `fired`/`on` could not be seen; no log file found under the
+  identity's LOVE folder. route_to(MORTY) from Kurt's House (a pocket) said
+  only `unreachable` with no `missing` (see bugs).
+- `j303-22-mineralbadge` (Olivine Gym, 7 badges, cap 40, band 38–40): flag
+  also true on load. route_to(MORTY) now `missing [RELEASED_BEASTS]`;
+  route_to(BEASTS) `missing [BURNED_RIVAL]`, plan through AZALEA_TOWN#6
+  (31,7) with warn "uses CLEARED_SLOWPOKE_WELL; uses WELL_ROCKET_GONE".
+  `heal({go})` (Elm's lab machine, 10 hops), travel_to(AZALEA_TOWN) (wilds
+  Pidgeot/Furret L40 on Route 29), `walk_to(31,8)` arrived through the
+  Rocket's old cell (31,9): **he is gone**. `j303-23-rocket-gone`. Took
+  AZALEA_TOWN#6 (31,7) → BURNED_TOWER_1F (9,15), Eusine's scene starts.
+- Eusine's scene, then the Burned Tower rival on 1F (Haunter L40,
+  Magneton L38, Golbat L40, Meganium L40; window 38–40 at 7 badges): won,
+  Graveler fainted to Golbat's Bite, Feraligatr's Icy Wind finished
+  Meganium. travel_to(BEASTS) on B1F: the Beasts scene played (no text
+  pages), `RELEASED_BEASTS` held. No checkpoint before the rival (not a gym).
+- route_to(MORTY) then `ok`, 6 hops via Azalea → Route 33 → Route 29 →
+  Cherrygrove#3 = ECRUTEAK_GYM. Ecruteak Gym trainers: Sage Ping (5 Haunter
+  L38), Sage Jeffrey (Haunter 38), Medium Martha (Haunter 38/40/40); Curse
+  and paralysis from Lick cost two trips to Elm's lab (`heal({go})`, 4
+  hops each). Medium Grace never battled (walked round; get_state lists
+  her beaten).
+- **Morty** (`j303-24-morty-gym`, `-25-fogbadge`), 8th gym, cap 40: Haunter
+  L40, Haunter, Gengar L40 (Hypnosis, Shadow Ball, Mean Look, Dream
+  Eater), Haunter. Feraligatr's Surf one-shots each; Curse ticks forced a
+  switch to Graveler for the last Haunter (Magnitude). First try. FOG; cap
+  40→42, band 41–42; beaten trainers now display rescaled 41–42.
+- `level_to_cap` with the default `learn` declined Graveler's EARTHQUAKE
+  (L42); reloaded `-25` and ran it with `learn {EARTHQUAKE: 1}` (Tackle
+  out). One reload, no fight involved.
+- route_to(ELITE_FOUR) after FOG: 8 hops, Cherrygrove#4 → Whirl Island SW
+  → Route 26 → Route 27 (warn "uses SURF" on two hops, the first plan
+  that ever used water, after FOG) → Olivine#8 → Violet#6 =
+  INDIGO_PLATEAU_POKECENTER_1F. Wilds Kingler/Tentacruel L42. One hop
+  `blocked` by a wandering Lass at Violet (28,30); calling again went on.
+  Healed at Indigo: **respawn now INDIGO_PLATEAU_POKECENTER_1F (last safe
+  Center)**, the first safe Center of the run. Bought 8 Hyper Potions, 4
+  Full Heals.
+- **League attempt 1 (from `j303-26-indigo-will`, 4 Pokémon, cap 42).**
+  Will (cap 42; Xatu, Jynx, Exeggutor, Slowbro, Xatu, all L42): first try
+  lost Growlithe and Graveler to Jynx (Psychic 85 on Growlithe, Ice Punch
+  OHKO on Graveler); reloaded `-26`. Second try won with Feraligatr alone
+  (Bite/Surf, 3 Hyper Potions, Jynx crit Psychic 110). `-27-beat-will`.
+  **Cap moved 42→44 on Will's win** (band 43–44), as ADR 0012's amendment
+  says. `level_to_cap` with `learn {CROSS_CHOP: 1}` (Machoke). Candy also
+  raises a fainted Pokémon's HP by its level-up gain (Graveler 0→5 after
+  Koga), vanilla Rare Candy behaviour.
+  Koga (`-28-koga`, cap 44; Ariados, Venomoth, Forretress, Muk, Crobat,
+  L44): Graveler's Earthquake/Rock Throw for three (Forretress Exploded
+  on it), Feraligatr Surf/Icy Wind for Muk and Crobat. `-29-beat-koga`,
+  **cap 44→46**. Bruno (`-30-bruno`, cap 46; Hitmontop L45, Hitmonlee
+  L45 …): Hitmonlee outspeeds everything I had and its Hi Jump Kick did 74
+  to Machoke and 47 to Feraligatr, so each potion only bought one turn;
+  Machoke fell. With no healing between rooms and ~2 Hyper Potions left I
+  judged the rest (Karen, Lance) out of reach with four Pokémon and went
+  back to `-26` to add a fifth.
+- **Team building (back at `-26`).** route_to(catch=DODUO): Route 27 grass
+  40% (morn/day). **pace bug:** from (46,4) at the grass edge, `pace
+  {species: [DODRIO, DODUO]}` walked the water (Surf now usable) and
+  returned 20 Tentacruel (`encounters_done`); from (49,4) inside the grass
+  it found Dodrio. Medium wild Dodrio L42 (Fury Attack, Tri Attack, Rage,
+  Drill Peck) is dangerous: it fainted Feraligatr (Drill Peck) and Machoke
+  (crit Tri Attack, 105 HP) in two tries. Seismic Toss (42 fixed) twice
+  put it at 18–33 HP; **18 balls missed** (5 Great + 2 Poké + Lure, then
+  reload, 4 Ultra + 5 Great + 1 Poké) before a Poké Ball caught it (~21–28%
+  each by the Gen 2 formula in gen1recomp `battle/gen2/Catching.lua`; the
+  mod has no catch hook; just bad luck, ~2%). Cooltrainer Megan (Venusaur
+  ×3 L41) on the way back. `heal({go, centers_only})` picked Cianwood
+  (respawn moved there); healed again at Indigo to put respawn back.
+  Dodrio's max HP read 110 after the heal and 112 after a swap_party.
+  `j303-31-indigo-dodrio` (5 Pokémon, 10 Hyper, 9 Super, 4 Revive, 5 Full
+  Heal, ¥499).
+- **League attempt 2 (from `j303-31-indigo-dodrio`, 5 Pokémon).** Will
+  (Xatu now L41, the rest L42): Xatu's crit Psychic left Feraligatr at 7;
+  sacrificed it for a free switch, Dodrio (faster than Jynx) one-shot Jynx
+  with Drill Peck, a crit Psychic from Exeggutor fainted Dodrio, Growlithe
+  (faster than Exeggutor) finished it; Slowbro and the last Xatu took
+  Growlithe, Machoke (one Psychic, 126 HP) and Graveler; a Revive on Dodrio
+  as Graveler fell gave a free switch-in and Drill Peck won it. Four fainted
+  for one win. `-32-beat-will`, cap 42→44; `level_to_cap` lifts each
+  fainted Pokémon to 4–6 HP.
+  Koga (`-33-koga`, L43–44): Ariados' Giga Drain (4×) took Graveler to 23,
+  Earthquake still won; Graveler sacrificed to Venomoth for a free Dodrio
+  (one Drill Peck); Forretress Exploded on a 4-HP Growlithe; Feraligatr
+  Surf/Icy Wind for Muk (Full Restore, Minimize) and Crobat. `-34-beat-koga`,
+  cap 44→46.
+  Bruno (`-35-bruno`, Hitmontop L45, Hitmonlee L45, Onix L46, Hitmonchan
+  L45, Machamp L46): Dodrio led and outsped all but Mach Punch; one Drill
+  Peck each for Hitmontop, Hitmonlee, Hitmonchan and Machamp (146 HP);
+  Feraligatr's Surf for Onix. Hi Jump Kick still did 82 to Dodrio (resisted),
+  Dodrio ended on 1 HP. `-36-beat-bruno`, cap 46→48 (window 47–48).
+  `level_to_cap` reloaded once from `-36` to take Graveler's EXPLOSION
+  (over Defense Curl) for Lance. `-37-karen`.
+  Karen (`-37-karen`, Umbreon L47, Vileplume L47, Gengar L48 (Destiny Bond
+  unused), Murkrow L48, Houndoom L48): Machoke's Karate Chop (crit) for
+  Umbreon, Growlithe's Flame Wheel for Vileplume, then Bite on Gengar
+  (Karen Max Potion) until a crit Lick; Graveler's Earthquake finished
+  Gengar and Rock Throw took Murkrow; Houndoom's Flamethrower fainted
+  Machoke, Bite flinches and faints took Feraligatr; Dodrio (7 HP)
+  outsped Houndoom (5 HP). `-38-beat-karen`, cap 48→50 (window 49–50).
+  Four Hyper Potions, a Full Heal and two Super Potions before Lance.
+- **Champion Lance** (`-39-lance`, cap 50; Gyarados L49, Dragonite ×3 L50,
+  Aerodactyl L50, Charizard L50): Dodrio led (two Drill Pecks for
+  Gyarados, which spent its turn on Rain Dance); Graveler came in on
+  Dragonite #1 (Thunder "doesn't affect"), two Rock Throws, Lance's Full
+  Restore, then Explosion. Dragonite #2 (Thunder Wave, Hyper Beam):
+  Feraligatr's Icy Wind (108 a hit) through paralysis. Aerodactyl's Wing
+  Attack (106) and AncientPower one-shot Machoke and Growlithe; one Surf
+  from the Hyper-Potioned Feraligatr. Charizard Hyper Beamed into a Surf
+  (9 HP left), Lance switched to Dragonite #3 (Safeguard, crit Hyper Beam
+  fainted Feraligatr); revived Feraligatr in its recharge turn as a
+  backup, then Dodrio's Drill Peck ×3 and one more for Charizard. **Lance
+  beaten, `get_progress` 13/13 complete.** Hall of Fame save
+  `j303-40-champion`. Game stopped gracefully; no `love` process left on
+  8773.
+
+1. **Result: 13/13, Champion Lance beaten.** Last checkpoint
+   `j303-40-champion` (Hall of Fame). The Azalea Rocket was gone on both
+   loads (ADR 0020 guard), so the Segment 1 block is fixed. Never truly
+   stuck in Segment 2. Reloads: 6 (`-26` ×4 for Will / the Dodrio catch,
+   `-25` and `-36` to take a move `level_to_cap` declined). No deliberate
+   blackouts in Segment 2.
+2. **Party at the end:** all L50. Dodrio (Fury Attack, Tri Attack, Rage,
+   Drill Peck), Machoke (Cross Chop, Seismic Toss, Vital Throw, Karate
+   Chop), Feraligatr (Bite, Surf, Icy Wind, Water Gun), Growlithe (Bite,
+   Roar, Ember, Flame Wheel), Graveler (Earthquake, Explosion, Rock Throw,
+   Magnitude).
+3. **Calls ≈ 260 in Segment 2:** battle ~150 (fight ~95, use_item ~35,
+   switch ~20), travel ~15, dialogue ~15, services ~35 (heal 9,
+   level_to_cap 8, buy 5, swap_party 9, pace 3, league_next 9), checkpoints
+   ~30, state/progress/route ~15, shell/files ~10, launch/stop 2,
+   ToolSearch 2.
+
+4. **HM / badge findings (Segment 2)**
+   - No water and no HM field move before its badge. Every plan before FOG
+     stayed on land (Burned Tower, Ecruteak Gym via Cherrygrove#3). The
+     first water hops came after FOG: route_to(ELITE_FOUR) warned "uses
+     SURF" on Whirl Island SW → Route 26 and Route 27 → Olivine.
+   - No `dead_end.stuck` in Segment 2 except the expected one on
+     `j303-20-blocked-kurt` (Kurt's House, "no way back on foot"), the
+     Segment 1 pocket. route_to(MORTY) from there said only `unreachable`
+     (no `missing`, no `hint`) where from `-22` it said `missing
+     [RELEASED_BEASTS]`.
+   - No wrong plans in Segment 2. `heal({go, centers_only})` from Route 27
+     chose Cianwood (2 hops), which moved the respawn off Indigo until a
+     second heal there.
+
+5. **Medium difficulty and caps**
+   - Burned Tower rival at 7 badges (cap 40): L38–40. Morty (cap 40):
+     gym trainers L38–40, Haunter/Gengar L40. Every enemy in [38, 40] =
+     [previous cap 37 + 1, cap 40], inside the window.
+   - After FOG (8 badges, cap 42, window 41–42): wilds L41–42 (Dodrio,
+     Tentacruel, Raticate, Rapidash, Kingler); Cooltrainer Megan L41.
+   - League, cap per member (ADR 0012 amendment held exactly): Will 42
+     (team L41–42), then **cap 44** after Will (Koga L43–44), **46** after
+     Koga (Bruno L45–46), **48** after Bruno (Karen L47–48), **50** after
+     Karen (Lance L49–50). The band read 43–44, 45–46 … each time, and
+     `level_to_cap` matched it. Beaten-room levels showed rescaled in
+     get_state's `nearby_trainers` after the cap rose (Ecruteak Gym 41–42).
+   - Medium at the cap is hard with a 4–5 Pokémon team and no healing
+     between league rooms: enemies sit at the cap and usually outspeed;
+     crits decided several turns (Jynx 110, Xatu 75+, Exeggutor, Lance's
+     Hyper Beam). The first league attempt with four Pokémon failed at
+     Bruno; adding Dodrio (the only party member faster than most of
+     Bruno and Lance) made it winnable. Lance and Will each needed
+     Explosion/Revive/sacrifice play. Wild Medium Dodrio L42 fainted two
+     of my L42 Pokémon while I tried to catch it.
+
+6. **Bugs and friction, ranked (Segment 2)**
+   1. **pace chose water over grass.** On Route 27 at (46,4), `pace
+      {species: [DODRIO, DODUO]}` (grass species) walked water cells once
+      Surf was usable and ran 20 Tentacruel encounters to
+      `encounters_done`; it should prefer encounter cells whose table has
+      the species.
+   2. **`level_to_cap` declines every move by default**, including
+      EARTHQUAKE (Graveler L42), CROSS CHOP (Machoke L44) and EXPLOSION
+      (Graveler L48); a learn map works, but the default silently loses
+      moves a player would want (no move relearner in Gen 2). Cost two
+      reloads.
+   3. **route_to from Kurt's House (a pocket) said only `unreachable`**
+      for MORTY with no `missing` or blackout hint (the Segment 1 bug 2
+      shape again).
+   4. **`fight(repeat)`'s lethal_risk remembers the biggest hit ever
+      seen** (a crit), so it stops a Growlithe that a normal hit wouldn't
+      faint; `lethal_risk: false` was needed often in the league.
+   5. **wellRocketGuard is not observable:** not in get_state, and
+      `debug_exports` only writes (`{set: []}`), so `fired`/`on` could not
+      be confirmed; only the flag flip shows it worked.
+   6. **`travel_to` blocked by a wandering NPC** (Violet Lass at 28,30)
+      returned `blocked`; calling again went on.
+   7. **Catching:** 18 balls missed a Dodrio at 18–33 HP (Poké/Great/Ultra
+      ×1–2 ≈ 16–28% each by the Gen 2 formula in gen1recomp's
+      `battle/gen2/Catching.lua`; the mod has no catch hook). Probably just
+      variance (~2%), noted in case it isn't.
+   8. Dodrio's max HP read 110 after a heal, 112 after a swap_party (wild
+      stats recomputed on a party move?).
