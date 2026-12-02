@@ -3702,6 +3702,24 @@ local function hallOfFameUp(g)
   return nil
 end
 
+P.hallOfFameUp = hallOfFameUp
+
+-- get_state from the Hall of Fame on: the mod's dead-end hint is not
+-- recomputed during the ceremony and the credits, so it kept naming Lance's
+-- room as stuck (johto 505). Nothing is stuck there: the credits end at the
+-- title and CONTINUE loads the Hall of Fame save at the post-game spawn.
+local stateBeforeHof = C.state
+function C.state(req)
+  local s = stateBeforeHof(req)
+  local g = game()
+  if type(s.dead_end) == "table" and (hallOfFameUp(g) or A.mapId(g) == "HALL_OF_FAME") then
+    s.dead_end = { stuck = false, respawn = json.null, respawn_label = json.null, reason = json.null,
+      warning = json.null, map = A.mapId(g) or json.null, hall_of_fame = true,
+      note = "the Hall of Fame: the credits end at the title, and CONTINUE loads at the post-game spawn" }
+  end
+  return s
+end
+
 function C.checkpoint_save(req)
   local g = game()
   -- in the Hall of Fame room before the ceremony: read Oak's lines up to it

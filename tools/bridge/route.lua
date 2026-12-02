@@ -1413,6 +1413,17 @@ function R.plan(target, opts)
           nr and tostring(nr.map) or "unknown")
         warns[#warns + 1] = w
         out.after_win = { grants = newly, cut_off = true, reach_before = nb, reach_after = na, takeover = takeover }
+      else
+        -- not cut off by it (a gym that is a pocket already: Cianwood Gym,
+        -- where the mod's dead_end.warning is null too, johto 505), but a win
+        -- that starts the takeover still closes Goldenrod: say so
+        for _, n in ipairs(newly) do
+          if n == "TAKEOVER" then
+            warns[#warns + 1] = ("winning %s grants %s: it starts the Rocket takeover (Goldenrod closes)")
+              :format(tostring(keyArea.id), table.concat(newly, ", "))
+            out.after_win = { grants = newly, cut_off = false, reach_before = nb, reach_after = na, takeover = true }
+          end
+        end
       end
     end
   end
@@ -1580,6 +1591,7 @@ local LOCKED_DOORS = {
       .. "(talk_to 14,12); it opens once HAIL GIOVANNI is known (the Murkrow on B3F)" },
 }
 R.LOCKED_DOORS = LOCKED_DOORS
+
 
 -- Ilex Forest's Farfetch'd (IlexForest.asm): HM01 comes from the charcoal
 -- master once it is herded back (EVENT_HERDED_FARFETCHD), which no walk does.

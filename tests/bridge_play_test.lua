@@ -28,7 +28,8 @@ local clock = 0
 P.frame = function() clock = clock + 1 return clock end
 P.timeUp = function() return false end
 P.settle = function() return true end
-local C = {}
+-- the driver's own state (driver.lua), which play.lua wraps
+local C = { state = function() return { dead_end = { stuck = true, map = "LANCES_ROOM", reason = "no way back on foot" } } end }
 assert(loadfile(REPO .. "/tools/bridge/play.lua"))(P, C)
 
 local function rejects(f, code, pattern)
@@ -369,6 +370,23 @@ k = P.encounterKinds(enc, "ROUTE_27", { QUAGSIRE = true, TENTACOOL = true })
 check(k and k.water and k.land, "species in both tables pace both")
 check(P.encounterKinds(enc, "ROUTE_27", nil) == nil, "no species named: any encounter cell")
 check(P.encounterKinds(enc, "ROUTE_27", { MEW = true }) == nil, "a species the tables don't list here: any cell")
+
+-- ------------------------------------------------------------ dead_end after the Hall of Fame
+do
+  local saved = { trainers = rawget(A, "trainers"), screenName = rawget(A, "screenName"), mapId = rawget(A, "mapId") }
+  A.trainers = function() return {}, {} end
+  A.mapId = function() return "LANCES_ROOM" end
+  A.screenName = function(st) return st.name end
+  G.stack = { states = {} }
+  local s = C.state({})
+  check(s.dead_end.stuck == true, "before the Hall of Fame the mod's dead_end stands (Lance's room: stuck)")
+  G.stack = { states = { { name = "src.ui.gen2.Credits" } } }
+  s = C.state({})
+  check(s.dead_end.stuck == false and s.dead_end.hall_of_fame == true, "during the credits dead_end is quiet (johto 505)")
+  G.stack = nil
+  for k, v in pairs(saved) do A[k] = v end
+  for k in pairs({ trainers = 1, screenName = 1, mapId = 1 }) do if saved[k] == nil then A[k] = nil end end
+end
 
 -- ------------------------------------------------------------ pace: scaled forms
 -- the mod's real Scaling.fitSpecies, on a two-row pokemon table
