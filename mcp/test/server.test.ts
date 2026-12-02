@@ -518,10 +518,28 @@ test("MCP post-run round: swap_party, pace, learn fallback and travel/heal fixes
   const { tools } = await client.listTools();
   const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
   const props = (n: string) => (tools.find((t) => t.name === n)!.inputSchema as { properties: Record<string, { description?: string }> }).properties;
-  assert.ok(String(props("level_to_cap").learn!.description).includes("declined"));
+  assert.ok(String(props("level_to_cap").learn!.description).includes("stop at each"));
   assert.ok(desc("travel_to").includes("hidden_item") && desc("travel_to").includes("talked") && desc("travel_to").includes("wore off"));
   assert.ok(desc("heal").includes("return_home") && String(props("heal").go!.description).includes("safer"));
   assert.ok(String(props("fight").lethal_risk!.description).includes("Toxic"));
   assert.ok(String(props("route_to").trainers_left!.description).includes("Red"));
+  await client.close();
+});
+
+test("MCP playthrough round: level_to_cap learn forms clients send, default stops at the question", async () => {
+  const client = await mcpClient();
+  for (const [sent, got] of [
+    ["no", "no"], ["No", "no"], [false, "no"], [" NO ", "no"],
+    ['{"EARTHQUAKE": 1}', { EARTHQUAKE: 1 }], [{ CROSS_CHOP: "No" }, { CROSS_CHOP: "no" }], [[2, "NO"], [2, "no"]],
+  ] as Array<[unknown, unknown]>) {
+    const r = await client.callTool({ name: "level_to_cap", arguments: { learn: sent } });
+    assert.ok(!r.isError, `learn ${JSON.stringify(sent)} is accepted`);
+    assert.deepEqual(seen.at(-1)!.learn, got);
+  }
+  assert.ok((await client.callTool({ name: "level_to_cap", arguments: { learn: "maybe" } })).isError);
+  assert.ok((await client.callTool({ name: "level_to_cap", arguments: { learn: { EARTHQUAKE: 5 } } })).isError);
+  const { tools } = await client.listTools();
+  const t = tools.find((x) => x.name === "level_to_cap")!;
+  assert.ok(String(t.description).includes("STOPS by default") && String(t.description).includes("relearner"));
   await client.close();
 });

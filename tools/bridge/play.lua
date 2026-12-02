@@ -1357,50 +1357,79 @@ end
 -- Use a bag item: in battle through the PACK's own path (a ball is thrown,
 -- a potion asks for its target), outside battle through the field PACK
 -- (Game2:usePartyItem) with the target chosen on the party list.
--- After a field level-up (a Rare Candy, the mod's cap candy): the stats box
--- and "learned X" lines, "delete an older move to make room for X?" (learn
--- = a move slot 1-4 answers yes and drops that slot; otherwise no, then yes
--- to "stop learning X?"), the forget list, an evolution, and the party list
--- left open. Returns reason ("done", or "choice" with the question when
--- nothing answers it) and the pages read.
-function P.playThroughLevelUps(learn)
-  -- learn: nil / "no" (keep the four moves at every prompt), a slot 1-4 (the
-  -- FIRST prompt only), a list of answers used in order (slot or "no"), or a
-  -- table { MOVE = slot | "no" } keyed by the move being learned. When a
-  -- list runs out it stops there (choice); a move the table doesn't name is
-  -- declined.
-  local list, byMove
-  if type(learn) == "number" then list = { learn }
-  elseif type(learn) == "table" and (learn[1] ~= nil or learn.__list) then list = learn  -- consumed in place
-  elseif type(learn) == "table" then
-    byMove = {}
-    for k, v in pairs(learn) do byMove[tostring(k):upper():gsub("[^%w]", "")] = v end
+-- Move names as the text prints them ("PSYCHIC") and the game's move ids
+-- ("PSYCHIC_M") are one move: both are matched on letters and digits only,
+-- against the game's own move table (data.moves[id].name).
+local function moveKey(s) return (tostring(s or ""):upper():gsub("[^%w]", "")) end
+function P.moveIdOf(name)
+  local key = moveKey(name)
+  if key == "" then return nil end
+  local moves = game().data and game().data.moves or {}
+  for id, def in pairs(moves) do
+    if moveKey(id) == key or moveKey(def.name) == key then return id end
   end
-  local given = list ~= nil or byMove ~= nil
-  local learning, forgetSlot
+  return nil
+end
+
+-- The party Pokemon a learn prompt is about, from its "X is trying to learn
+-- Y." line (one candy use can level the whole party): slot, name and moves.
+local function learnerOf(nick)
+  if not nick then return nil end
+  for i, mon in ipairs((game().save and game().save.party) or {}) do
+    local name = mon.nickname or mon.name or mon.species
+    if not mon.isEgg and moveKey(name) == moveKey(nick) then
+      local moves = {}
+      for _, mv in ipairs(mon.moves or {}) do moves[#moves + 1] = mv.id end
+      return { slot = i, name = name, moves = moves }
+    end
+  end
+  return nil
+end
+
+-- After a field level-up (a Rare Candy, the mod's cap candy): the stats box
+-- and "learned X" lines, "delete an older move to make room for X?" (an
+-- answer that is a move slot 1-4 says yes and drops that slot; "no" says no,
+-- then yes to "stop learning X?"), the forget list, an evolution, and the
+-- party list left open. A move with a free slot is learned by the game
+-- itself (LearnMove: no question). Returns reason ("done", or "choice" with
+-- the question when nothing answers it) and the pages read.
+function P.playThroughLevelUps(learn)
+  -- learn (from P.learnSpec): nil (stop at every "make room?" question: Gen
+  -- 2 has no move relearner, so a declined move is gone for good), "no"
+  -- (keep the four moves at every prompt), a list of answers used in order
+  -- (slot or "no"; a slot 1-4 alone is a one-answer list), or { byId =
+  -- { MOVE_ID = slot | "no" } } keyed by the move being learned. A list that
+  -- runs out, or a move the table doesn't name, stops there (choice).
+  local list, byId
+  if type(learn) == "table" and learn.byId then byId = learn.byId
+  elseif type(learn) == "table" then list = learn end  -- consumed in place
+  local given = learn ~= nil
+  local learning, nick, forgetSlot
   local pages = {}
+  local function flat(t) return (tostring(t or ""):gsub("%s+", " ")) end
+  local function noteLearning(p)
+    local t = flat(p)
+    local who, m = t:match("(%S+) is trying to learn (.-)%.")
+    if m then learning, nick = m, who end
+    m = t:match("[Mm]ake room for (.-)%?")
+    if m then learning = m end
+  end
   local function add(lst)
     for _, p in ipairs(lst or {}) do
       -- the question page comes back from both reads: keep it once
       if pages[#pages] ~= p then pages[#pages + 1] = p end
-      local m = tostring(p):match("trying to learn (.-)%.$") or tostring(p):match("trying to learn (.+)")
-      if m then learning = m end
+      noteLearning(p)
     end
   end
+  -- the answer for the move being learned: a slot, "no", or nil (ask)
   local function answerFor()
-    if byMove then
-      local key = tostring(learning or ""):upper():gsub("[^%w]", "")
-      local v = byMove[key]
-      -- a move the table doesn't name gets the default answer (keep the
-      -- four moves), said in the text
-      if v == nil then
-        pages[#pages + 1] = ("[learn: %s is not in the table, so it was declined]"):format(tostring(learning or "the move"))
-        return "no"
-      end
-      return v
+    if learn == "no" then return "no" end
+    if byId then
+      local id = P.moveIdOf(learning)
+      return id and byId[id] or nil
     end
     if list then return table.remove(list, 1) end
-    return "no"
+    return nil
   end
   local start = frame()
   while frame() - start < 6000 do
@@ -1410,10 +1439,7 @@ function P.playThroughLevelUps(learn)
     local top = A.top(g)
     local name = A.screenName(top)
     local d = A.dialogue(g)
-    if d and d.page then
-      local m = tostring(d.page):match("trying to learn (.-)%.$")
-      if m then learning = m end
-    end
+    if d and d.page then noteLearning(d.page) end
     if A.forgetList(g) then
       local fl = A.forgetList(g)
       wait(2)
@@ -1450,9 +1476,20 @@ function P.playThroughLevelUps(learn)
       if q:find("make room") or q:find("forget") or q:find("delete") then
         local a = answerFor()
         if a == nil then
-          pages[#pages + 1] = d.page
-          return "choice", pages, { learning = learning or json.null,
-            note = given and "no learn answer left for this move: answer it with advance_dialogue (or pass learn as a list / {MOVE: slot})" or nil }
+          if pages[#pages] ~= d.page then pages[#pages + 1] = d.page end
+          local who = learnerOf(nick)
+          local id = P.moveIdOf(learning)
+          local note
+          if byId and id then
+            note = ("%s is not in the learn table: "):format(id)
+          elseif list then
+            note = "no learn answer left for this move: "
+          else
+            note = "a move wants a slot and the four are full (Gen 2 has no move relearner): "
+          end
+          note = note .. ("call level_to_cap again with learn {%s: <slot 1-4 to drop> or \"no\"} "
+            .. "(it answers this open question), or answer it with advance_dialogue"):format(tostring(id or learning or "MOVE"))
+          return "choice", pages, { learning = id or learning or json.null, mon = who or json.null, note = note }
         end
         local slot = tonumber(a)
         yes = slot ~= nil
@@ -1477,29 +1514,43 @@ function P.playThroughLevelUps(learn)
   return A.busy(game()) and "busy" or "done", pages
 end
 
--- learn for a field level-up: "no" / nil, a slot 1-4, a list of those (one
--- per prompt, in order), or {MOVE: slot | "no"}. A list is copied so a
--- whole level_to_cap call consumes one spec; use_item may be handed the
--- spec itself (learn_spec).
+-- learn for a field level-up: nil (stop at a full-moveset question), "no",
+-- a slot 1-4 (the first prompt only), a list of those (one per prompt, in
+-- order), or {MOVE: slot | "no"} keyed by move id or name. A table key that
+-- is no move rejects the call before anything is used (a typo used to
+-- decline the move silently). A list is copied so a whole level_to_cap call
+-- consumes one spec; use_item may be handed the spec itself (learn_spec).
 function P.learnSpec(learn)
-  if learn == nil or learn == "no" then return nil end
+  if learn == nil or learn == json.null then return nil end
+  if learn == false or (type(learn) == "string" and learn:lower() == "no") then return "no" end
+  local function answer(v, what)
+    if type(v) == "string" and v:lower() == "no" then return "no" end
+    local n = tonumber(v)
+    if n and n >= 1 and n <= 4 and n % 1 == 0 then return n end
+    reject("bad_request", what .. " must be \"no\" or a move slot 1-4 (got " .. tostring(v) .. ")")
+  end
   if type(learn) == "table" then
     if learn[1] ~= nil then
-      local out = { __list = true }
-      for i, v in ipairs(learn) do
-        if v ~= "no" and not (tonumber(v) and tonumber(v) >= 1 and tonumber(v) <= 4) then
-          reject("bad_request", "learn list entries are \"no\" or a move slot 1-4")
-        end
-        out[i] = tonumber(v) or "no"
-      end
+      local out = {}
+      for i, v in ipairs(learn) do out[i] = answer(v, "learn list entries") end
       return out
     end
-    return learn
+    local byId, unknown = {}, {}
+    for k, v in pairs(learn) do
+      local id = P.moveIdOf(k)
+      if id then byId[id] = answer(v, "learn." .. tostring(k)) else unknown[#unknown + 1] = tostring(k) end
+    end
+    if #unknown > 0 then
+      table.sort(unknown)
+      reject("bad_request", "learn names no such move: " .. table.concat(unknown, ", ")
+        .. " (keys are move ids or names as the game prints them, e.g. PSYCHIC_M or PSYCHIC)")
+    end
+    return { byId = byId }
   end
   local n = tonumber(learn)
   if not (n and n >= 1 and n <= 4) then reject("bad_request", "learn must be \"no\", a move slot 1-4, a list of those, or {MOVE: slot}") end
   -- one slot answers the first prompt only
-  return { n, __list = true }
+  return { n }
 end
 
 function C.use_item(req)
@@ -1788,28 +1839,30 @@ function C.level_to_cap(req)
   -- one answer spec for the whole call: a list is consumed prompt by prompt
   local learnSpec = P.learnSpec(req.learn)
   for _ = 1, 8 do
-    local below
-    for i, mon in ipairs(game().save.party or {}) do
-      if not below and not mon.isEgg and (mon.level or 0) < cap then below = i end
-    end
-    if not below then break end
-    -- an evolution or a learn prompt left over from the last use
+    -- a learn prompt or an evolution left open (by the last use, or by an
+    -- earlier call that stopped on a question): answer it from this call's
+    -- learn first, even when nobody is under the cap any more
     if A.busy(game()) then
       local why, more, info = P.playThroughLevelUps(learnSpec)
       for _, t in ipairs(more) do text[#text + 1] = t end
       if why ~= "done" then stopped, stopInfo = why, info break end
     end
+    local below
+    for i, mon in ipairs(game().save.party or {}) do
+      if not below and not mon.isEgg and (mon.level or 0) < cap then below = i end
+    end
+    if not below then break end
     local r = C.use_item({ item = item, target = below, learn_spec = learnSpec })
     for _, t in ipairs(r.text or {}) do text[#text + 1] = t end
     uses[#uses + 1] = { target = below, levels = r.levels or json.null }
-    if r.stopped then stopped, stopInfo = r.stopped, { learning = r.learning, note = r.note } break end
+    if r.stopped then stopped, stopInfo = r.stopped, { learning = r.learning, mon = r.mon, note = r.note } break end
     if not r.levels then break end
   end
   local out = P.brief()
   out.item, out.uses, out.text, out.level_cap = item, uses, text, cap
   if stopped then
     out.stopped = stopped
-    if stopInfo then out.learning = stopInfo.learning end
+    if stopInfo then out.learning, out.mon = stopInfo.learning, stopInfo.mon end
     if stopped == "choice" then
       out.note = (stopInfo and stopInfo.note) or
         "a question it has no answer for is up: answer it with advance_dialogue, then call level_to_cap again"
@@ -1820,7 +1873,8 @@ function C.level_to_cap(req)
     if not mon.isEgg and (mon.level or 0) < cap then left[#left + 1] = i end
   end
   out.below_cap = left
-  out.ok = #left == 0
+  -- a question still open is not done, even with everyone at the cap
+  out.ok = #left == 0 and not stopped
   return out
 end
 

@@ -311,6 +311,24 @@ export function createServer(session = new Session()): McpServer {
     },
   }, (args) => guard(async () => ok(await session.request("buy", args, 240_000))));
 
+  // level_to_cap's learn. Clients differ in how they send a union-typed
+  // argument: "No", false, or the table as a JSON string have all reached
+  // the server, and zod refused them ("Invalid input at learn"). Normalize
+  // those first; the bridge validates move names and slots itself.
+  const learnAnswer = z.union([z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4)]);
+  const normLearnValue = (v: unknown): unknown =>
+    v === false ? "no" : typeof v === "string" && /^\s*no\s*$/i.test(v) ? "no" : typeof v === "string" ? v.trim() : v;
+  const learnField = z.preprocess((v: unknown) => {
+    if (typeof v === "string" && /^\s*[[{]/.test(v)) {
+      try { v = JSON.parse(v); } catch { return v; }
+    }
+    if (Array.isArray(v)) return v.map(normLearnValue);
+    if (v && typeof v === "object") {
+      return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, normLearnValue(x)]));
+    }
+    return normLearnValue(v);
+  }, z.union([learnAnswer, z.array(learnAnswer), z.record(z.string(), learnAnswer)]));
+
   const battleArgs = {
     // an enum, not a literal: a literal becomes a JSON Schema `const`, which
     // some MCP clients refuse to validate against
@@ -374,7 +392,8 @@ export function createServer(session = new Session()): McpServer {
       "(a key item such as the RETURN WING too), consumed = how many left the bag. Field items (ESCAPE_ROPE, REPEL, " +
       "BICYCLE, SQUIRTBOTTLE, ITEMFINDER, rods) go through the PACK's field arm; a refusal says why (reason refused, note: " +
       "e.g. an Escape Rope only works in a cave or dungeon). Level-up prompts on the way (\"delete an older move?\", the " +
-      "forget list, an evolution) are played through per learn." + battleNote,
+      "forget list, an evolution) are played through per learn; outside battle, with no learn, a full-moveset " +
+      "question stops the call (stopped choice, learning, mon) and stays open, as in level_to_cap." + battleNote,
     inputSchema: {
       item: z.string().describe("Item id, e.g. POKE_BALL, POTION."),
       target: z.number().int().min(1).max(6).optional(),
@@ -659,15 +678,17 @@ export function createServer(session = new Session()): McpServer {
     title: "Level the party to the cap",
     description:
       "With the mod's level cap on and its level-cap candy (a reusable key item: exports.levelCapItem, or the bag item " +
-      "named SUPER_RARE_CANDY) in the bag: use it until every party Pokemon is at the cap. Learn-move prompts and " +
-      "evolutions are played through: learn \"no\" (default) keeps the four moves, or the slot (1-4) to replace. Returns " +
-      "uses, below_cap, ok, text, and stopped (with learning and note) if a question it can't answer is up.",
+      "named SUPER_RARE_CANDY) in the bag: use it until every party Pokemon is at the cap. Evolutions are played through; " +
+      "a new move with a free slot is learned (the game does that itself). When a Pokemon with four moves wants a new one " +
+      "it STOPS by default (stopped choice, with learning = the move, mon = {slot, name, moves} and a note) and leaves the " +
+      "question open: Gen 2 has no move relearner, so a declined move is gone. Call level_to_cap again with learn " +
+      "{MOVE: slot to drop, or \"no\"} and it answers the open question, then goes on. Returns uses, below_cap, ok, text, " +
+      "stopped. A learn key that is no move is refused before anything is used.",
     inputSchema: {
-      learn: z.union([
-        z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4),
-        z.array(z.union([z.enum(["no"]), z.number().int().min(1).max(4)])),
-        z.record(z.string(), z.union([z.enum(["no"]), z.number().int().min(1).max(4)])),
-      ]).optional().describe("\"no\" (default: keep the four moves at every prompt); a slot 1-4 answers the FIRST prompt only; a list answers prompts in order; {MOVE: slot or \"no\"} answers by the move being learned, and a move it doesn't name is declined. A list that runs out stops the call (stopped choice)."),
+      learn: learnField.optional().describe("Omitted (default): stop at each \"delete a move to make room?\" question. " +
+        "{MOVE: slot 1-4 or \"no\"} answers by the move being learned (keys are move ids or the names the game prints: " +
+        "PSYCHIC_M or PSYCHIC; an unknown key is refused; a move it doesn't name stops the call). \"no\" declines every " +
+        "new move on purpose. A slot 1-4 answers the first prompt only; a list answers prompts in order (stops when it runs out)."),
     },
   }, (args) => guard(async () => ok(await session.request("level_to_cap", args, 600_000))));
 

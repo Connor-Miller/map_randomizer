@@ -20,6 +20,9 @@ luajit "$here/qol_test.lua" || status=1
 echo "== bridge_route_test"
 luajit "$here/bridge_route_test.lua" || status=1
 
+echo "== bridge_play_test"
+luajit "$here/bridge_play_test.lua" || status=1
+
 echo "== engine_hook_test"
 if [ -f "$engine/src/mods/Loader.lua" ]; then
   (cd "$engine" && luajit "$here/engine_hook_test.lua") || status=1
