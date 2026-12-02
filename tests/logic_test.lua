@@ -940,6 +940,25 @@ do
   check(p1.beatable and p1.strandings == 0, ("hm_free: full 4242 -> %d is beatable and strands nowhere"):format(d1))
 end
 
+-- ------------------------------------------------------------ the well Rocket
+-- ADR 0020: Kurt sends the Azalea Rocket off only before the well is
+-- cleared; the mod's guard does it after, so either opens (31,9)
+section("Azalea well Rocket")
+do
+  local found
+  for _, o in ipairs(require("logic.catalog").obstacles) do
+    if o.id == "azalea_well_rocket" then found = o end
+  end
+  local function opens(names)
+    local has = {}
+    for _, n in ipairs(names) do has[n] = true end
+    Req.derive(has, world.derived, world.derivedOrder)
+    return Req.eval(found.req, has)
+  end
+  check(found and opens({ "KURT_TALKED" }) and opens({ "CLEARED_SLOWPOKE_WELL" }) and not opens({ "STARTER" }),
+    "the Azalea Rocket gives way to KURT_TALKED or CLEARED_SLOWPOKE_WELL, not to nothing")
+end
+
 -- ------------------------------------------------------------ HM badges
 -- Every gated field move needs its badge (the engine's FieldMoves.BADGE;
 -- engine_hook_test checks the two tables agree), with or without hm_free,

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.3] - 2026-12-01
+
+### Fixed
+- Clearing Slowpoke Well before talking to Kurt (possible with shuffled
+  doors) left the Azalea Rocket in front of his door for good, which could
+  block the Burned Tower, Morty, SURF and the League. The mod now sends him
+  off once the well is cleared, and a save already stuck repairs itself on
+  load (ADR 0020). Seeds build new layouts (logic 2026-12-01.14).
+
 ## [0.2.2] - 2026-12-01
 
 ### Removed

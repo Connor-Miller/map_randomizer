@@ -120,6 +120,30 @@ Runtime.emit("map.entered", { mapId = "GOLDENROD_CITY" })
 check(exports.takeoverGuard.fired == 0 and ev("EVENT_RADIO_TOWER_ROCKET_TAKEOVER"),
   "after the tower is cleared the guard leaves the Rockets gone")
 
+-- the Azalea well Rocket (ADR 0020): Kurt sends him off only before the
+-- well is cleared; with the well cleared first the guard does it
+local function rocketGone() return ev("EVENT_AZALEA_TOWN_SLOWPOKETAIL_ROCKET") == true end
+fresh({}, { EVENT_RADIO_TOWER_ROCKET_TAKEOVER = true })
+exports.wellRocketGuard.fired = 0
+Runtime.emit("map.entered", { mapId = "AZALEA_TOWN" })
+check(exports.wellRocketGuard.fired == 0 and not rocketGone(), "well not cleared: the Rocket stays")
+fresh({}, { EVENT_CLEARED_SLOWPOKE_WELL = true })
+exports.wellRocketGuard.fired = 0
+Runtime.emit("map.entered", { mapId = "AZALEA_TOWN" })
+check(exports.wellRocketGuard.fired == 1 and rocketGone() and world.rebuilt == 1,
+  "well cleared without Kurt: the guard sends the Rocket off and refreshes the people")
+Runtime.emit("flag.changed", { name = 1, value = true })
+check(exports.wellRocketGuard.fired == 1, "idempotent")
+fresh({}, { EVENT_CLEARED_SLOWPOKE_WELL = true, EVENT_AZALEA_TOWN_SLOWPOKETAIL_ROCKET = true })
+exports.wellRocketGuard.fired = 0
+Runtime.emit("save.loaded", { save = {} })
+check(exports.wellRocketGuard.fired == 0 and rocketGone(), "Kurt already sent him: nothing to do")
+fresh({})
+exports.wellRocketGuard.fired = 0
+world.events:set(ids.EVENT_CLEARED_SLOWPOKE_WELL, true)
+Runtime.emit("flag.changed", { name = ids.EVENT_CLEARED_SLOWPOKE_WELL, value = true })
+check(exports.wellRocketGuard.fired == 1 and rocketGone(), "the moment the well is cleared (flag.changed) the Rocket goes")
+
 if Loader.endSession then pcall(Loader.endSession) end
 print(failures == 0 and "engine_takeover_test: all passed" or ("engine_takeover_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)

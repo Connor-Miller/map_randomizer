@@ -76,6 +76,9 @@ C.starters = { "CYNDAQUIL", "TOTODILE", "CHIKORITA" }
 C.derived = {
   -- Poke Balls (the aide's gift or a mart, BALLS) and a party to battle with
   CAN_CATCH = { "BALLS", "STARTER" },
+  -- the Azalea Rocket at (31,9) is gone: Kurt sent him (only before the
+  -- well), or the well is cleared (the mod's guard, ADR 0020)
+  WELL_ROCKET_GONE = { any = { "KURT_TALKED", "CLEARED_SLOWPOKE_WELL" } },
   -- MahoganyGymActivateRockets & co: VAR_BADGES (both badge bytes, Johto
   -- and Kanto) equal to 7 after a takeover gym's win runs
   -- RadioTowerRocketsScript; the mod's guard (mod/takeover.lua, ADR 0016)
@@ -219,7 +222,11 @@ obstacle("ELMS_LAB", { { 4, 6 }, { 5, 6 } }, "STARTER", "elms_lab_cant_leave")
 -- so heading north is never stopped: the gate is one-way.
 obstacle("ROUTE_32", { { 18, 8 } }, "ROUTE32_OPEN", "route32_cooltrainer", nil, "up")
 -- AzaleaTown.asm: the Slowpoke Tail Rocket at the well until Kurt goes in
-obstacle("AZALEA_TOWN", { { 31, 9 } }, "KURT_TALKED", "azalea_well_rocket")
+-- (Kurt1 sets EVENT_AZALEA_TOWN_SLOWPOKETAIL_ROCKET, but only before the
+-- well is cleared). With the well cleared first, the mod's guard sets the
+-- flag itself (mod/wellrocket.lua, ADR 0020), so either opens the way. One
+-- derived name (WELL_ROCKET_GONE, below) so the strand check can pin it.
+obstacle("AZALEA_TOWN", { { 31, 9 } }, "WELL_ROCKET_GONE", "azalea_well_rocket")
 -- Route36.asm SudowoodoScript: checkitem SQUIRTBOTTLE
 obstacle("ROUTE_36", { { 35, 9 } }, "SQUIRTBOTTLE", "sudowoodo")
 -- EcruteakGym.asm SCENE_ECRUTEAKGYM_FORCED_TO_LEAVE: until the beasts run
