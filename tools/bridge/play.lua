@@ -2020,59 +2020,76 @@ function P.talkTo(x, y, opts)
   local map = A.map(g)
   if not map:inBounds(x, y) then reject("bad_request", ("(%d,%d) is outside the map"):format(x, y)) end
   local px, py = A.pos(g)
+  local px0, py0 = px, py
   local startMap = A.mapId(g)
-  local candidates = {}
-  for _, dir in ipairs(A.DIRS) do
-    -- opts.dirs: only these facings (a script that reads VAR_FACING, like
-    -- Ilex Forest's Farfetch'd)
-    if not opts.dirs or opts.dirs[dir] then
-      local d = A.DELTA[dir]
-      local ax, ay = x - d[1], y - d[2]
-      candidates[#candidates + 1] = { x = ax, y = ay, dir = dir }
-      if A.isCounter(map, ax, ay) then
-        candidates[#candidates + 1] = { x = x - 2 * d[1], y = y - 2 * d[2], dir = dir, counter = true }
-      end
-    end
-  end
-  local best
+  -- a person who walks about (WANDER, WALK_*: the Rocket Hideout B2F
+  -- password grunts, johto 505 and 606) is listed at their object row's
+  -- cell (trainers_left, the map's objects) but stands wherever their last
+  -- step took them: with nobody on (x, y), aim at the live cell of the
+  -- object whose home cell it is, and follow them if they step away while
+  -- you walk up (talk_to on the listed cell used to press A at thin air)
+  local target = A.npcAt(g, x, y) or A.npcByHome(g, x, y)
+  local listed = { x = x, y = y }
+  local best, walked
   local noHop = not opts.allow_one_way
-  local oneWayOnly = false
-  -- the walk's own field moves: with SURF usable, a cell on the water next
-  -- to the target counts and the path may surf (Lake of Rage's Gyarados at
-  -- (18,22) gave no_path while walk_to surfed there, johto 202)
-  local fm = A.fieldMoveOpts(g)
-  local function reachOpts(hop)
-    return { noHop = hop, surf = fm.surf, waterfall = fm.waterfall, cut = fm.cut, whirlpool = fm.whirlpool }
-  end
-  for _, c in ipairs(candidates) do
-    local here = c.x == px and c.y == py
-    local onWater = (fm.surf or A.surfing(g)) and map:inBounds(c.x, c.y) and A.isWater(map, c.x, c.y)
-      and not A.npcAt(g, c.x, c.y)
-    if here or A.standable(g, c.x, c.y) or onWater then
-      local path = here and {} or A.planPath(g, c.x, c.y, reachOpts(noHop))
-      if not path and noHop and A.planPath(g, c.x, c.y, reachOpts(false)) then oneWayOnly = true end
-      if path and (not best or #path < best.len) then
-        best = { x = c.x, y = c.y, dir = c.dir, len = #path, counter = c.counter }
+  for attempt = 1, 4 do
+    if target and target.cellX then x, y = target.cellX, target.cellY end
+    px, py = A.pos(game())
+    local candidates = {}
+    for _, dir in ipairs(A.DIRS) do
+      -- opts.dirs: only these facings (a script that reads VAR_FACING, like
+      -- Ilex Forest's Farfetch'd)
+      if not opts.dirs or opts.dirs[dir] then
+        local d = A.DELTA[dir]
+        local ax, ay = x - d[1], y - d[2]
+        candidates[#candidates + 1] = { x = ax, y = ay, dir = dir }
+        if A.isCounter(map, ax, ay) then
+          candidates[#candidates + 1] = { x = x - 2 * d[1], y = y - 2 * d[2], dir = dir, counter = true }
+        end
       end
     end
-  end
-  if not best then
-    local r = P.brief()
-    r.ok, r.reason, r.target = false, "no_path", { x = x, y = y }
-    r.note = oneWayOnly
-      and "the only way there drops down a one-way ledge; pass allow_one_way: true if you mean it"
-      or "no reachable cell next to the target (or across a counter from it)"
-    if oneWayOnly then r.reason = "one_way_only" end
-    return r
-  end
-  local walked
-  if best.x ~= px or best.y ~= py then
-    walked = P.walkTo(best.x, best.y, { on_encounter = opts.on_encounter, max_frames = opts.max_frames,
-      no_hop = noHop, hp_guard = opts.hp_guard })
-    if not walked.ok or walked.reason ~= "arrived" then
-      walked.talked = false
-      return walked
+    best = nil
+    local oneWayOnly = false
+    -- the walk's own field moves: with SURF usable, a cell on the water next
+    -- to the target counts and the path may surf (Lake of Rage's Gyarados at
+    -- (18,22) gave no_path while walk_to surfed there, johto 202)
+    local fm = A.fieldMoveOpts(g)
+    local function reachOpts(hop)
+      return { noHop = hop, surf = fm.surf, waterfall = fm.waterfall, cut = fm.cut, whirlpool = fm.whirlpool }
     end
+    for _, c in ipairs(candidates) do
+      local here = c.x == px and c.y == py
+      local onWater = (fm.surf or A.surfing(g)) and map:inBounds(c.x, c.y) and A.isWater(map, c.x, c.y)
+        and not A.npcAt(g, c.x, c.y)
+      if here or A.standable(g, c.x, c.y) or onWater then
+        local path = here and {} or A.planPath(g, c.x, c.y, reachOpts(noHop))
+        if not path and noHop and A.planPath(g, c.x, c.y, reachOpts(false)) then oneWayOnly = true end
+        if path and (not best or #path < best.len) then
+          best = { x = c.x, y = c.y, dir = c.dir, len = #path, counter = c.counter }
+        end
+      end
+    end
+    if not best then
+      local r = P.brief()
+      r.ok, r.reason, r.target = false, "no_path", { x = x, y = y }
+      r.note = oneWayOnly
+        and "the only way there drops down a one-way ledge; pass allow_one_way: true if you mean it"
+        or "no reachable cell next to the target (or across a counter from it)"
+      if oneWayOnly then r.reason = "one_way_only" end
+      return r
+    end
+    if best.x ~= px or best.y ~= py then
+      walked = P.walkTo(best.x, best.y, { on_encounter = opts.on_encounter, max_frames = opts.max_frames,
+        no_hop = noHop, hp_guard = opts.hp_guard })
+      local moved = target and (target.cellX ~= x or target.cellY ~= y) and not A.busy(game())
+      if (not walked.ok or walked.reason ~= "arrived") and not (moved and attempt < 4
+          and (walked.reason == "blocked" or walked.reason == "no_path" or walked.reason == "timeout")) then
+        walked.talked = false
+        return walked
+      end
+    end
+    -- they stepped away while you walked up: go after them again
+    if not (target and (target.cellX ~= x or target.cellY ~= y) and attempt < 4) then break end
   end
   P.face(best.dir)
   if A.phoneCall(game()) then P.advanceDialogue({ max_presses = 40 }) P.settle(120, 6) end
@@ -2100,7 +2117,7 @@ function P.talkTo(x, y, opts)
   if money0 and money1 and money1 ~= money0 then r.money_change = money1 - money0 end
   if opts.allow_one_way then
     local okh, can, after = pcall(function() local fx, fy = A.pos(game()) return P.route().healReachableAt(A.mapId(game()), fx, fy) end)
-    local _, _, before = pcall(function() return P.route().healReachableAt(startMap, px, py) end)
+    local _, _, before = pcall(function() return P.route().healReachableAt(startMap, px0, py0) end)
     if okh and can == false then
       r.warn = { "after this walk no heal point is reachable without blacking out (a one-way drop was taken)" }
     elseif okh and after and before and after - before >= 4 then
@@ -2109,6 +2126,7 @@ function P.talkTo(x, y, opts)
     end
   end
   r.talked_to = { x = x, y = y, from = { x = best.x, y = best.y }, facing = best.dir, across_counter = best.counter or false }
+  if listed.x ~= x or listed.y ~= y then r.talked_to.listed = listed end
   return r
 end
 

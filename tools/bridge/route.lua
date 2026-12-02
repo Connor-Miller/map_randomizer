@@ -2098,6 +2098,12 @@ function R.trainersLeft(opts)
             local pv = P.logic.trainerPreview(info)
             out[#out + 1] = { map = mapId, x = obj.x, y = obj.y, name = info and info.name or json.null,
               levels = pv.levels, vanilla_levels = pv.vanilla_levels, hops = math.floor(best + 0.5) }
+            -- on this map, one who walks about may stand elsewhere now
+            -- (talk_to on x, y follows them there)
+            local npc = mapId == map and A.npcByHome(g, obj.x, obj.y)
+            if npc and npc.cellX and (npc.cellX ~= obj.x or npc.cellY ~= obj.y) then
+              out[#out].now = { x = npc.cellX, y = npc.cellY }
+            end
           end
         end
         -- Red is a script, not a trainer object (SilverCaveRoom3.asm:

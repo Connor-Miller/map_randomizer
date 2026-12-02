@@ -17,10 +17,13 @@ local G = {}
 local P = {
   A = A, json = { null = null }, here = REPO .. "/tools/bridge",
   reject = function(code, msg) error({ bridge = true, code = code, message = msg }, 0) end,
-  wait = function() end, tap = function() end, MAX_STEP_FRAMES = 1e6,
+  wait = function() end, MAX_STEP_FRAMES = 1e6,
   int = function(v, d) if v == nil then return d end return tonumber(v) end,
   game = function() return G end,
 }
+-- play.lua keeps its own copy of P.tap: a case hooks presses through tapHook
+local tapHook
+P.tap = function(...) if tapHook then return tapHook(...) end end
 local clock = 0
 P.frame = function() clock = clock + 1 return clock end
 P.timeUp = function() return false end
@@ -222,6 +225,55 @@ check(pick({ level = 40, hp = 100, types = { "WATER" }, stats = {} }, { level = 
   { "DRAGON_RAGE", "HYDRO_PUMP" }) == "HYDRO_PUMP", "Hydro Pump beats Dragon Rage on a full 200 HP target")
 check(pick({ level = 40, hp = 100, types = { "GHOST" }, stats = {} }, { level = 40, hp = 200, types = { "NORMAL" }, stats = {} },
   { "NIGHT_SHADE", "TACKLE" }) == "TACKLE", "Night Shade is never picked against a Normal type (immune)")
+
+-- ------------------------------------------------------------ talk_to a walker
+-- The Rocket Hideout grunt listed at (5,14) stands at (7,14) now, and takes
+-- one more step right while you walk up to him
+do
+  local grunt = { cellX = 7, cellY = 14, homeX = 5, homeY = 14 }
+  local me = { x = 7, y = 18 }
+  local facing, walks, pressedAt = nil, 0, nil
+  local saved = {}
+  for _, k in ipairs({ "map", "pos", "npcAt", "npcByHome", "standable", "planPath", "fieldMoveOpts", "busy", "dialogue" }) do saved[k] = rawget(A, k) end
+  A.map = function() return { inBounds = function() return true end } end
+  A.pos = function() return me.x, me.y end
+  A.npcAt = function(_, x, y) return (grunt.cellX == x and grunt.cellY == y) and grunt or nil end
+  A.npcByHome = function(_, x, y) return (grunt.homeX == x and grunt.homeY == y) and grunt or nil end
+  A.standable = function(_, x, y) return not (grunt.cellX == x and grunt.cellY == y) end
+  A.planPath = function(_, x, y) local p = {} for _ = 1, math.abs(x - me.x) + math.abs(y - me.y) do p[#p + 1] = "up" end return p end
+  A.fieldMoveOpts = function() return {} end
+  A.busy = function() return pressedAt ~= nil end
+  A.dialogue = function() return nil end
+  local oldWalk, oldFace, oldAdv = P.walkTo, P.face, P.advanceDialogue
+  P.needReady = function() end
+  P.brief = function() return {} end
+  P.walkTo = function(x, y)
+    walks = walks + 1
+    me.x, me.y = x, y
+    if walks == 1 then grunt.cellX = 8 end   -- he steps off as you arrive
+    return { ok = true, reason = "arrived" }
+  end
+  P.face = function(dir) facing = dir end
+  P.advanceDialogue = function() return { reason = "done", pages = { "...The password is SLOWPOKETAIL." } } end
+  -- the A press: whoever is in front of you
+  local DXY = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
+  A.DIRS, A.DELTA = { "up", "down", "left", "right" }, DXY
+  tapHook = function()
+    local d = DXY[facing]
+    if d and A.npcAt(nil, me.x + d[1], me.y + d[2]) then pressedAt = { me.x + d[1], me.y + d[2] } end
+  end
+  local ok, r = pcall(P.talkTo, 5, 14, {})
+  check(ok and r.ok and pressedAt and pressedAt[1] == 8 and pressedAt[2] == 14,
+    "talk_to on a wanderer's listed cell talks to him where he stands, after his step away (" .. (ok and tostring(r.reason) or tostring(r)) .. ")")
+  check(ok and r.talked_to and r.talked_to.x == 8 and r.talked_to.listed and r.talked_to.listed.x == 5,
+    "talked_to has the live cell and the listed one")
+  for k, v in pairs(saved) do A[k] = v end
+  for k in pairs({ map = 1, pos = 1, npcAt = 1, npcByHome = 1, standable = 1, planPath = 1, fieldMoveOpts = 1, busy = 1, dialogue = 1 }) do
+    if saved[k] == nil then A[k] = nil end
+  end
+  P.walkTo, P.face, P.advanceDialogue = oldWalk, oldFace, oldAdv
+  tapHook, A.DIRS, A.DELTA = nil, nil, nil
+end
 
 -- ------------------------------------------------------------ pace cells
 -- Route 27's tables (data.gen2Encounters, trimmed): Dodrio in the grass,

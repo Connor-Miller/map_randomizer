@@ -278,6 +278,8 @@ export function createServer(session = new Session()): McpServer {
       "face it, press A, and read the whole conversation. answers answers YES/NO boxes and script menus in order (\"yes\", " +
       "\"no\", a row number, or a menu label); without one it stops at the first choice (reason choice; menu lists a script " +
       "menu's rows). With SURF usable it surfs to a cell beside the target when that is the way (the Lake of Rage Gyarados). " +
+      "A person who walks about is followed: with nobody on (x, y) it aims at the person whose listed (home) cell that is, " +
+      "wherever they stand now (talked_to.listed is the cell you gave). " +
       "Returns pages (all the text), reason (done, choice, battle, screen) and talked_to.",
     inputSchema: {
       x: z.number().int().min(0), y: z.number().int().min(0),

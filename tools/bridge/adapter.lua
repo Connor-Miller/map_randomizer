@@ -1611,6 +1611,17 @@ function A.findNpc(g, pred)
   return nil
 end
 
+-- The live NPC whose object row puts it at (x, y) (NPC.new's homeX/homeY,
+-- the cell trainers_left and the map's objects list), wherever it stands
+-- now: a person who walks about has left that cell.
+function A.npcByHome(g, x, y)
+  local w = g and g.world
+  for _, npc in ipairs((w and w.npcs) or {}) do
+    if not npc.hidden and npc.homeX == x and npc.homeY == y then return npc end
+  end
+  return nil
+end
+
 function A.npcBySprite(g, sprite)
   return A.findNpc(g, function(def) return def.sprite == sprite end)
 end
