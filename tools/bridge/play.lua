@@ -837,6 +837,32 @@ local function toMenu(opts)
   return stop, log, battle, wild
 end
 
+-- The damage your active Pokemon's move `def` at `power` should do to the
+-- enemy by the battle's own formula (Damage.calc on both battlers' stats,
+-- stages, types and Battle:matchupsAgainst's rows; no crit) at damage roll
+-- `variation` (217..255: 236 the mean, 217 the lowest), as P.threat does
+-- for the enemy's moves; nil without the stats for it.
+function P.moveDamage(st, def, power, variation)
+  local b = st and st.battle
+  local me, enemy = b and b.player, b and b.enemy
+  local okD, Damage = pcall(require, "src.battle.gen2.Damage")
+  if not (okD and Damage and Damage.calc and me and enemy and me.stats and enemy.stats) then return nil end
+  local g = game()
+  local chart = g.data and g.data.type_chart or {}
+  local rows = b.matchupsAgainst and b:matchupsAgainst(enemy) or chart.matchups
+  local vol = b.volatile and b:volatile(me) or {}
+  local eVol = b.volatile and b:volatile(enemy) or {}
+  local ok, d = pcall(Damage.calc, {
+    level = me.level or 1, power = power, moveType = def.type,
+    attacker = { attack = me.stats.attack, specialAttack = me.stats.specialAttack,
+      types = b.battlerTypes and b:battlerTypes(me) or me.types or {}, stages = vol.stages },
+    defender = { defense = enemy.stats.defense, specialDefense = enemy.stats.specialDefense,
+      types = b.battlerTypes and b:battlerTypes(enemy) or enemy.types or {}, stages = eVol.stages },
+    types = chart.types, matchups = rows, critical = false, variation = variation or 236,
+  })
+  return ok and tonumber(d) or nil
+end
+
 local moveIndex
 -- noFallback: a named move with no PP left rejects with move_unavailable
 -- instead of switching to another move (fight repeat: a player trying to
@@ -862,23 +888,9 @@ function moveIndex(st, want, noFallback)
     local rows = b and b.matchupsAgainst and b:matchupsAgainst(enemy)
       or (g.data and g.data.type_chart and g.data.type_chart.matchups)
     local vol = me and b.volatile and b:volatile(me) or {}
-    local eVol = enemy and b.volatile and b:volatile(enemy) or {}
-    -- a move's damage by the battle's formula (as P.threat does for the
-    -- enemy's), or nil without the stats for it
     local dmgOf
     if Damage and Damage.calc and me and enemy and me.stats and enemy.stats then
-      local chart = g.data and g.data.type_chart or {}
-      dmgOf = function(def, power)
-        local ok, d = pcall(Damage.calc, {
-          level = me.level or 1, power = power, moveType = def.type,
-          attacker = { attack = me.stats.attack, specialAttack = me.stats.specialAttack,
-            types = myTypes, stages = vol.stages },
-          defender = { defense = enemy.stats.defense, specialDefense = enemy.stats.specialDefense,
-            types = enemyTypes, stages = eVol.stages },
-          types = chart.types, matchups = rows, critical = false, variation = 236,
-        })
-        return ok and tonumber(d) or nil
-      end
+      dmgOf = function(def, power) return P.moveDamage(st, def, power, 236) end
     end
     local SKIP = { EFFECT_SELFDESTRUCT = true, EFFECT_OHKO = true }
     local immune, statusMoves, anyPp = {}, {}, false
@@ -1382,7 +1394,11 @@ function P.runAway(opts)
             for i, mon in ipairs(b.party or {}) do
               if i ~= b.playerIndex and not mon.isEgg and (mon.hp or 0) > 0 then
                 local tt = P.threat(st, mon)
-                if tt < mon.hp and (not margin or mon.hp - tt > margin) then pick, margin = i, mon.hp - tt end
+                -- the switch itself gives the enemy a free hit, and the run
+                -- after it can fail too: one that survives only one hit is
+                -- at the same risk a turn later (johto 505: Quilava, switched
+                -- into a Raticate's Hyper Fang, fainted on the next failed run)
+                if 2 * tt < mon.hp and (not margin or mon.hp - 2 * tt > margin) then pick, margin = i, mon.hp - 2 * tt end
               end
             end
           end
@@ -2897,6 +2913,131 @@ function P.encounterKinds(enc, map, want)
   return { land = land, water = water }
 end
 
+-- What pace stops for, under level scaling. A wild Pokemon is rolled in the
+-- band and fitted to that level (Scaling.wild -> Scaling.fitSpecies: it
+-- evolves while one level-up evolution is due), so on Route 38 at 6 badges
+-- every Magnemite the table lists is a Magneton L35-37, and
+-- pace({species: "MAGNEMITE"}) ran from four of them (johto 606).
+-- want: { SPECIES = true }; band: { min, max } (A.levelBand), or nil with
+-- scaling off; tables: the species this map's encounter tables list.
+-- Returns match (want plus the forms each wanted species takes in the
+-- band), cells (match plus the table species that grow into a wanted one:
+-- MAGNETON asked, MAGNEMITE's cells) and scaled ({ MAGNEMITE = {"MAGNETON"} }
+-- for each wanted species that shows up as something else).
+function P.paceMatch(want, band, pokemon, Scaling, tables)
+  if not want then return nil, nil, nil end
+  local match, cells, scaled = {}, {}, {}
+  for sp in pairs(want) do match[sp] = true; cells[sp] = true end
+  if not (band and band.min and band.max and pokemon and Scaling and Scaling.fitSpecies) then return match, cells, scaled end
+  local function forms(sp)
+    local out, seen = {}, {}
+    for lv = band.min, band.max do
+      local f = tostring(Scaling.fitSpecies(sp, lv, pokemon) or sp):upper()
+      if not seen[f] then seen[f] = true; out[#out + 1] = f end
+    end
+    return out
+  end
+  for sp in pairs(want) do
+    local f = forms(sp)
+    for _, x in ipairs(f) do match[x] = true; cells[x] = true end
+    if #f > 1 or f[1] ~= sp then scaled[sp] = f end
+  end
+  for _, t in ipairs(tables or {}) do
+    for _, x in ipairs(forms(t)) do if want[x] then cells[t] = true end end
+  end
+  return match, cells, scaled
+end
+
+-- Every species this map's encounter tables list (data.gen2Encounters).
+local function tableSpecies(enc, map)
+  local out, seen = {}, {}
+  local function add(slots)
+    for _, sl in ipairs(slots or {}) do
+      local sp = type(sl) == "table" and sl.species and tostring(sl.species):upper()
+      if sp and not seen[sp] then seen[sp] = true; out[#out + 1] = sp end
+    end
+  end
+  local grass = enc and enc.grass and enc.grass[map]
+  for _, slots in pairs((grass and grass.slots) or {}) do add(slots) end
+  local sea = enc and enc.water and enc.water[map]
+  if sea then add(sea.slots) end
+  return out
+end
+
+-- Run, or knock it out? (pace, leaving a species it isn't after). A failed
+-- run gives the wild Pokemon a free hit (Battle:tryRun's .cant_escape_2),
+-- and over 20 encounters the chip adds up: johto 505's Pidgeotto went
+-- 69 -> 4 before a Machop showed. Escape is sure when you are at least as
+-- fast (Battle:runRollVanilla); otherwise try k succeeds with
+-- (pSpd*32 / (eSpd/4) + 30*k) / 256, so the run costs the sum over its
+-- tries of the chance every try so far failed, in hits taken. A move that
+-- knocks it out at the lowest damage roll costs no hit when it goes first
+-- (priority, Battle:movePriority: Quick Attack; or you are faster) and one
+-- when it goes second, plus a miss's worth. Returns { slot, move, hits,
+-- run_hits } when that is fewer hits than running, else nil.
+-- moves whose one hit is not their power at the lowest roll: a turn to
+-- charge, a power that varies, one that can't knock out (False Swipe, Super
+-- Fang), one that fails unless asleep, or that ends the battle its own way
+local NO_SURE_KO = {}
+for e in ([[EFFECT_SOLARBEAM EFFECT_FLY EFFECT_RAZOR_WIND EFFECT_SKY_ATTACK EFFECT_SKULL_BASH
+  EFFECT_SELFDESTRUCT EFFECT_OHKO EFFECT_DREAM_EATER EFFECT_SNORE EFFECT_MAGNITUDE EFFECT_PRESENT
+  EFFECT_RETURN EFFECT_FRUSTRATION EFFECT_HIDDEN_POWER EFFECT_FALSE_SWIPE EFFECT_SUPER_FANG
+  EFFECT_PSYWAVE EFFECT_REVERSAL EFFECT_COUNTER EFFECT_MIRROR_COAT EFFECT_BIDE
+  EFFECT_FORCE_SWITCH EFFECT_TELEPORT]]):gmatch("%S+") do NO_SURE_KO[e] = true end
+
+function P.koInsteadOfRun(st, tries)
+  local b = st and st.battle
+  local me, enemy = b and b.player, b and b.enemy
+  if not (b and me and enemy and b.wild and b.effectiveSpeed) then return nil end
+  local okP, pSpd = pcall(b.effectiveSpeed, b, me)
+  local okE, eSpd = pcall(b.effectiveSpeed, b, enemy)
+  if not (okP and okE and pSpd and eSpd) or pSpd >= eSpd then return nil end
+  local base = math.floor(pSpd * 32 / math.max(1, math.floor(eSpd / 4)))
+  local done = b.runAttempts or 0
+  local runHits, allFail = 0, 1
+  for k = 1, tries or 5 do
+    local odds = math.min(1, (base + 30 * (done + k)) / 256)
+    allFail = allFail * (1 - odds)
+    runHits = runHits + allFail
+  end
+  local g = game()
+  local vol = b.volatile and b:volatile(me) or {}
+  local best
+  for i, mv in ipairs(A.battleMoves(st) or {}) do
+    local def = g.data and g.data.moves and g.data.moves[mv.id]
+    if def and (mv.pp or 0) > 0 and vol.disabled ~= mv.id and (def.power or 0) > 0 then
+      local e = def.effect or ""
+      local dmg
+      if e == "EFFECT_LEVEL_DAMAGE" then dmg = me.level
+      elseif e == "EFFECT_STATIC_DAMAGE" then dmg = def.power
+      elseif not NO_SURE_KO[e] then
+        dmg = P.moveDamage(st, def, def.power, 217)
+      end
+      local okM, mult = pcall(function()
+        local Damage = require("src.battle.gen2.Damage")
+        local rows = b.matchupsAgainst and b:matchupsAgainst(enemy) or (g.data.type_chart or {}).matchups
+        return Damage.typeMultiplier(def.type, b.battlerTypes and b:battlerTypes(enemy) or enemy.types or {}, rows)
+      end)
+      if okM and mult == 0 then dmg = nil end
+      if dmg and dmg >= (enemy.hp or math.huge) then
+        local acc = e == "EFFECT_ALWAYS_HIT" and 100 or def.accuracy
+          or (def.accuracyRaw and def.accuracyRaw * 100 / 255) or 100
+        local okQ, prio = pcall(b.movePriority, b, mv.id)
+        local first = okQ and type(prio) == "number" and prio > 0 or false
+        local miss = 1 - math.min(acc, 100) / 100
+        local hits = (first and 0 or 1) + miss
+        if not best or hits < best.hits then best = { slot = i, move = mv.id, hits = hits } end
+      end
+    end
+  end
+  if best and best.hits < runHits then
+    best.run_hits = math.floor(runHits * 100 + 0.5) / 100
+    best.hits = math.floor(best.hits * 100 + 0.5) / 100
+    return best
+  end
+  return nil
+end
+
 -- The first Pokemon able to battle (the one a wild battle sends out), when
 -- it is under `pct` % of its max HP: { slot, name, hp, max_hp }.
 local function leadLow(pct)
@@ -2931,7 +3072,27 @@ function C.pace(req)
   -- the lead's HP line: failed runs let the wild Pokemon hit (Graveler at
   -- 1/48 after 25 Ilex Forest encounters, johto 303), as grind's flee_below
   local healBelow = int(req.heal_below, 25, 0, 100, "heal_below")
-  local kinds = P.encounterKinds(A.routeInputs(game()).encounters, A.mapId(game()), want)
+  local enc = A.routeInputs(game()).encounters
+  -- under level scaling a wanted species may only ever show up evolved
+  -- (P.paceMatch): stop for those forms too, and say so
+  local match, cellWant, scaled = want, want, nil
+  if want then
+    local ex = A.exportsOf(game())
+    local on = not (ex and type(ex.scaling) == "table" and ex.scaling.on == false)
+    local band = on and A.levelBand(game()) or nil
+    local Scaling = band and P.logic.require("logic.scaling", true)
+    match, cellWant, scaled = P.paceMatch(want, band, game().data and game().data.pokemon, Scaling,
+      tableSpecies(enc, A.mapId(game())))
+    if scaled and not next(scaled) then scaled = nil end
+    if scaled then
+      local parts = {}
+      for sp, forms in pairs(scaled) do parts[#parts + 1] = sp .. " as " .. table.concat(forms, "/") end
+      table.sort(parts)
+      scaled.note = ("under level scaling (wild L%d-%d now) these show up evolved: %s; pace stops for those forms too")
+        :format(band.min, band.max, table.concat(parts, ", "))
+    end
+  end
+  local kinds = P.encounterKinds(enc, A.mapId(game()), cellWant)
   local seen = {}
   local function finish(reason, extra)
     local r = P.brief()
@@ -2939,6 +3100,7 @@ function C.pace(req)
     r.ok = reason == "battle"
     r.encounters = seen
     r.battle = A.battle(game())
+    if scaled then r.scaled, r.note = scaled, scaled.note; scaled.note = nil end
     if kinds then r.cells = (kinds.land and kinds.water) and "grass and water" or kinds.land and "grass" or "water" end
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
@@ -2960,12 +3122,28 @@ function C.pace(req)
       local enemy = A.battle(game()).enemy
       local sp = enemy and enemy.species
       seen[#seen + 1] = { species = sp or json.null, level = enemy and enemy.level or json.null }
-      if not want or (sp and want[tostring(sp):upper()]) then return finish("battle") end
+      if not want or (sp and match[tostring(sp):upper()]) then return finish("battle") end
       if #seen >= maxEnc then return finish("encounters_done") end
-      local run = P.runAway({ attempts = 5, guard = true })
-      seen[#seen].guard_switch = run.guard_switch
-      if not (run.outcome == "run" or run.stopped == "ended") then
-        return finish("battle_needs_you", { run = run, note = run.note })
+      -- a run that isn't sure costs hits when it fails: knock it out
+      -- instead when that costs fewer (P.koInsteadOfRun)
+      local ko = P.koInsteadOfRun(A.battleState(game()))
+      local over = false
+      if ko then
+        local f = fightOnce({ move = ko.slot, no_fallback = true })
+        seen[#seen].knocked_out = { move = ko.move, hits = ko.hits, run_hits = ko.run_hits,
+          done = f.stopped == "ended" }
+        if f.stopped == "ended" then
+          over = true
+        elseif f.stopped ~= "action" then
+          return finish("battle_needs_you", { fight = f, note = f.note })
+        end
+      end
+      if not over then
+        local run = P.runAway({ attempts = 5, guard = true })
+        seen[#seen].guard_switch = run.guard_switch
+        if not (run.outcome == "run" or run.stopped == "ended") then
+          return finish("battle_needs_you", { run = run, note = run.note })
+        end
       end
       P.settle(300, 8)
     else

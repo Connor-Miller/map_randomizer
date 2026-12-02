@@ -462,9 +462,13 @@ export function createServer(session = new Session()): McpServer {
       "Walk back and forth on two neighbouring encounter cells you can reach on this map (grass, cave floor, water with " +
       "SURF) until a wild battle starts, and stop in it without fighting: for catching. species (a name or a list) runs " +
       "from any other species and keeps pacing, up to encounters battles (default 20 with species, else 1), only on the cells " +
-      "whose encounter table lists the species (grass or surfing water; cells says which). It stops hp_low when the lead " +
-      "drops under heal_below % (failed runs let wild Pokemon hit). Runs check " +
-      "the next hit first (a slow or paralyzed lead switches to a safer one, or stops). Reasons: battle (the one you " +
+      "whose encounter table lists the species (grass or surfing water; cells says which). Under level scaling it also stops " +
+      "for the forms the species takes at today's wild levels (MAGNEMITE as MAGNETON at L35-37; scaled and note say so). " +
+      "It stops hp_low when the lead " +
+      "drops under heal_below % (failed runs let wild Pokemon hit). When a run isn't sure (a slower lead) and a move " +
+      "knocks the other species out in one hit for fewer expected hits than running (Quick Attack first, or very poor " +
+      "run odds), it fights instead (knocked_out on the encounter). Runs check " +
+      "the next hit first (a slow or paralyzed lead switches to one that survives two hits, or stops). Reasons: battle (the one you " +
       "want is out), encounters_done (still in the last battle), hp_low, trainer, no_area, lost_area, " +
       "battle_needs_you (a run failed), choice/screen, stuck, time_budget. Returns encounters (species, level) and battle.",
     inputSchema: {

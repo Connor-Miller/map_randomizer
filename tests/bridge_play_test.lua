@@ -291,5 +291,52 @@ check(k and k.water and k.land, "species in both tables pace both")
 check(P.encounterKinds(enc, "ROUTE_27", nil) == nil, "no species named: any encounter cell")
 check(P.encounterKinds(enc, "ROUTE_27", { MEW = true }) == nil, "a species the tables don't list here: any cell")
 
+-- ------------------------------------------------------------ pace: scaled forms
+-- the mod's real Scaling.fitSpecies, on a two-row pokemon table
+local Scaling = assert(loadfile(REPO .. "/mod/logic/scaling.lua"))()
+local mons = {
+  MAGNEMITE = { evolutions = { { method = "EVOLVE_LEVEL", level = 30, into = "MAGNETON" } } },
+  MAGNETON = { evolutions = {} },
+  GEODUDE = { evolutions = { { method = "EVOLVE_LEVEL", level = 25, into = "GRAVELER" } } },
+  GRAVELER = { evolutions = { { method = "EVOLVE_TRADE", into = "GOLEM" } } },
+}
+local match, cells, scaled = P.paceMatch({ MAGNEMITE = true }, { min = 35, max = 37 }, mons, Scaling, { "MAGNEMITE", "GEODUDE" })
+check(match.MAGNETON and match.MAGNEMITE, "MAGNEMITE asked at L35-37: a MAGNETON is a match (Route 38, johto 606)")
+check(scaled.MAGNEMITE and scaled.MAGNEMITE[1] == "MAGNETON" and #scaled.MAGNEMITE == 1, "and it says MAGNEMITE shows up as MAGNETON")
+check(not match.GRAVELER, "a species not asked for is still run from")
+match, cells, scaled = P.paceMatch({ MAGNETON = true }, { min = 35, max = 37 }, mons, Scaling, { "MAGNEMITE", "GEODUDE" })
+check(cells.MAGNEMITE and not cells.GEODUDE and next(scaled) == nil, "MAGNETON asked: MAGNEMITE's cells are paced, nothing renamed")
+match, cells, scaled = P.paceMatch({ GEODUDE = true }, { min = 23, max = 26 }, mons, Scaling, {})
+check(match.GEODUDE and match.GRAVELER and #scaled.GEODUDE == 2, "a band across the evolution level matches both forms")
+match, cells, scaled = P.paceMatch({ MAGNEMITE = true }, nil, mons, Scaling, {})
+check(match.MAGNEMITE and not match.MAGNETON and next(scaled) == nil, "scaling off (no band): only the species asked")
+
+-- ------------------------------------------------------------ pace: run or knock out
+do
+  local savedBM = rawget(A, "battleMoves")
+  G.data.moves.QUICK_ATTACK = { name = "QUICK ATTACK", power = 40, type = "NORMAL", accuracy = 100, effect = "EFFECT_PRIORITY_HIT" }
+  local function kst(pSpd, eSpd, enemyHp, ids)
+    local moves = {}
+    for _, id in ipairs(ids) do moves[#moves + 1] = { id = id, pp = 10 } end
+    A.battleMoves = function() return moves end
+    local me = { level = 20, hp = 50, types = { "NORMAL" }, stats = { speed = pSpd } }
+    local en = { level = 20, hp = enemyHp, types = { "WATER" }, stats = { speed = eSpd } }
+    return { battle = { wild = true, player = me, enemy = en,
+      effectiveSpeed = function(_, m) return m.stats.speed end,
+      movePriority = function(_, id) return id == "QUICK_ATTACK" and 1 or 0 end,
+      battlerTypes = function(_, m) return m.types end, matchupsAgainst = function() return {} end,
+      volatile = function() return {} end } }
+  end
+  check(P.koInsteadOfRun(kst(60, 50, 10, { "QUICK_ATTACK" })) == nil, "faster: the run is sure, never fight")
+  local ko = P.koInsteadOfRun(kst(40, 50, 10, { "QUICK_ATTACK", "TACKLE" }))
+  check(ko and ko.move == "QUICK_ATTACK" and ko.hits == 0, "slower, Quick Attack knocks it out first: fight (0 hits)")
+  ko = P.koInsteadOfRun(kst(40, 50, 10, { "TACKLE" }))
+  check(ko == nil, "slower, Tackle knocks it out second (1 hit) against a 52% run: run")
+  ko = P.koInsteadOfRun(kst(10, 100, 10, { "TACKLE" }))
+  check(ko and ko.move == "TACKLE" and ko.run_hits > 1, "much slower (12% runs): a sure knock-out beats ~2 failed runs")
+  check(P.koInsteadOfRun(kst(10, 100, 100, { "TACKLE" })) == nil, "no knock-out in one hit: run")
+  A.battleMoves = savedBM
+end
+
 print(failures == 0 and "bridge_play_test: all passed" or ("bridge_play_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)
