@@ -353,8 +353,8 @@ export function createServer(session = new Session()): McpServer {
     title: "Battle: use a move",
     description: "Use a move this turn and play the turn out. A trainer's intro text and the battle transition are read first, so call it straight after a trainer spots you. A move with no PP falls back to the strongest move with PP (STRUGGLE when every move is dry). With repeat=true it keeps fighting turn after turn until the battle " +
       "ends or the until guard trips, and returns one line per turn in turns (move, your HP, enemy HP, text) instead of text; " +
-      "stopped_by says why it stopped: the stopped value, or enemy_switched (with a named move, the trainer sent in another " +
-      "Pokemon, told apart by party slot so a second Dragonair counts: choose again), lethal_risk, hp_below, hp_below_next, status, max_turns, time_budget. A named move is looked " +
+      "stopped_by says why it stopped: the stopped value, or enemy_switched (with a named move, the trainer switched while its " +
+      "Pokemon still stood, or sent in one immune to the move: choose again; a plain send-out after a faint carries on with the same move, sent_out on the turn), lethal_risk, hp_below, hp_below_next, status, max_turns, time_budget. A named move is looked " +
       "up on whichever Pokemon is out each turn; with repeat, a named move with no PP left stops with move_unavailable " +
       "instead of switching to another move. The until guard is checked before each move too (already under the line: " +
       "no move is made, acted false)." + battleNote,
@@ -366,7 +366,7 @@ export function createServer(session = new Session()): McpServer {
         .describe("With repeat: end (default), status (your Pokemon got a status), hp_below:N or hp_below:N% (your active Pokemon's HP)."),
       max_turns: z.number().int().min(1).max(200).optional().describe("With repeat: at most this many turns. Default 30."),
       lethal_risk: z.boolean().optional()
-        .describe("With repeat (default true): stop before your next move when the enemy's next turn could faint your Pokemon (stopped_by lethal_risk, with threat {move, hit, dot}): its strongest move at the top damage roll, or the biggest hit it has landed (also in earlier calls), plus poison/burn/Toxic/Curse/Leech Seed/Nightmare damage. A newly sent-out enemy is covered too. hp_below also stops one turn early when another hit like the last would cross it (hp_below_next)."),
+        .describe("With repeat (default true): stop before your next move when the enemy's next turn could faint your Pokemon (stopped_by lethal_risk, with threat {move, hit, dot}): its strongest move with PP left at the top damage roll, no crit, for the matchup out now (Dream Eater only against a sleeping Pokemon; a normal hit it landed on this same Pokemon with that move raises the figure, a critical hit never does), plus poison/burn/Toxic/Curse/Leech Seed/Nightmare damage. A newly sent-out enemy is covered too. hp_below also stops one turn early when another hit like the last would take you under half the line (hp_below_next)."),
       ...battleArgs,
     },
   }, (args) => guard(async () => ok(await session.request("fight", args, 900_000))));

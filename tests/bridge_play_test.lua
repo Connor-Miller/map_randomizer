@@ -123,5 +123,58 @@ state, chosen = "learn", nil
 why = P.playThroughLevelUps(P.learnSpec({ 3 }))
 check(why == "done" and chosen == 3, "a list slot answers the first prompt")
 
+-- ------------------------------------------------------------ lethal risk
+-- Damage.calc stubbed: a move does its base power (no crit, top roll)
+package.loaded["src.battle.gen2.Damage"] = {
+  calc = function(ctx) return ctx.power end,
+  typeMultiplier = function(t, types) return (t == "NORMAL" and types[1] == "GHOST") and 0 or 10 end,
+}
+G.data.moves.BLIZZARD = { name = "BLIZZARD", power = 120, type = "ICE" }
+G.data.moves.DREAM_EATER = { name = "DREAM EATER", power = 100, type = "PSYCHIC_TYPE", effect = "EFFECT_DREAM_EATER" }
+local vols = {}
+local function battle(me, enemy)
+  vols[me] = vols[me] or {}
+  vols[enemy] = vols[enemy] or {}
+  return { battle = { player = me, enemy = enemy, volatile = function(_, m) return vols[m] end } }
+end
+local machoke = { species = "MACHOKE", hp = 100, maxHp = 120, stats = {} }
+local graveler = { species = "GRAVELER", hp = 100, maxHp = 100, stats = {} }
+local pryce = { species = "PILOSWINE", level = 9, stats = {},
+  moves = { { id = "BLIZZARD", pp = 0 }, { id = "TACKLE", pp = 10 } } }
+local t, why = P.threat(battle(machoke, pryce))
+check(t == 35 and why.move == "TACKLE", ("a move with 0 PP is not the threat (%s, %s)"):format(tostring(t), tostring(why.move)))
+
+local gengar = { species = "GENGAR", level = 40, stats = { }, moves = { { id = "DREAM_EATER", pp = 15 }, { id = "TACKLE", pp = 10 } } }
+t, why = P.threat(battle(graveler, gengar))
+check(t == 35 and why.move == "TACKLE", "Dream Eater is no threat to an awake Pokemon")
+graveler.status = "sleep"
+t, why = P.threat(battle(graveler, gengar))
+check(t == 100 and why.move == "DREAM_EATER", "Dream Eater counts against a sleeping one")
+graveler.status = nil
+
+local xatu = { species = "XATU", level = 42, stats = {}, moves = { { id = "TACKLE", pp = 10 } } }
+local st = battle(machoke, xatu)
+vols[xatu].lastMove = "TACKLE"
+P.noteHit(st, 110, { crit = true })
+t = P.threat(st)
+check(t == 35, "a critical hit seen is not remembered (" .. t .. ")")
+P.noteHit(st, 48, {})
+t, why = P.threat(st)
+check(t == 48 and why.move == "TACKLE (seen)", "a normal hit seen above the estimate raises it (" .. t .. ")")
+t = P.threat(battle(graveler, xatu))
+check(t == 35, "a hit seen on another Pokemon does not count for this one (" .. t .. ")")
+xatu.moves[1].pp = 0
+t = P.threat(battle(machoke, xatu))
+check(t == 0, "a hit seen from a move now at 0 PP does not count (" .. t .. ")")
+machoke.status = "poison"
+P.noteHit(battle(machoke, gengar), 50, { move = "TACKLE" })
+t, why = P.threat(battle(machoke, gengar))
+check(why.hit == 35 and why.dot == 15, "poison's tick is taken off a seen hit and counted once (" .. why.hit .. "+" .. why.dot .. ")")
+machoke.status = nil
+
+check(P.enemyCrit({ "Enemy XATU used PSYCHIC!", "A critical hit!", "It's super-effective!" }), "an enemy crit is read from the turn's text")
+check(P.enemyCrit({ "Wild DODRIO used TRI ATTACK!", "A critical hit!" }), "a wild Pokemon's crit counts too")
+check(not P.enemyCrit({ "Enemy XATU used PSYCHIC!", "FERALIGATR used SURF!", "A critical hit!" }), "your own crit is not the enemy's")
+
 print(failures == 0 and "bridge_play_test: all passed" or ("bridge_play_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)
