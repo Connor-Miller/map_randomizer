@@ -627,33 +627,93 @@ local function decide(what, opts, g)
     if opts.on_faint == "stop" then return nil end  -- the player chooses
     return opts.on_faint ~= "run"
   end
-  if what == "forget_a_move" then return type(opts.learn) == "number" end
-  if what == "stop_learning" then return type(opts.learn) ~= "number" end
-  if what == "choice_box" then
-    -- the field learn flow (evolution): "...make room for X?" / "Stop learning X?"
-    local d = A.dialogue(g)
-    local text = (d and d.page or ""):lower()
-    if text:find("stop learning") then return type(opts.learn) ~= "number" end
-    if text:find("make room") or text:find("forget") or text:find("delete") then
-      return type(opts.learn) == "number"
-    end
-    return nil
-  end
   return nil
+end
+
+-- The move a battle's full-moveset question is about: BattleState's
+-- pendingLearn = { index, move = { id, pp, maxPp }, moveName }.
+local function pendingMoveId(st)
+  local pl = st and st.pendingLearn
+  if not pl then return nil end
+  if type(pl.move) == "table" and pl.move.id then return pl.move.id end
+  if type(pl.move) == "string" then return pl.move end
+  return P.moveIdOf(pl.moveName or "")
+end
+
+-- The answer a learn spec (P.learnSpec) gives for the move `id` now asking
+-- for a slot: a slot 1-4, "no", or nil (stop and ask). A list is consumed
+-- in place, one entry per question.
+local function learnAnswer(spec, id)
+  if spec == "no" then return "no" end
+  if type(spec) ~= "table" then return nil end
+  if spec.byId then return id and spec.byId[id] or nil end
+  return table.remove(spec, 1)
+end
+
+-- The stop at a full-moveset question nothing answered: what is being
+-- learned, by whom (slot, name, the four moves) and how to answer.
+local function learnStop(spec, id, mon, slot, cmd)
+  local moves = {}
+  for _, mv in ipairs((mon and mon.moves) or {}) do moves[#moves + 1] = mv.id or mv end
+  local note
+  if type(spec) == "table" and spec.byId then
+    note = ("%s is not in the learn table: "):format(tostring(id))
+  elseif type(spec) == "table" then
+    note = "no learn answer left for this move: "
+  else
+    note = "a move wants a slot and the four are full (Gen 2 has no move relearner): "
+  end
+  note = note .. ("call %s again with learn {%s: <slot 1-4 to drop> or \"no\"} (it answers this open question)")
+    :format(cmd or "battle_continue", tostring(id or "MOVE"))
+  return { learning = id or json.null,
+    mon = mon and { slot = slot or json.null, name = mon.nickname or mon.name or mon.species, moves = moves } or json.null,
+    note = note }
 end
 
 -- Drive the battle until it needs a turn decision (back at the menu) or is
 -- over. Taps through lines and the stats box, answers the yes/no prompts per
--- opts (nickname: no; switch offer: no; next mon after a faint: yes; learn a
--- move: only with opts.learn = slot to replace), picks the first healthy mon
--- on a forced switch (or opts.next_mon), and never presses B during an
--- evolution. Returns stop reason, the battle text seen, and the last battle.
+-- opts (nickname: no; switch offer: no; next mon after a faint: yes), picks
+-- the first healthy mon on a forced switch (or opts.next_mon), and never
+-- presses B during an evolution. A level-up's new move with a free slot is
+-- learned by the battle itself; at a full moveset ("Delete an older move to
+-- make room for X?") opts.learn (P.learnSpec) answers, and with no answer
+-- for that move it stops with "choice" and the question left open, as
+-- level_to_cap does: Gen 2 has no move relearner, and the old default (no,
+-- stop learning) dropped moves like Cross Chop for good (johto 606).
+-- Returns stop reason, the battle text seen, the last battle, whether it is
+-- wild, and for "choice" the learn info (learnStop).
 function P.battleLoop(opts)
   opts = opts or {}
   local start = frame()
   local budget = opts.max_frames or 8000
   local log, last, lastLines = {}, nil, nil
   local battle, wild = nil, nil
+  -- the slot chosen for the move being learned (nil: declined)
+  local forgetSlot
+  -- the field learn flow (an evolution's new move after the battle):
+  -- "...make room for X?" / "Stop learning X?" in a text box with a choice,
+  -- answered like the battle's own. Returns yes, or nil and the learn stop
+  -- (nil, nil: not a learn question)
+  local function fieldLearn(g)
+    local d = A.dialogue(g)
+    local text = tostring(d and d.page or ""):gsub("%s+", " ")
+    local low = text:lower()
+    if low:find("stop learning") then return forgetSlot == nil end
+    if low:find("make room") or low:find("forget") or low:find("delete") then
+      local id = P.moveIdOf(text:match("[Mm]ake room for (.-)%?") or "")
+      local a = learnAnswer(opts.learn, id)
+      if a == nil then
+        local who, mon, slot = text:match("^(%S+)"), nil, nil
+        for i, m in ipairs((g.save and g.save.party) or {}) do
+          if who and (m.nickname or m.species) == who then mon, slot = m, i break end
+        end
+        return nil, learnStop(opts.learn, id, mon, slot, opts.cmd)
+      end
+      forgetSlot = tonumber(a)
+      return forgetSlot ~= nil
+    end
+    return nil
+  end
   -- A long line pages on with its last row carried to the top of the next
   -- page (BattleState:showPages / foldPages), so a new page whose first row
   -- is the previous page's last row continues that line instead of starting
@@ -694,8 +754,29 @@ function P.battleLoop(opts)
         return "move", log, battle, wild
       elseif w == "button" then
         tap("a", 2, 3)
+      elseif w == "yes_no" and (detail == "forget_a_move" or detail == "stop_learning") then
+        local pl = st.pendingLearn
+        local yes
+        if detail == "forget_a_move" then
+          local id = pendingMoveId(st)
+          local a = learnAnswer(opts.learn, id)
+          if a == nil then
+            local party = st.battle and st.battle.party or {}
+            return "choice", log, battle, wild,
+              learnStop(opts.learn, id, pl and party[pl.index], pl and pl.index, opts.cmd)
+          end
+          forgetSlot = tonumber(a)
+          yes = forgetSlot ~= nil
+        else
+          -- "Stop learning X?": yes when it was declined
+          yes = forgetSlot == nil
+        end
+        A.battleSetYesNo(st, yes)
+        tap("a", 2, 3)
       elseif w == "yes_no" then
-        local yes = decide(detail, opts, g)
+        local yes, learnInfo
+        if detail == "choice_box" then yes, learnInfo = fieldLearn(g) else yes = decide(detail, opts, g) end
+        if learnInfo then return "choice", log, battle, wild, learnInfo end
         if yes == nil then
           return detail == "use_next_mon" and "fainted" or "yes_no", log, battle, wild
         end
@@ -711,12 +792,18 @@ function P.battleLoop(opts)
         end
         tap("a", 2, 3)
       elseif w == "forget_slot" then
-        if type(opts.learn) == "number" then
-          A.battleSetForget(st, opts.learn)
+        -- (a follow-up call with the list already open answers from its
+        -- own learn)
+        if not forgetSlot then
+          forgetSlot = tonumber(learnAnswer(opts.learn, pendingMoveId(st)))
+        end
+        if forgetSlot then
+          A.battleSetForget(st, forgetSlot)
           tap("a", 2, 3)
         else
           tap("b", 2, 3)
         end
+        forgetSlot = nil
       elseif w == "party" and detail == "shift" then
         -- the shift list (YES to the switch offer): next_mon, else back out,
         -- which answers like NO
@@ -743,7 +830,8 @@ function P.battleLoop(opts)
         wait(2)
       elseif w == "dialogue" then
         if d and d.choice ~= json.null and not d.choice.pending then
-          local yes = decide("choice_box", opts, g)
+          local yes, learnInfo = fieldLearn(g)
+          if learnInfo then return "choice", log, battle, wild, learnInfo end
           if yes == nil then return "yes_no", log, battle, wild end
           A.top(g).index = yes and 1 or 2
         end
@@ -757,6 +845,13 @@ function P.battleLoop(opts)
           note("[new Pokedex entry]")
         end
         tap("a", 2, 8)
+      elseif w == "screen" and A.forgetList(g) then
+        -- the field forget list (an evolution's new move, after YES)
+        local fl = A.forgetList(g)
+        if not forgetSlot then forgetSlot = tonumber(learnAnswer(opts.learn, nil)) end
+        if forgetSlot and (fl.list or {})[forgetSlot] then fl:finish(forgetSlot) else fl:finish(nil) end
+        forgetSlot = nil
+        wait(6)
       elseif w == "pack" or w == "screen" then
         return w, log, battle, wild
       else
@@ -813,12 +908,11 @@ local function needBattle()
 end
 
 local function battleOpts(req)
-  local learn = req.learn
-  if learn ~= nil and learn ~= "no" and not tonumber(learn) then
-    reject("bad_request", "learn must be \"no\" or a move slot 1-4 to replace")
-  end
   return {
-    learn = tonumber(learn),
+    -- a full moveset's question (P.battleLoop): P.learnSpec, or the spec a
+    -- fight repeat made once for all its turns (learn_spec)
+    learn = req.learn_spec or P.learnSpec(req.learn),
+    cmd = req.cmd,
     nickname = req.nickname == true,
     shift = req.shift == true,
     -- after your Pokemon faints: "stop" (default: return stopped "fainted"
@@ -833,8 +927,7 @@ end
 -- Run the battle to its next decision point first (intro lines, the enemy's
 -- send-out...), so every action starts at a menu that really takes input.
 local function toMenu(opts)
-  local stop, log, battle, wild = P.battleLoop(opts)
-  return stop, log, battle, wild
+  return P.battleLoop(opts)
 end
 
 -- The damage your active Pokemon's move `def` at `power` should do to the
@@ -999,7 +1092,7 @@ local function act(req, doIt)
   local opts = battleOpts(req)
   -- a move list left open by a refused choice (0 PP, disabled): back out
   A.battleCancelMove(A.battleState(game()))
-  local stop, log, battle, wild = toMenu(opts)
+  local stop, log, battle, wild, info = toMenu(opts)
   -- standing at the trainer's "Will you change POKEMON?" (stopped
   -- switch_offer): an action other than switch means "no, carry on with
   -- this", so decline the offer and go on to the action menu
@@ -1010,14 +1103,14 @@ local function act(req, doIt)
     local opts2 = {}
     for k, v in pairs(opts) do opts2[k] = v end
     opts2.shift = false
-    local s2, l2, b2, w2 = toMenu(opts2)
+    local s2, l2, b2, w2, i2 = toMenu(opts2)
     for _, line in ipairs(l2) do log[#log + 1] = line end
-    stop, battle, wild = s2, b2 or battle, w2 or wild
+    stop, battle, wild, info = s2, b2 or battle, w2 or wild, i2
   end
   if stop == "move" then
     A.battleCancelMove(A.battleState(game()))
     wait(2)
-    stop, log, battle, wild = toMenu(opts)
+    stop, log, battle, wild, info = toMenu(opts)
   end
   if intro and #intro > 0 then
     local all = {}
@@ -1026,8 +1119,10 @@ local function act(req, doIt)
     log = all
   end
   if stop ~= "action" then
-    return battleResult(stop, log, battle, wild, { acted = false,
-      note = "the battle stopped before the action menu (" .. stop .. "); nothing was chosen" })
+    local extra = { acted = false,
+      note = "the battle stopped before the action menu (" .. stop .. "); nothing was chosen" }
+    for k, v in pairs(info or {}) do extra[k] = v end
+    return battleResult(stop, log, battle, wild, extra)
   end
   local st = A.battleState(game())
   -- remember the hit this turn deals (P.threat uses it next time, also
@@ -1066,25 +1161,27 @@ local function act(req, doIt)
     A.battleCancelMove(st2)
     chosen.refused = true
   end
-  local stop2, log2, battle2, wild2 = P.battleLoop(opts)
+  local stop2, log2, battle2, wild2, info2 = P.battleLoop(opts)
   for _, line in ipairs(log2) do log[#log + 1] = line end
   local st3 = A.battleState(game())
   local crit = P.enemyCrit(log2)
   if st3 and meRef and st3.battle and st3.battle.player == meRef and hpRef and (meRef.hp or 0) < hpRef then
     P.noteHit(st3, hpRef - (meRef.hp or 0), { crit = crit })
   end
-  return battleResult(stop2, log, battle2 or battle, wild2 or wild, { acted = true, chose = chosen,
-    crit_taken = crit or nil })
+  local extra = { acted = true, chose = chosen, crit_taken = crit or nil }
+  for k, v in pairs(info2 or {}) do extra[k] = v end
+  return battleResult(stop2, log, battle2 or battle, wild2 or wild, extra)
 end
 
 function C.battle_continue(req)
   local _, intro = needBattle()
+  req.cmd = req.cmd or "battle_continue"
   local opts = battleOpts(req)
-  local stop, log, battle, wild = P.battleLoop(opts)
+  local stop, log, battle, wild, info = P.battleLoop(opts)
   if intro and #intro > 0 then
     for i = #intro, 1, -1 do table.insert(log, 1, intro[i]) end
   end
-  return battleResult(stop, log, battle, wild)
+  return battleResult(stop, log, battle, wild, info)
 end
 
 local function fightOnce(req)
@@ -1244,7 +1341,10 @@ end
 -- the `until` guard trips (your active Pokemon under N HP / N%, or it got a
 -- status). Each turn is one line in `turns`.
 function C.fight(req)
+  req.cmd = req.cmd or "fight"
   if req["repeat"] ~= true then return fightOnce(req) end
+  -- one learn spec for every turn (a list is consumed across them)
+  req.learn_spec = req.learn_spec or P.learnSpec(req.learn)
   local guard = parseUntil(req["until"])
   local maxTurns = int(req.max_turns, 30, 1, 200, "max_turns")
   local turns, text = {}, {}
@@ -1462,10 +1562,12 @@ function C.switch(req)
       if not ok then reject("battle_refused", why) end
       wait(2)
       local opts = battleOpts(req)
-      local stop, log, battle, wild = P.battleLoop(opts)
+      local stop, log, battle, wild, info = P.battleLoop(opts)
       local after = (detail == "switch_offer" or detail == "shift") and { after_offer = true } or { after_faint = true }
       after.switch_to = slot
-      return battleResult(stop, log, battle, wild, { acted = true, chose = after })
+      local extra = { acted = true, chose = after }
+      for k, v in pairs(info or {}) do extra[k] = v end
+      return battleResult(stop, log, battle, wild, extra)
     end
   end
   return act(req, function(st)
@@ -2775,6 +2877,9 @@ function C.grind(req)
   local maxFrames = int(req.max_frames, 600000, 1000, 6000000, "max_frames")
   local healBelow = int(req.heal_below, 35, 0, 100, "heal_below") / 100
   local fleeBelow = int(req.flee_below, 25, 0, 100, "flee_below")
+  -- one learn spec for the whole grind (a list answers prompts in order
+  -- across battles); an unknown move key is refused before any walking
+  local learnSpec = P.learnSpec(req.learn)
   local allowHeal = req.heal ~= false
   local startLevel = lead() and lead().level
   local battles, heals = {}, 0
@@ -2832,8 +2937,8 @@ function C.grind(req)
       local st = A.battleState(game())
       local enemy = A.battle(game()).enemy
       local wild = st and st.battle and st.battle.wild
-      local r = C.fight({ ["repeat"] = true, ["until"] = "hp_below:" .. fleeBelow .. "%", learn = req.learn,
-        on_faint = "next" })
+      local r = C.fight({ ["repeat"] = true, ["until"] = "hp_below:" .. fleeBelow .. "%", learn_spec = learnSpec,
+        on_faint = "next", cmd = "grind" })
       local entry = { species = enemy and enemy.species, level = enemy and enemy.level, wild = wild == true,
         turns = #(r.turns or {}), outcome = r.outcome }
       local ranFrom = false
@@ -2854,6 +2959,11 @@ function C.grind(req)
       if entry.outcome == "lose" then return finish("lost") end
       if r.stopped == "time_budget" or r.stopped_by == "time_budget" then
         return finish("time_budget", { battle = A.battle(game()) })
+      end
+      if r.stopped == "choice" and r.learning then
+        -- a full moveset's question nothing in learn answers (P.battleLoop)
+        return finish("choice", { battle = A.battle(game()), stopped = r.stopped, learning = r.learning,
+          mon = r.mon, note = r.note })
       end
       if r.stopped ~= "action" and r.stopped ~= "ended" and not ranFrom then
         return finish("battle_needs_you", { battle = A.battle(game()), stopped = r.stopped, note = r.note or json.null })

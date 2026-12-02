@@ -126,6 +126,85 @@ state, chosen = "learn", nil
 why = P.playThroughLevelUps(P.learnSpec({ 3 }))
 check(why == "done" and chosen == 3, "a list slot answers the first prompt")
 
+-- ------------------------------------------------------------ battle learn prompts
+-- A fake BattleState learn flow (BattleState:askForget): ask-forget ->
+-- yes: choose-forget -> the slot; no: stop-learning -> yes: declined
+do
+  local bstate, said, forgot
+  -- (the engine's pendingLearn carries the move record, not its id)
+  local st = { pendingLearn = { index = 1, move = { id = "EARTHQUAKE", pp = 10, maxPp = 10 }, moveName = "EARTHQUAKE" },
+    battle = { party = G.save.party } }
+  local saved = {}
+  for _, k in ipairs({ "battleState", "battleWaiting", "battleSetYesNo", "battleSetForget", "dialogue", "top", "forgetList" }) do saved[k] = rawget(A, k) end
+  A.battleState = function() return st end
+  A.battleWaiting = function()
+    if bstate == "ask" then return "yes_no", "forget_a_move" end
+    if bstate == "stop" then return "yes_no", "stop_learning" end
+    if bstate == "choose" then return "forget_slot" end
+    return "action"
+  end
+  A.battleSetYesNo = function(_, yes) said = yes end
+  A.battleSetForget = function(_, slot) forgot = slot end
+  A.dialogue = function() return nil end
+  tapHook = function(btn)
+    if bstate == "ask" then bstate = said and "choose" or "stop"
+    elseif bstate == "stop" then bstate = said and "menu" or "ask"
+    elseif bstate == "choose" then bstate = "menu" end
+  end
+  local function run(learn)
+    bstate, said, forgot = "ask", nil, nil
+    return P.battleLoop({ learn = P.learnSpec(learn), cmd = "fight" })
+  end
+  local stop, _, _, _, info = run(nil)
+  check(stop == "choice" and bstate == "ask", "fight's default: stops at the full-moveset question, left open")
+  check(info and info.learning == "EARTHQUAKE" and info.mon.slot == 1 and info.mon.moves[1] == "TACKLE"
+    and tostring(info.note):find("fight again", 1, true), "the stop names the move, the Pokemon's four moves and how to answer")
+  stop = run({ EARTHQUAKE = 1 })
+  check(stop == "action" and forgot == 1, "learn {EARTHQUAKE: 1} drops slot 1 for it")
+  stop = run("no")
+  check(stop == "action" and forgot == nil and bstate == "menu", "learn \"no\" declines on purpose")
+  stop, _, _, _, info = run({ PSYCHIC = 2 })
+  check(stop == "choice" and tostring(info.note):find("not in the learn table", 1, true), "a move the table doesn't name stops")
+  stop = run(3)
+  check(stop == "action" and forgot == 3, "a slot answers the first prompt")
+  check(rejects(function() P.learnSpec({ EARTHQUAK = 1 }) end, "bad_request"), "an unknown table key is refused")
+
+  -- the field learn flow after the battle (an evolution's new move): a text
+  -- box with a choice, then the forget list
+  G.data.moves.SLASH = { name = "SLASH", power = 70, type = "NORMAL" }
+  local box = { index = 0 }
+  local fl
+  A.top = function() return box end
+  A.forgetList = function() return fl end
+  A.battleWaiting = function()
+    if bstate == "ask" then return "dialogue" end
+    if bstate == "list" then return "screen", "src.ui.gen2.MoveForget" end
+    return "action"
+  end
+  A.dialogue = function()
+    if bstate == "ask" then return { page = "GRAVELER is trying to learn SLASH. Delete an older move to make room for SLASH?", choice = {} } end
+    return nil
+  end
+  tapHook = function()
+    if bstate == "ask" then
+      bstate = box.index == 1 and "list" or "menu"
+      if bstate == "list" then fl = { list = { 1, 2, 3, 4 }, finish = function(_, slot) forgot = slot; fl = nil; bstate = "menu" end } end
+    end
+  end
+  bstate, forgot = "ask", nil
+  stop, _, _, _, info = P.battleLoop({ learn = P.learnSpec(nil), cmd = "battle_continue" })
+  check(stop == "choice" and info.learning == "SLASH" and info.mon.slot == 1, "an evolution's new move stops at its question too")
+  bstate, forgot = "ask", nil
+  stop = P.battleLoop({ learn = P.learnSpec({ SLASH = 2 }) })
+  check(stop == "action" and forgot == 2, "and learn {SLASH: 2} answers it through the forget list")
+  A.top, A.forgetList = nil, nil
+  for k in pairs(saved) do A[k] = saved[k] end
+  for _, k in ipairs({ "battleState", "battleWaiting", "battleSetYesNo", "battleSetForget", "dialogue" }) do
+    if saved[k] == nil then A[k] = nil end
+  end
+  tapHook = nil
+end
+
 -- ------------------------------------------------------------ lethal risk
 -- Damage.calc stubbed: a move does its base power (no crit, top roll)
 package.loaded["src.battle.gen2.Damage"] = {

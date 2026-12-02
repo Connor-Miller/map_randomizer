@@ -335,8 +335,12 @@ export function createServer(session = new Session()): McpServer {
   const battleArgs = {
     // an enum, not a literal: a literal becomes a JSON Schema `const`, which
     // some MCP clients refuse to validate against
-    learn: z.union([z.enum(["no", "1", "2", "3", "4"]), z.number().int().min(1).max(4)]).optional()
-      .describe("If a Pokemon wants to learn a 5th move: \"no\" (default) keeps the four, or the slot (1-4) to replace."),
+    learn: learnField.optional()
+      .describe("A level-up's new move when the four slots are full (a free slot is filled by the game). Omitted " +
+        "(default): stop at \"delete an older move to make room?\" with stopped choice, learning, mon {slot, name, moves} " +
+        "and a note, the question left open; call fight or battle_continue again with learn {MOVE: slot 1-4 or \"no\"} " +
+        "to answer it (keys are move ids or printed names; an unknown key is refused; a move it doesn't name stops). " +
+        "\"no\" declines every new move on purpose; a slot 1-4 answers the first prompt; a list answers in order."),
     shift: z.boolean().optional().describe("The trainer's \"Will you change POKéMON?\" as they send out the next Pokemon: false (default) answers no; true stops with stopped switch_offer (or sends next_mon) so you can pick. At a switch_offer, switch(slot) accepts it and any other action (fight, use_item) declines it and goes ahead."),
     on_faint: z.enum(["stop", "next", "run"]).optional()
       .describe("Your Pokemon fainted: stop (default) returns stopped fainted at the switch prompt (answer with switch(slot)); next sends the first healthy one (or next_mon); run tries to flee a wild battle."),
@@ -345,7 +349,8 @@ export function createServer(session = new Session()): McpServer {
   const battleNote =
     " It first plays the battle forward to the action menu (intro lines, send-outs), so the choice always lands on a " +
     "menu that takes input. Returns text (every battle line in order), battle (both sides with HP, waiting_for), party, " +
-    "stopped (action = your next turn; ended = the battle is over, see outcome win/lose/run/caught/fled; switch_offer = " +
+    "stopped (action = your next turn; ended = the battle is over, see outcome win/lose/run/caught/fled; choice = a " +
+    "level-up's new move wants a slot and learn doesn't answer it (learning, mon, note); switch_offer = " +
     "with shift=true the trainer's \"Will you change POKéMON?\" is up: switch(slot) answers it; fainted = your " +
     "Pokemon fainted and the game asks for the next one: switch(slot); move_unavailable = the named move is not on the " +
     "Pokemon that is out now, see note; no_effective_move = with no move named, nothing with PP can damage this enemy " +

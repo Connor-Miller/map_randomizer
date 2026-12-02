@@ -235,6 +235,11 @@ test("MCP battle tools pass the move and the learn policy through", async () => 
   assert.equal(last.learn, 2);
   const text = (res.content as Array<{ text: string }>)[0]!.text;
   assert.equal(JSON.parse(text).stopped, "action");
+  // a level-up's full-moveset question: the same learn table as level_to_cap
+  await client.callTool({ name: "fight", arguments: { learn: { CROSS_CHOP: 1, "VITAL THROW": "no" } } });
+  assert.deepEqual(seen.at(-1)!.learn, { CROSS_CHOP: 1, "VITAL THROW": "no" });
+  await client.callTool({ name: "battle_continue", arguments: { learn: [2, "no"] } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.learn], ["battle_continue", [2, "no"]]);
   await client.callTool({ name: "run", arguments: { attempts: 3 } });
   assert.equal(seen.at(-1)!.attempts, 3);
   await client.callTool({ name: "use_item", arguments: { item: "POTION", target: 2 } });
