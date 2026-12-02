@@ -2093,6 +2093,13 @@ function C.heal(req)
     -- first: does healing strand you? (no heal point you can come back to
     -- this map from) Stop and say so, unless anyway = true
     local okp, plan0 = pcall(P.route().plan, { nearest = req.centers_only and "POKECENTER" or "HEAL" }, { brief = true })
+    if okp and plan0 and plan0.reason == "in_league" then
+      -- a member's room: the door behind is sealed and leaving ends the
+      -- league run, so no trip and no RETURN WING hint (route.lua)
+      local r = P.brief()
+      r.healed, r.ok, r.reason, r.note = false, false, "in_league", plan0.note
+      return r
+    end
     if okp and plan0 and plan0.no_return and req.anyway ~= true then
       local r = P.brief()
       r.healed, r.ok, r.reason = false, false, "no_return"

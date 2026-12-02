@@ -232,10 +232,13 @@ local function heapPop(h)
   return top
 end
 
-local KIND_COST = { walk = 0.05, connection = 1, door = 1, warp = 1, elevator = 2, script = 3 }
+local KIND_COST = { walk = 0.05, connection = 1, door = 1, warp = 1, elevator = 2, script = 3, whiteout = 10 }
 
 -- Cheapest path over the adjacency from any start node to any goal node.
 -- usable(edge) decides which edges count. Returns the list of edges, or nil.
+-- opts.costOf(edge): extra cost on top of the kind's (an unmet requirement
+-- in the relaxed search); opts.extraEdges[node]: edges the adjacency lacks
+-- (the whiteout from where you stand to the respawn).
 local function search(world, adj, start, goals, usable, opts)
   local dist, prev, h = {}, {}, {}
   for _, s in ipairs(start) do
@@ -243,6 +246,16 @@ local function search(world, adj, start, goals, usable, opts)
     heapPush(h, { 0, s })
   end
   local wildCost = opts and opts.avoid_wild and 2 or 0
+  local costOf = opts and opts.costOf
+  local extra = opts and opts.extraEdges
+  local function edgesOf(n)
+    local more = extra and extra[n]
+    if not more then return adj[n] or {} end
+    local all = {}
+    for _, e in ipairs(adj[n] or {}) do all[#all + 1] = e end
+    for _, e in ipairs(more) do all[#all + 1] = e end
+    return all
+  end
   while #h > 0 do
     local item = heapPop(h)
     local d, n = item[1], item[2]
@@ -255,9 +268,10 @@ local function search(world, adj, start, goals, usable, opts)
         end
         return path, n
       end
-      for _, e in ipairs(adj[n] or {}) do
+      for _, e in ipairs(edgesOf(n)) do
         if usable(e) then
           local nd = d + (KIND_COST[e.kind] or 1) + ((world.wildNodes[e.to] and e.kind ~= "walk") and wildCost or 0)
+            + (costOf and costOf(e) or 0)
           if nd < (dist[e.to] or math.huge) then
             dist[e.to] = nd
             prev[e.to] = { from = n, edge = { from = n, to = e.to, req = e.req, kind = e.kind, note = e.note,
@@ -430,6 +444,12 @@ local function buildSteps(world, layout, path, has, startX, startY, pending)
           local dw = w and world.maps[w.destMap] and world.maps[w.destMap].warps[w.destWarp]
           step.arrival = dw and { x = dw.x, y = dw.y } or json.null
         end
+      elseif e.kind == "whiteout" then
+        -- not a walk: black out (black_out) or use the RETURN WING; you land
+        -- at the next respawn (relaxed plans out of a pocket only)
+        step.exit = json.null
+        step.note = e.note or json.null
+        step.arrival = e.land or json.null
       else
         step.note = e.note or json.null
         -- a script hop starts at its own cell (the person to talk to: the
@@ -780,6 +800,21 @@ local function goalNodes(world, target)
   return goals, label, keyArea
 end
 
+-- Inside the Elite Four (a member's room, not the Indigo Center): each
+-- room's entrance is sealed behind you once you walk in (WillsRoom.asm and
+-- the others changeblock the door shut on entry), which the logic graph
+-- does not model, and the Indigo Center's scene clears every
+-- EVENT_BEAT_ELITE_4_* flag. So no walk leads out, and the RETURN WING or a
+-- whiteout ends the league run. Plans for anything outside the chain say
+-- so instead of routing through the sealed door.
+local LEAGUE_CENTER = "INDIGO_PLATEAU_POKECENTER_1F"
+local function inLeagueRoom(m) return P.inLeague ~= nil and P.inLeague(m) and m ~= LEAGUE_CENTER end
+R.inLeagueRoom = inLeagueRoom
+R.LEAGUE_NOTE = "you are inside the Elite Four: each room's door locks behind you, so no walk leads out, and the only "
+  .. "way on is the next room (league_next). Leaving by the RETURN WING or a whiteout ends this league run (the Indigo "
+  .. "Center clears the beaten members). Heal with items between rooms (use_item; level_to_cap's candy gives a "
+  .. "fainted Pokemon its level-up HP back when the cap has risen)"
+
 function R.plan(target, opts)
   opts = opts or {}
   local world, layout, source, scope = context()
@@ -787,6 +822,10 @@ function R.plan(target, opts)
   local Req = logicReq("logic.req")
   local g = P.game()
   local map, px, py = A.mapId(g), A.pos(g)
+  if inLeagueRoom(map) and not (target.key_area == "ELITE_FOUR" or (target.map and P.inLeague(target.map))) then
+    return { ok = false, reason = "in_league", scope = scope, layout = source, from = { map = map, x = px, y = py },
+      target = target.map or target.key_area or target.nearest or json.null, note = R.LEAGUE_NOTE }
+  end
   local start = startNodes(world, map, px, py)
   if #start == 0 then reject("no_region", ("(%d,%d) on %s is in no region of the logic graph"):format(px, py, map)) end
   local goals, label, keyArea = goalNodes(world, target)
@@ -865,19 +904,46 @@ function R.plan(target, opts)
       req_held = Req.eval(keyArea.req, has), grants = keyArea.grants }
   end
   if not path then
-    -- what is in the way: the same search with every requirement waived
-    local relaxed = search(world, adj, start, goals, function(e) return allowed(e) end, opts)
     out.ok = false
-    out.reason = relaxed and "requirements" or "unreachable"
-    -- cut off in a pocket: is the goal there after a whiteout?
+    -- cut off in a pocket? The next whiteout's landing, and whether you can
+    -- walk there from here with what you hold
     local rnodes, nr = respawnNodes(world)
+    local okEdge = function(e) return allowed(e) and Req.eval(e.req, has) end
+    local respawnHere = false
     if #rnodes > 0 then
-      local okEdge = function(e) return allowed(e) and Req.eval(e.req, has) end
-      local fromRespawn = search(world, adj, rnodes, goals, okEdge, opts)
       local here = forwardReach(adj, start, okEdge)
-      local respawnHere = false
       for _, n in ipairs(rnodes) do if here[n] then respawnHere = true end end
-      if fromRespawn and not respawnHere then
+    end
+    -- what is in the way: the same search with every requirement waived,
+    -- but each unmet one costs as much as a long detour, so the plan shown
+    -- needs the fewest things you lack; and from a pocket a whiteout (to the
+    -- respawn) is one more way out. Waiving everything at the same cost
+    -- named the nearest gates (CUT, SURF from Goldenrod Gym) instead of the
+    -- one the way on really needs (CLEARED_SLOWPOKE_WELL after a blackout),
+    -- and from Kurt's House, where no edge at all leads on, nothing.
+    local extraEdges
+    if #rnodes > 0 and not respawnHere then
+      local land = nr and nr.x and { x = nr.x, y = nr.y } or nil
+      extraEdges = {}
+      for _, sn in ipairs(start) do
+        local list = {}
+        for _, rn in ipairs(rnodes) do
+          list[#list + 1] = { to = rn, kind = "whiteout", land = land,
+            note = ("black out or use the RETURN WING: you land at %s"):format(tostring(nr and nr.map)) }
+        end
+        extraEdges[sn] = list
+      end
+    end
+    local relaxedOpts = { avoid_wild = opts.avoid_wild, extraEdges = extraEdges,
+      costOf = function(e) return (e.req ~= nil and not Req.eval(e.req, has)) and 50 or 0 end }
+    local relaxed = search(world, adj, start, goals, function(e) return allowed(e) end, relaxedOpts)
+    local viaWhiteout = relaxed ~= nil and relaxed[1] ~= nil and relaxed[1].kind == "whiteout"
+    out.reason = relaxed and "requirements" or "unreachable"
+    -- the goal after a whiteout: straight away (fromRespawn), or once the
+    -- missing names are held (viaWhiteout)
+    if #rnodes > 0 and not respawnHere then
+      local fromRespawn = search(world, adj, rnodes, goals, okEdge, opts)
+      if fromRespawn or viaWhiteout then
         -- only when black_out can really lose a battle from here
         local how = P.blackoutFeasible and P.blackoutFeasible() or nil
         -- or wild Pokemon elsewhere in the pocket (black_out works on the map
@@ -899,6 +965,20 @@ function R.plan(target, opts)
         end
         out.respawn = nr
         if wildMap then out.blackout_map, out.blackout_hops = wildMap, wildHops end
+        local after
+        if fromRespawn then
+          after = ("the route is %d hops"):format(#fromRespawn)
+        else
+          local names, seenN = {}, {}
+          for _, e in ipairs(relaxed) do
+            if e.req ~= nil and not Req.eval(e.req, has) then
+              for _, name in ipairs(Req.names(e.req)) do
+                if not has[name] and not seenN[name] then seenN[name] = true; names[#names + 1] = name end
+              end
+            end
+          end
+          after = ("the way on still needs %s (see missing and steps)"):format(table.concat(names, ", "))
+        end
         -- the mod's RETURN WING goes to the same safe Center with no battle
         -- and no money lost: suggest it first when it is in the bag
         local ex = A.exportsOf(P.game())
@@ -906,13 +986,13 @@ function R.plan(target, opts)
         if wing and A.inventoryCount(P.game(), wing) > 0 and nr and nr.source == "last safe Center" then
           out.hint = "return_home"
           out.note = ("no way from here with what you hold; the %s takes you to %s (no battle, no money lost), "
-            .. "from where the route is %d hops: return_home (or use_item %s)"):format(wing, tostring(nr.map), #fromRespawn, wing)
+            .. "from where %s: return_home (or use_item %s)"):format(wing, tostring(nr.map), after, wing)
           out.blackout_alternative = how and "blackout_only" or "stuck"
         elseif how then
           out.hint = "blackout_only"
-          out.note = ("no way from here with what you hold, but after a whiteout (respawn: %s) the route is %d hops. "
+          out.note = ("no way from here with what you hold, but after a whiteout (respawn: %s) %s. "
             .. "Black out (black_out does it, losing to a %s Pokemon%s), or get what is missing"):format(tostring(nr.map),
-            #fromRespawn, how == "wild" and "wild" or "trainer's",
+            after, how == "wild" and "wild" or "trainer's",
             wildMap and (" on " .. wildMap .. ": go there first, black_out works on the map you stand on") or "")
         else
           out.hint = "stuck"
@@ -933,11 +1013,31 @@ function R.plan(target, opts)
         end
       end
       out.missing = missing
+      if viaWhiteout then out.via_whiteout = true end
       local help = fieldMoveHelp(world, missing)
       if next(help) then out.help = help end
       out.steps = opts.brief and R.briefSteps(steps) or steps
       out.final_needs = tail
     end
+    if #unmapped > 0 then out.unmapped_flags = unmapped end
+    return out
+  end
+  -- a key area you can walk to whose own requirement is not held (JASMINE
+  -- before JASMINE_RETURNED): the walk is there, the battle or gift is not.
+  -- Say what is missing instead of ok (travel_to stops, no_route)
+  if keyArea and keyArea.req ~= nil and not Req.eval(keyArea.req, has) then
+    local missing = {}
+    for _, name in ipairs(Req.names(keyArea.req)) do if not has[name] then missing[#missing + 1] = name end end
+    local steps0, tail0 = buildSteps(world, layout, path, has, px, py, pending)
+    out.ok = false
+    out.reason = "key_area_requirements"
+    out.missing = missing
+    out.note = ("you can walk to %s (%d hops), but %s needs %s first; with assume you can plan past it"):format(
+      tostring(keyArea.map), #steps0, tostring(keyArea.id), Req.show(keyArea.req))
+    local help = fieldMoveHelp(world, missing)
+    if next(help) then out.help = help end
+    out.steps = opts.brief and R.briefSteps(steps0) or steps0
+    out.final_needs = tail0
     if #unmapped > 0 then out.unmapped_flags = unmapped end
     return out
   end
@@ -1343,7 +1443,8 @@ function R.travel(target, opts)
       if not seenWarn[w] then seenWarn[w] = true; warns[#warns + 1] = w end
     end
     if not plan.ok then
-      return stop("no_route", { missing = plan.missing or json.null, plan_reason = plan.reason })
+      return stop("no_route", { missing = plan.missing or json.null, plan_reason = plan.reason,
+        hint = plan.hint, note = plan.note, via_whiteout = plan.via_whiteout })
     end
     -- a puzzle still to do further along (the Blackthorn boulders, needed
     -- on 1F after the 2F holes): stop on its map, or before a one-way hop,
