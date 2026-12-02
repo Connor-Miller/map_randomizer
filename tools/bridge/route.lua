@@ -910,6 +910,28 @@ local function forcedOn(world, mapId)
   return out
 end
 
+-- The Rocket Hideout B1F security cameras (TeamRocketBaseB1F.asm): five
+-- coord_event pairs that call Rocket grunts down on you until the secret
+-- switch, a BGEVENT_READ at (19,11) read from (19,12), sets
+-- EVENT_TURNED_OFF_SECURITY_CAMERAS and every EVENT_SECURITY_CAMERA_n. They
+-- stand nowhere the logic models, and johto 505 and 606 fired three to five
+-- of them before reading the switch by hand. Once the base is cleared
+-- (EVENT_TEAM_ROCKET_BASE_POPULATION) they do nothing. The first pair,
+-- (24,2)/(24,3), fills the corridor from the Mahogany Mart stairs, so a first
+-- visit meets it whatever the way; the switch turns the other four off.
+local CAMERA_SWITCH = { id = "ROCKET_B1F_CAMERAS", map = "TEAM_ROCKET_BASE_B1F", x = 19, y = 11,
+  off = "EVENT_TURNED_OFF_SECURITY_CAMERAS", cleared = "EVENT_TEAM_ROCKET_BASE_POPULATION",
+  label = "the security camera switch (TEAM_ROCKET_BASE_B1F)",
+  how = "stand at (19,12), face up and press A (talk_to 19,11): \"A secret switch! Better press it.\" turns the "
+    .. "cameras off (EVENT_TURNED_OFF_SECURITY_CAMERAS); until then each camera cell calls Rocket grunts down" }
+R.CAMERA_SWITCH = CAMERA_SWITCH
+
+-- Are the B1F cameras still on (on that map, base not cleared, switch not read)?
+function R.camerasOn()
+  local g = P.game()
+  return A.mapId(g) == CAMERA_SWITCH.map and not A.flag(g, CAMERA_SWITCH.off) and not A.flag(g, CAMERA_SWITCH.cleared)
+end
+
 -- What a key area's own requirement lacks: the names it mentions that are
 -- not held (RADIO_CARD during the takeover, (not TAKEOVER | CLEARED_RADIO_TOWER):
 -- CLEARED_RADIO_TOWER). A gate that only closes (MART_MAHOGANY's
@@ -1403,6 +1425,15 @@ function R.plan(target, opts)
     warns[#warns + 1] = ("Strength boulders on %s: they go back every time the map loads, so travel_to stops there "
       .. "(manual_step: solve_puzzle) on each visit; avoid: [map] plans round them"):format(table.concat(boulderMaps, ", "))
   end
+  -- the Rocket Hideout B1F cameras, still on, on the way (R.CAMERA_SWITCH)
+  if not A.flag(g, CAMERA_SWITCH.off) and not A.flag(g, CAMERA_SWITCH.cleared) then
+    local via = map == CAMERA_SWITCH.map
+    for _, st in ipairs(steps) do if st.from_map == CAMERA_SWITCH.map then via = true end end
+    if via then
+      warns[#warns + 1] = ("security cameras on %s call Rocket grunts down until the secret switch is read; "
+        .. "travel_to reads it first (%s)"):format(CAMERA_SWITCH.map, CAMERA_SWITCH.how)
+    end
+  end
   local flights = {}
   for _, st in ipairs(steps) do if st.kind == "fly" then flights[#flights + 1] = st.note end end
   if #flights > 0 then
@@ -1630,6 +1661,23 @@ function R.travel(target, opts)
     if A.flag(P.game(), d.opened) then return true end
     return false, { id = map .. ":door", label = d.label, map = map, how = d.how }
   end
+  -- the B1F security cameras still on: read the secret switch before
+  -- walking on (once per call; a camera that fires on the way is a battle
+  -- like any other, and the next travel_to tries again). Returns true when
+  -- the cameras are off now; false, manual when the switch could not be read
+  local cameraTried = false
+  local function cameraSwitch()
+    if cameraTried or not R.camerasOn() then return false end
+    cameraTried = true
+    local c = CAMERA_SWITCH
+    local t = P.talkTo(c.x, c.y, { dirs = { up = true }, on_encounter = walkOpts.on_encounter,
+      hp_guard = walkOpts.hp_guard, max_presses = 10 })
+    talks[#talks + 1] = { id = c.id, label = c.label, pages = t.pages or {}, reason = t.reason }
+    P.settle(120, 8)
+    if A.flag(P.game(), c.off) then return true end
+    if A.busy(P.game()) then return false end  -- a camera fired: the loop reads it out
+    return false, { id = c.id, label = c.label, map = c.map, how = c.how }
+  end
   -- A coord_event scene that took over (Route 32's "Wait up!"): read it out
   -- when it asks nothing, and carry on. Returns true to continue.
   local function scene()
@@ -1692,6 +1740,11 @@ function R.travel(target, opts)
         if A.mapId(P.game()) == here then return stop(r.reason or "hop_failed", { walk = r }) end
         goto continue
       end
+    end
+    if not opts.ignore_puzzles then
+      local off, cam = cameraSwitch()
+      if off or A.busy(P.game()) then goto continue end
+      if cam then return stop("manual_step", { manual = cam, note = "the cameras are still on: " .. cam.how }) end
     end
     local plan = R.plan(target, opts)
     for _, w in ipairs(plan.warn or {}) do

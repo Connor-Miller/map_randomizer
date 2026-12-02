@@ -592,7 +592,9 @@ export function createServer(session = new Session()): McpServer {
       "Burned Tower B1F) is talked to (talked); a text on the way like \"REPEL's effect wore off.\" is read (walk messages); " +
       "a hidden item as the goal (MACHINE_PART) is picked up by facing it (hidden_item); a fly step flies (the FLY field move and " +
       "its town map); the Rocket Hideout's password doors are read open when the passwords are known (else manual_step with " +
-      "how); key_area ILEX_CUT stops with manual_step until the Farfetch'd is herded (solve_puzzle does it). " +
+      "how); on Rocket Hideout B1F with the security cameras on it reads the secret switch at (19,11) first (talked; a camera " +
+      "that fires on the way stops the call like any battle, and the next travel_to goes for the switch again); " +
+      "key_area ILEX_CUT stops with manual_step until the Farfetch'd is herded (solve_puzzle does it). " +
       "warn lists one-way drops that put the nearest heal much further away or out of reach; scenes lists the scenes read out on the way.",
     inputSchema: {
       ...routeTarget,
