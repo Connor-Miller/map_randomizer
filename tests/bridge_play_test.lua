@@ -33,7 +33,7 @@ local function rejects(f, code, pattern)
   return not ok and type(e) == "table" and e.code == code and (not pattern or tostring(e.message):find(pattern, 1, true) ~= nil)
 end
 
-G.data = { moves = {
+G.data = { moves = { count = 251, [1] = 7,  -- the real table has non-move entries too
   PSYCHIC_M = { name = "PSYCHIC", power = 90, type = "PSYCHIC_TYPE" },
   EARTHQUAKE = { name = "EARTHQUAKE", power = 100, type = "GROUND" },
   ACID_ARMOR = { name = "ACID ARMOR", power = 0, type = "POISON" },

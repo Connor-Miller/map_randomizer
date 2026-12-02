@@ -1445,7 +1445,10 @@ function P.moveIdOf(name)
   if key == "" then return nil end
   local moves = game().data and game().data.moves or {}
   for id, def in pairs(moves) do
-    if moveKey(id) == key or moveKey(def.name) == key then return id end
+    -- (the table also holds non-move entries: only id -> def rows count)
+    if type(id) == "string" and type(def) == "table" and (moveKey(id) == key or moveKey(def.name) == key) then
+      return id
+    end
   end
   return nil
 end
