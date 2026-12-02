@@ -277,7 +277,8 @@ export function createServer(session = new Session()): McpServer {
       "Walk next to the person or object at (x, y) (or to the far side of a counter in front of it, like a nurse or clerk), " +
       "face it, press A, and read the whole conversation. answers answers YES/NO boxes and script menus in order (\"yes\", " +
       "\"no\", a row number, or a menu label); without one it stops at the first choice (reason choice; menu lists a script " +
-      "menu's rows). Returns pages (all the text), reason (done, choice, battle, screen) and talked_to.",
+      "menu's rows). With SURF usable it surfs to a cell beside the target when that is the way (the Lake of Rage Gyarados). " +
+      "Returns pages (all the text), reason (done, choice, battle, screen) and talked_to.",
     inputSchema: {
       x: z.number().int().min(0), y: z.number().int().min(0),
       answers: z.array(z.union([z.string(), z.number().int().min(1)])).optional(),
@@ -416,6 +417,8 @@ export function createServer(session = new Session()): McpServer {
       "up first). Stops with reason trainer or battle when one interrupts (deal with it, call again); when stuck, unsolved " +
       "lists the boulders left and whether you can get next to them from here. " +
       "In the Goldenrod Underground switch room, flip the switches (3, 2, 1 from all off) until the warehouse doors are open. " +
+      "In Ilex Forest (no x, y): herd the Farfetch'd home, talking to it from the side each of its spots needs (wild " +
+      "battles on the way are run from unless on_encounter stop), then take HM01 from the charcoal master (herded, got_hm01). " +
       "Elsewhere: solve the Unown slider puzzle through its own inputs (cursor moves and A presses, the real UI). " +
       "From the warehouse side (the Route 38 door at 22,11) the switches are behind the shutters, so it flips the " +
       "emergency switch at (20,11) once instead (never twice: a second flip closes every shutter). flips lists only " +
@@ -576,7 +579,8 @@ export function createServer(session = new Session()): McpServer {
       "back: a story step is missing), time_budget. It leaves a pocket room (a Pokemon Center 2F) by its stairs first. A person the logic says leaves when talked to (Eusine on " +
       "Burned Tower B1F) is talked to (talked); a text on the way like \"REPEL's effect wore off.\" is read (walk messages); " +
       "a hidden item as the goal (MACHINE_PART) is picked up by facing it (hidden_item); a fly step flies (the FLY field move and " +
-      "its town map). " +
+      "its town map); the Rocket Hideout's password doors are read open when the passwords are known (else manual_step with " +
+      "how); key_area ILEX_CUT stops with manual_step until the Farfetch'd is herded (solve_puzzle does it). " +
       "warn lists one-way drops that put the nearest heal much further away or out of reach; scenes lists the scenes read out on the way.",
     inputSchema: {
       ...routeTarget,

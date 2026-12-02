@@ -1975,21 +1975,34 @@ function P.talkTo(x, y, opts)
   local startMap = A.mapId(g)
   local candidates = {}
   for _, dir in ipairs(A.DIRS) do
-    local d = A.DELTA[dir]
-    local ax, ay = x - d[1], y - d[2]
-    candidates[#candidates + 1] = { x = ax, y = ay, dir = dir }
-    if A.isCounter(map, ax, ay) then
-      candidates[#candidates + 1] = { x = x - 2 * d[1], y = y - 2 * d[2], dir = dir, counter = true }
+    -- opts.dirs: only these facings (a script that reads VAR_FACING, like
+    -- Ilex Forest's Farfetch'd)
+    if not opts.dirs or opts.dirs[dir] then
+      local d = A.DELTA[dir]
+      local ax, ay = x - d[1], y - d[2]
+      candidates[#candidates + 1] = { x = ax, y = ay, dir = dir }
+      if A.isCounter(map, ax, ay) then
+        candidates[#candidates + 1] = { x = x - 2 * d[1], y = y - 2 * d[2], dir = dir, counter = true }
+      end
     end
   end
   local best
   local noHop = not opts.allow_one_way
   local oneWayOnly = false
+  -- the walk's own field moves: with SURF usable, a cell on the water next
+  -- to the target counts and the path may surf (Lake of Rage's Gyarados at
+  -- (18,22) gave no_path while walk_to surfed there, johto 202)
+  local fm = A.fieldMoveOpts(g)
+  local function reachOpts(hop)
+    return { noHop = hop, surf = fm.surf, waterfall = fm.waterfall, cut = fm.cut, whirlpool = fm.whirlpool }
+  end
   for _, c in ipairs(candidates) do
     local here = c.x == px and c.y == py
-    if here or A.standable(g, c.x, c.y) then
-      local path = here and {} or A.planPath(g, c.x, c.y, { noHop = noHop })
-      if not path and noHop and A.planPath(g, c.x, c.y) then oneWayOnly = true end
+    local onWater = (fm.surf or A.surfing(g)) and map:inBounds(c.x, c.y) and A.isWater(map, c.x, c.y)
+      and not A.npcAt(g, c.x, c.y)
+    if here or A.standable(g, c.x, c.y) or onWater then
+      local path = here and {} or A.planPath(g, c.x, c.y, reachOpts(noHop))
+      if not path and noHop and A.planPath(g, c.x, c.y, reachOpts(false)) then oneWayOnly = true end
       if path and (not best or #path < best.len) then
         best = { x = c.x, y = c.y, dir = c.dir, len = #path, counter = c.counter }
       end
@@ -3777,6 +3790,81 @@ function C.solve_puzzle(req)
   return baseSolve2(req)
 end
 
+
+-- ------------------------------------------------------------------ Ilex Forest
+
+-- The Farfetch'd herding (IlexForest.asm). Its spot is wFarfetchdPosition
+-- 1-10 (the bird's cell says which: IlexForestFarfetchdCallback's
+-- moveobject rows), and each talk moves it by the way the PLAYER faces
+-- (.CryAndCheckFacing reads VAR_FACING after faceplayer). Facings that move
+-- it one spot nearer home (10, which sets EVENT_HERDED_FARFETCHD):
+-- 1 any -> 2; 2 down -> 8; 3 left -> 2; 4 up -> 3; 5 left -> 7; 6 not
+-- right -> 7; 7 up or right -> 8; 8 down -> 9; 9 up or left -> 10.
+local FARFETCHD = {
+  ["14,31"] = { pos = 1 }, ["15,25"] = { pos = 2, dirs = { down = true } },
+  ["20,24"] = { pos = 3, dirs = { left = true } }, ["29,22"] = { pos = 4, dirs = { up = true } },
+  ["28,31"] = { pos = 5, dirs = { left = true } }, ["24,35"] = { pos = 6, dirs = { up = true, down = true, left = true } },
+  ["22,31"] = { pos = 7, dirs = { up = true, right = true } }, ["15,29"] = { pos = 8, dirs = { down = true } },
+  ["10,35"] = { pos = 9, dirs = { up = true, left = true } },
+}
+function P.herdFarfetchd(onEncounter)
+  P.needReady()
+  local talks = {}
+  local function finish(reason, extra)
+    local r = P.brief()
+    r.reason, r.talks = reason, talks
+    r.herded = A.flag(game(), "EVENT_HERDED_FARFETCHD") == true
+    r.got_hm01 = A.flag(game(), "EVENT_GOT_HM01_CUT") == true
+    r.ok = r.herded
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+  end
+  for _ = 1, 16 do
+    if P.timeUp() then return finish("time_budget") end
+    if A.flag(game(), "EVENT_HERDED_FARFETCHD") then break end
+    local bird = A.npcBySprite(game(), "SPRITE_BIRD")
+    if not bird then
+      return finish("no_farfetchd", { note = "the Farfetch'd is not here (it appears once the Slowpoke Well is cleared)" })
+    end
+    local spot = FARFETCHD[bird.cellX .. "," .. bird.cellY]
+    if not spot then
+      -- still walking to its next spot: let it land
+      P.settle(120, 8)
+      bird = A.npcBySprite(game(), "SPRITE_BIRD") or bird
+      spot = FARFETCHD[bird.cellX .. "," .. bird.cellY]
+      if not spot then return finish("lost_farfetchd", { at = { x = bird.cellX, y = bird.cellY } }) end
+    end
+    local bx, by = bird.cellX, bird.cellY
+    -- the forest's wild Pokemon are run from on the way (on_encounter)
+    local t = P.talkTo(bx, by, { dirs = spot.dirs, max_presses = 12, on_encounter = onEncounter or "run" })
+    talks[#talks + 1] = { at = { x = bx, y = by }, spot = spot.pos, from = t.talked_to and t.talked_to.from or json.null,
+      reason = t.reason }
+    if not t.talked_to then
+      local battle = t.reason == "battle" or t.reason == "trainer"
+      return finish(t.reason or "walk_failed", { walk = t, note = battle
+        and "a battle stopped the walk: fight or run, then solve_puzzle again (it goes on from the bird's spot)"
+        or "could not get to the side this spot needs; talk to it by hand (see travel_to's manual_step how)" })
+    end
+    P.settle(400, 12)
+  end
+  if not A.flag(game(), "EVENT_HERDED_FARFETCHD") then return finish("not_herded") end
+  -- the charcoal master (5,28) appears and gives HM01 when talked to
+  if not A.flag(game(), "EVENT_GOT_HM01_CUT") then
+    local t = P.talkTo(5, 28, { max_presses = 30 })
+    talks[#talks + 1] = { at = { x = 5, y = 28 }, who = "charcoal master", pages = t.pages or {}, reason = t.reason }
+  end
+  return finish("herded")
+end
+
+local baseSolve3 = C.solve_puzzle
+function C.solve_puzzle(req)
+  local g = game()
+  if not A.puzzle(g) and A.mapId(g) == "ILEX_FOREST" and req.x == nil
+      and not (A.flag(g, "EVENT_HERDED_FARFETCHD") and A.flag(g, "EVENT_GOT_HM01_CUT")) then
+    return P.herdFarfetchd(req.on_encounter)
+  end
+  return baseSolve3(req)
+end
 
 -- ------------------------------------------------------------------ league
 

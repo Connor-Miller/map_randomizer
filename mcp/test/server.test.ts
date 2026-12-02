@@ -544,7 +544,7 @@ test("MCP playthrough round: level_to_cap learn forms clients send, default stop
   await client.close();
 });
 
-test("MCP playthrough round: fly and pace heal_below described", async () => {
+test("MCP playthrough round: fly, pace heal_below, herding, doors and surfing talks described", async () => {
   const client = await mcpClient();
   await client.callTool({ name: "route_to", arguments: { map: "MAHOGANY_TOWN", fly: false } });
   assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.fly], ["route_to", false]);
@@ -556,7 +556,9 @@ test("MCP playthrough round: fly and pace heal_below described", async () => {
   const { tools } = await client.listTools();
   const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
   assert.ok(desc("route_to").includes("Fly") && desc("route_to").includes("walk_steps") && desc("route_to").includes("key_area_requirements"));
-  assert.ok(desc("travel_to").includes("a fly step flies"));
+  assert.ok(desc("travel_to").includes("password doors") && desc("travel_to").includes("ILEX_CUT"));
+  assert.ok(desc("solve_puzzle").includes("Farfetch'd"));
+  assert.ok(desc("talk_to").includes("SURF"));
   assert.ok(desc("fight").includes("send-out"));
   await client.close();
 });

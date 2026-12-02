@@ -1488,6 +1488,31 @@ puzzleFor = function(r)
   return { id = p.id, label = p.label, map = A.mapId(P.game()), how = p.how }
 end
 
+-- Doors a bg_event opens: the Rocket Hideout's password doors. Read with the
+-- password(s) known, the script changeblocks the floor open and sets the
+-- flag (TeamRocketBaseB3F.asm TeamRocketBaseB3FLockedDoor at (10,9)/(11,9),
+-- TeamRocketBaseB2F.asm TeamRocketBaseB2FLockedDoor at (14,12)/(15,12)).
+-- The logic counts them open once the requirement is held (catalog patches
+-- rocket_b3f_door / rocket_b2f_door); the walker has to read them, or it
+-- stops next to the wall with no_path (johto 202, travel_to(HAIL_GIOVANNI)).
+local LOCKED_DOORS = {
+  TEAM_ROCKET_BASE_B3F = { x = 10, y = 9, opened = "EVENT_OPENED_DOOR_TO_GIOVANNIS_OFFICE", req = "ROCKET_PASSWORDS",
+    label = "Giovanni's office door (TEAM_ROCKET_BASE_B3F)", how = "face the door at (10,9) from (10,10) and press A "
+      .. "(talk_to 10,9); it opens once both passwords are known (ROCKET_PASSWORDS: the two grunts, each talked to again after the battle)" },
+  TEAM_ROCKET_BASE_B2F = { x = 14, y = 12, opened = "EVENT_OPENED_DOOR_TO_ROCKET_HIDEOUT_TRANSMITTER", req = "HAIL_GIOVANNI",
+    label = "the transmitter room door (TEAM_ROCKET_BASE_B2F)", how = "face the door at (14,12) from (14,13) and press A "
+      .. "(talk_to 14,12); it opens once HAIL GIOVANNI is known (the Murkrow on B3F)" },
+}
+R.LOCKED_DOORS = LOCKED_DOORS
+
+-- Ilex Forest's Farfetch'd (IlexForest.asm): HM01 comes from the charcoal
+-- master once it is herded back (EVENT_HERDED_FARFETCHD), which no walk does.
+local ILEX_HERD = { id = "ILEX_FARFETCHD", label = "Ilex Forest Farfetch'd", map = "ILEX_FOREST",
+  how = "solve_puzzle on ILEX_FOREST herds it (talks to it from the side each spot needs) and takes HM01 from the "
+    .. "charcoal master; by hand: talk to it at (14,31), then from (15,24) facing down, from (15,28) facing down, "
+    .. "and from (11,35) facing left" }
+R.ILEX_HERD = ILEX_HERD
+
 local function compact(step)
   if not step then return json.null end
   return { map = step.from_map, door = step.door or step.kind, to = step.to_map, exit = step.exit,
@@ -1540,6 +1565,25 @@ function R.travel(target, opts)
       end
     end
     return false
+  end
+  -- a password door the route goes through (LOCKED_DOORS) still shut on
+  -- this map: read it once when the requirement is held (true = opened);
+  -- otherwise say how, as a manual step
+  local doorTried = {}
+  local function lockedDoor()
+    local map = A.mapId(P.game())
+    local d = LOCKED_DOORS[map]
+    if not d or doorTried[map] or A.flag(P.game(), d.opened) then return false end
+    doorTried[map] = true
+    local has = liveHas(world0(), nil, true)
+    if not has[d.req] then
+      return false, { id = map .. ":door", label = d.label, map = map, how = d.how }
+    end
+    local t = P.talkTo(d.x, d.y, { on_encounter = walkOpts.on_encounter, hp_guard = walkOpts.hp_guard, max_presses = 20 })
+    talks[#talks + 1] = { id = map .. ":door", label = d.label, pages = t.pages or {}, reason = t.reason }
+    P.settle(240, 8)
+    if A.flag(P.game(), d.opened) then return true end
+    return false, { id = map .. ":door", label = d.label, map = map, how = d.how }
   end
   -- A coord_event scene that took over (Route 32's "Wait up!"): read it out
   -- when it asks nothing, and carry on. Returns true to continue.
@@ -1655,9 +1699,19 @@ function R.travel(target, opts)
         return stop(t.reason or "hop_failed", { walk = t })
       end
       if plan.final then
+        if type(target) == "table" and target.key_area == "ILEX_CUT" and A.mapId(P.game()) == ILEX_HERD.map
+            and not A.flag(P.game(), "EVENT_HERDED_FARFETCHD") and not opts.ignore_puzzles then
+          return stop("manual_step", { manual = ILEX_HERD,
+            note = "HM01 comes after herding the Farfetch'd: " .. ILEX_HERD.how })
+        end
         local w = P.walkTo(plan.final.x, plan.final.y, walkOpts)
         if w.reason == "arrived" or w.reason == "facing_goal" then return stop("arrived", { walk = w }) end
         if talkBlocker(w) then goto continue end
+        if w.reason == "no_path" then
+          local opened, door = lockedDoor()
+          if opened then goto continue end
+          if door then return stop("manual_step", { manual = door, walk = w }) end
+        end
         local manual = puzzleFor(w)
         if manual then return stop("manual_step", { manual = manual, walk = w }) end
         return stop(w.reason, { walk = w })
@@ -1710,6 +1764,11 @@ function R.travel(target, opts)
       local cause = r.reason or "hop_failed"
       if cause == "arrived" or cause == "facing_goal" then cause = "hop_failed" end
       if talkBlocker(r) then goto continue end
+      if cause == "no_path" then
+        local opened, door = lockedDoor()
+        if opened then goto continue end
+        if door then return stop("manual_step", { manual = door, step = compact(step), walk = r }) end
+      end
       local manual = puzzleFor(r)
       if manual and not opts.ignore_puzzles then
         return stop("manual_step", { manual = manual, step = compact(step), walk = r })
