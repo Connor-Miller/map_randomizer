@@ -470,7 +470,10 @@ C.keyAreas = {
       { flag = "EVENT_EMERGENCY_SWITCH", x = 20, y = 11, facing = "up", label = "Emergency switch" } },
     note = "the switch on the warehouse side opens the same shutters as 3, 2, 1" },
   { id = "DIRECTOR", map = "GOLDENROD_UNDERGROUND_WAREHOUSE", x = 12, y = 8, req = "TAKEOVER", grants = { "CARD_KEY" } },
-  { id = "RADIO_TOWER", map = "RADIO_TOWER_5F", x = 16, y = 5, req = { "TAKEOVER", "STARTER" },
+  -- RadioTower5F.asm: the boss's coord event (16,5) runs only in
+  -- SCENE_RADIOTOWER5F_ROCKET_BOSS, which FakeDirectorScript sets as it hands
+  -- over the Basement Key (johto 606 AI run): BASEMENT_KEY stands for it
+  { id = "RADIO_TOWER", map = "RADIO_TOWER_5F", x = 16, y = 5, req = { "TAKEOVER", "STARTER", "BASEMENT_KEY" },
     grants = { "CLEARED_RADIO_TOWER", "CLEAR_BELL" }, note = "RadioTower5FRocketBossScript" },
   -- No Tin Tower key area: Suicune grants nothing, and the RAINBOW_WING
   -- (TinTower1FSage5Script) needs EVENT_BEAT_ELITE_FOUR and all three beasts

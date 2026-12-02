@@ -57,3 +57,13 @@ LOGIC_VERSION 2026-12-01.16.
 - Seeds derive different layouts again (johto 4242 -> 2654440003).
 - The audit's coverage list (grants checked and judged safe) is in its
   report; the AI runs remain the check in play.
+
+## Amendment (2026-12-01): the Radio Tower boss
+
+The audit judged the boss safe because his scene needs the fake director's
+first, but the logic did not say so: RADIO_TOWER needed only TAKEOVER. On
+johto 606 the boss's cell (16,5) did nothing until the fake director at
+(0,3) was beaten (RadioTower5F.asm: the coord event runs in
+SCENE_RADIOTOWER5F_ROCKET_BOSS, set by FakeDirectorScript). RADIO_TOWER now
+needs BASEMENT_KEY too, the fake director's grant. LOGIC_VERSION
+2026-12-01.17.

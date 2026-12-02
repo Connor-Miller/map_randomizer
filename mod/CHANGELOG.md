@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.7] - 2026-12-01
+
+### Fixed
+- The seed logic now knows the Radio Tower boss only appears after the
+  fake director on 5F is beaten (ADR 0023 amendment). Seeds build new
+  layouts (logic 2026-12-01.17).
+
 ## [0.2.6] - 2026-12-01
 
 ### Fixed

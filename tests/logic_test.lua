@@ -648,6 +648,9 @@ do
     and Req.eval(ka.RADIO_CARD.req, { TAKEOVER = true, CLEARED_RADIO_TOWER = true }),
     "RADIO_CARD: not while the Rockets hold the tower")
   check(ka.COPYCAT_MET.req == "POWER_RESTORED", "COPYCAT_MET: only once the machine part is back")
+  check(not Req.eval(ka.RADIO_TOWER.req, { TAKEOVER = true, STARTER = true })
+    and Req.eval(ka.RADIO_TOWER.req, { TAKEOVER = true, STARTER = true, BASEMENT_KEY = true }),
+    "RADIO_TOWER: the boss's scene needs the fake director first (BASEMENT_KEY)")
   -- nothing in the logic hands out the Rainbow Wing any more
   for _, k in ipairs(w.keyAreas) do
     for _, gr in ipairs(k.grants or {}) do check(gr ~= "RAINBOW_WING", k.id .. " does not grant RAINBOW_WING") end
