@@ -1581,11 +1581,21 @@ function A.moveFacing(movement)
   return "any"
 end
 
--- Cells an unbeaten trainer currently sees, as a set keyed y*4096+x.
+-- Cells an unbeaten trainer currently sees, as a set keyed y*4096+x. A
+-- trainer that turns or walks (A.moveFacing "any": SPINRANDOM_*, WANDER,
+-- WALK_*) can face any way by the time you pass, so all four of its lines
+-- count, as route.lua's trainersOnWalk already assumed for plans (the walk
+-- used to steer round its facing of the moment only, e.g. the spinning
+-- sailor on Olivine Lighthouse 5F, SPINRANDOM_FAST at (8,11)).
 function A.sightSet(g)
   local set = {}
   for _, t in ipairs(A.trainers(g)) do
     for _, c in ipairs(t.sight_cells) do set[c[2] * 4096 + c[1]] = true end
+    if #t.sight_cells > 0 and A.moveFacing(t.movement) == "any" then
+      for _, d in pairs(DELTA) do
+        for k = 1, t.sight do set[(t.y + d[2] * k) * 4096 + (t.x + d[1] * k)] = true end
+      end
+    end
   end
   return set
 end

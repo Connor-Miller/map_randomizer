@@ -2105,7 +2105,7 @@ function C.heal(req)
     -- does not cure it either).
     -- first: does healing strand you? (no heal point you can come back to
     -- this map from) Stop and say so, unless anyway = true
-    local okp, plan0 = pcall(P.route().plan, { nearest = req.centers_only and "POKECENTER" or "HEAL" }, { brief = true })
+    local okp, plan0 = pcall(P.route().plan, { nearest = req.centers_only and "POKECENTER" or "HEAL" }, { brief = false })
     if okp and plan0 and plan0.reason == "in_league" then
       -- a member's room: the door behind is sealed and leaving ends the
       -- league run, so no trip and no RETURN WING hint (route.lua)
@@ -2120,6 +2120,31 @@ function C.heal(req)
       r.heal_point = plan0.to_map
       r.respawn_returns = plan0.respawn_returns
       return r
+    end
+    -- an unbeaten trainer whose sight the walk cannot steer round (the
+    -- plan's per-hop `trainers`, route.lua trainersOnWalk) means a battle
+    -- on the way to the heal: say so before going (johto 505 blacked out
+    -- to Sailor Kent on a heal walk from Olivine Lighthouse 5F), unless
+    -- anyway = true
+    if okp and plan0 and plan0.ok and req.anyway ~= true then
+      local seen = {}
+      for i, st in ipairs(plan0.steps or {}) do
+        for _, t in ipairs(st.trainers or {}) do
+          seen[#seen + 1] = { map = st.from_map, x = t.x, y = t.y, name = t.name, party_levels = t.party_levels,
+            facing = t.facing, hop = i }
+        end
+      end
+      if #seen > 0 then
+        local r = P.brief()
+        r.healed, r.ok, r.reason = false, false, "trainers_on_way"
+        r.trainers = seen
+        r.heal_point = plan0.to_map
+        local names = {}
+        for _, t in ipairs(seen) do names[#names + 1] = ("%s (%s %d,%d)"):format(tostring(t.name), t.map, t.x, t.y) end
+        r.note = "the walk to " .. tostring(plan0.to_map) .. " cannot avoid the sight of " .. table.concat(names, ", ")
+          .. ": heal with items first, beat them, or call heal({go:true, anyway:true}) to go regardless"
+        return r
+      end
     end
     local guard = 5
     for _ = 1, 8 do
@@ -2683,10 +2708,12 @@ function C.grind(req)
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
   end
+  local healFail
   local function healTrip()
     if not allowHeal then return false end
     local h = C.heal({ go = true })
-    if not h.healed then return false end
+    -- (a trip that would not go, trainers_on_way or no_return, says why)
+    if not h.healed then healFail = { reason = h.reason, note = h.note, trainers = h.trainers } return false end
     heals = heals + 1
     local back = P.route().travel({ map = area }, { on_encounter = "run", hp_guard = 0 })
     return back.ok
@@ -2714,7 +2741,7 @@ function C.grind(req)
     if not mon then return finish("no_pokemon") end
     local noPp = not attackPpLeft()
     if (mon.hp or 0) < healBelow * (mon.maxHp or 1) or P.hpLow(5) or noPp then
-      if not healTrip() then return finish(noPp and "pp_empty" or "hp_low") end
+      if not healTrip() then return finish(noPp and "pp_empty" or "hp_low", { heal = healFail }) end
       a, b = grindPair()
       if not a then return finish("lost_area") end
     end

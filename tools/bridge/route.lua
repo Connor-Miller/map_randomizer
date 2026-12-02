@@ -382,72 +382,94 @@ local function doorTile(world, doorId, r)
   return { x = w.x, y = w.y, warp = door.tiles[1], mat = json.null }, door
 end
 
--- Unbeaten trainers whose line of sight may cover the in-map walk from
--- (ax, ay) to (bx, by): a plain BFS over the map's land cells gives the
--- likely path; a trainer standing still sees `sight` cells the way it
--- faces, a spinner or walker any way.
+-- Unbeaten trainers whose line of sight the in-map walk from (ax, ay) to
+-- (bx, by) cannot avoid. The walk (play.lua walkTo, A.planPath) steers round
+-- sight cells at 40 extra steps each, so this plans the same way over the
+-- map's land cells: a trainer standing still sees `sight` cells the way it
+-- faces, a spinner or walker any way (it can turn before you pass), and
+-- walls do not stop it (the cart's FacingPlayerDistance). Returns the
+-- trainers whose sight covers that cheapest path: Sailor Kent on Olivine
+-- Lighthouse 4F (7,14), facing left over the only way to the 3F stairs,
+-- whom a heal walk from 5F met at 2-28 HP (johto 505).
+local SIGHT_COST = 40
 local function trainersOnWalk(world, map, ax, ay, bx, by)
   local info = world.info[map]
   local def = world.maps[map]
   if not (info and ax and bx) then return {} end
   local W = info.width
   local function key(x, y) return y * W + x end
+  local g = P.game()
   -- every object stands in its own cell (people block the walk)
   local blocked = {}
   for _, obj in ipairs(def.objects or {}) do
     if obj.x and obj.y then blocked[key(obj.x, obj.y)] = true end
   end
-  local prev, q, head = { [key(ax, ay)] = false }, { { ax, ay } }, 1
-  local found = false
-  while head <= #q do
-    local c = q[head]
-    head = head + 1
-    if c[1] == bx and c[2] == by then found = true break end
-    for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
-      local nx, ny = c[1] + d[1], c[2] + d[2]
-      local k = key(nx, ny)
-      local cl = info.classAt(nx, ny)
-      if prev[k] == nil and ((cl == "land" and not blocked[k]) or (nx == bx and ny == by)) then
-        prev[k] = key(c[1], c[2])
-        q[#q + 1] = { nx, ny }
+  local DIRV = { right = { 1, 0 }, left = { -1, 0 }, down = { 0, 1 }, up = { 0, -1 } }
+  local watchers, seenBy = {}, {}
+  for _, obj in ipairs(def.objects or {}) do
+    local t = obj.trainer
+    if t and obj.x and obj.y and (obj.sight or 0) > 0 and not A.eventById(g, t.event) then
+      local facing = A.moveFacing(obj.movement)
+      watchers[#watchers + 1] = { obj = obj, facing = facing }
+      for dir, d in pairs(DIRV) do
+        if facing == "any" or facing == dir then
+          for k = 1, obj.sight do
+            local cx, cy = obj.x + d[1] * k, obj.y + d[2] * k
+            if cx >= 0 and cx < W and cy >= 0 then
+              local ck = key(cx, cy)
+              seenBy[ck] = seenBy[ck] or {}
+              seenBy[ck][#watchers] = true
+            end
+          end
+        end
       end
     end
   end
-  local cells = {}
-  if found then
-    local k = key(bx, by)
-    while k do
-      cells[k] = true
-      k = prev[k]
+  local dist, prev, h = { [key(ax, ay)] = 0 }, { [key(ax, ay)] = false }, {}
+  heapPush(h, { 0, key(ax, ay) })
+  local goal, found = key(bx, by), false
+  while #h > 0 do
+    local top = heapPop(h)
+    local d0, k0 = top[1], top[2]
+    if d0 <= (dist[k0] or math.huge) then
+      if k0 == goal then found = true break end
+      local x0, y0 = k0 % W, math.floor(k0 / W)
+      for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+        local nx, ny = x0 + d[1], y0 + d[2]
+        if nx >= 0 and nx < W and ny >= 0 then
+          local k = key(nx, ny)
+          if (info.classAt(nx, ny) == "land" and not blocked[k]) or k == goal then
+            local nd = d0 + 1 + ((seenBy[k] and k ~= goal) and SIGHT_COST or 0)
+            if nd < (dist[k] or math.huge) then
+              dist[k], prev[k] = nd, k0
+              heapPush(h, { nd, k })
+            end
+          end
+        end
+      end
     end
   end
   local out = {}
-  local g = P.game()
-  for _, obj in ipairs(def.objects or {}) do
-    local t = obj.trainer
-    if t and (obj.sight or 0) > 0 and not A.eventById(g, t.event) then
-      local facing = A.moveFacing(obj.movement)
-      local sees = false
-      for k in pairs(cells) do
-        local x, y = k % W, math.floor(k / W)
-        local dx, dy = x - obj.x, y - obj.y
-        local dist = math.abs(dx) + math.abs(dy)
-        if (dx == 0 or dy == 0) and dist >= 1 and dist <= obj.sight then
-          local dir = dx > 0 and "right" or dx < 0 and "left" or dy > 0 and "down" or "up"
-          if facing == "any" or facing == dir then sees = true break end
-        end
-      end
-      if sees then
-        local info2 = A.trainerInfo(g, t.class, t.member)
-        local pv = P.logic.trainerPreview(info2)
-        out[#out + 1] = { x = obj.x, y = obj.y, sight = obj.sight, facing = facing,
-          name = info2 and info2.name or json.null, party_levels = pv.levels,
-          vanilla_levels = pv.vanilla_levels, scaled = pv.scaled }
-      end
+  if not found then return out end
+  local hit = {}
+  local k = goal
+  while k do
+    for i in pairs(seenBy[k] or {}) do hit[i] = true end
+    k = prev[k]
+  end
+  for i, wt in ipairs(watchers) do
+    if hit[i] then
+      local obj, t = wt.obj, wt.obj.trainer
+      local info2 = A.trainerInfo(g, t.class, t.member)
+      local pv = P.logic.trainerPreview(info2)
+      out[#out + 1] = { x = obj.x, y = obj.y, sight = obj.sight, facing = wt.facing,
+        name = info2 and info2.name or json.null, party_levels = pv.levels,
+        vanilla_levels = pv.vanilla_levels, scaled = pv.scaled }
     end
   end
   return out
 end
+R.trainersOnWalk = trainersOnWalk
 
 -- Turn the edge list into steps a player can follow.
 local function buildSteps(world, layout, path, has, startX, startY, pending)

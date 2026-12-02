@@ -290,12 +290,12 @@ export function createServer(session = new Session()): McpServer {
 
   server.registerTool("heal", {
     title: "Heal at a Pokemon Center",
-    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before, party, respawn (where your NEXT whiteout lands: the mod's last safe Center, else home; respawn_at has the cell) and last_whiteout (where the last one landed). With go=true it first travels to the nearest heal point (over the randomized doors); when the trip can't get there and the RETURN WING would, it says hint return_home. Inside the Elite Four rooms go returns reason in_league (heal with items: leaving ends the league run).",
+    description: "At a heal point (a Pokemon Center nurse, Elm's lab healing machine, the Route 26 heal house): use it, say yes, and read the flow. Returns healed (true when every Pokemon is at full HP), heal_point, party_before, party, respawn (where your NEXT whiteout lands: the mod's last safe Center, else home; respawn_at has the cell) and last_whiteout (where the last one landed). With go=true it first travels to the nearest heal point (over the randomized doors); when the trip can't get there and the RETURN WING would, it says hint return_home. When the walk there can't steer round an unbeaten trainer's sight (a spinner counts every way it can turn), it stops first with reason trainers_on_way and trainers (map, x, y, name, levels): heal with items, beat them, or pass anyway. Inside the Elite Four rooms go returns reason in_league (heal with items: leaving ends the league run).",
     inputSchema: {
       go: z.boolean().optional().describe("Not at a heal point? Travel to the nearest one first (a Center nurse, Elm's lab healing machine or the Route 26 heal house; running from wild battles, but switching to a safer Pokemon or stopping first when a failed run could faint the lead; poison is treated with a cure, then the smallest potion, from the bag on the way, or not at all when the Center is close enough to make on the HP left), then heal."),
       centers_only: z.boolean().optional().describe("With go: only Pokemon Centers."),
       on_encounter: z.enum(["stop", "run"]).optional().describe("With go: what to do with wild battles on the way. Default run."),
-      anyway: z.boolean().optional().describe("With go: go even when no heal point lets you come back to this map afterwards (otherwise it stops with reason no_return and says whether a whiteout's respawn leads back)."),
+      anyway: z.boolean().optional().describe("With go: go even when no heal point lets you come back to this map afterwards (otherwise it stops with reason no_return and says whether a whiteout's respawn leads back), or when the walk can't avoid an unbeaten trainer's sight (otherwise reason trainers_on_way)."),
     },
   }, (args) => guard(async () => ok(await session.request("heal", args, 900_000))));
 
@@ -535,7 +535,7 @@ export function createServer(session = new Session()): McpServer {
       "Plan the way from here to a map or key area over the randomized door layout, using what you hold now (badges, " +
       "items, story flags, your party's field moves, and Fly to a visited town when it can be used). Returns steps in order: kind (door, warp, connection, fly), from_map, " +
       "exit (the cell to walk to; mat = the direction to push on an exit mat; dir = the edge to step off), to_map, arrival, " +
-      "trainers (unbeaten trainers whose sight may cover the walk to that exit, with levels), wild (wild Pokemon on the way), " +
+      "trainers (unbeaten trainers whose sight the walk to that exit can't steer round, with levels), wild (wild Pokemon on the way), " +
       "needs_before (in-map requirements like CUT or SURF). warn names one-way drops with no way back (leaving needs a " +
       "whiteout, with the next respawn), tolls (the Route 43 Gate's 1000, whether you can pay; charged again each time " +
       "the way passes Route 43 first), Strength boulders that go back on every visit (Slowpoke Well: such crossings cost " +
