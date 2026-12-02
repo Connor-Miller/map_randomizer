@@ -63,6 +63,8 @@ return function(mod)
   modRequire("takeover").install(mod, exports)
   -- ---- the Azalea well Rocket, Kurt or no Kurt (ADR 0020): wellrocket.lua ----
   modRequire("wellrocket").install(mod, exports)
+  -- ---- PROF. ELM takes the egg after the ZEPHYRBADGE too (ADR 0022): elmegg.lua ----
+  modRequire("elmegg")(mod, exports)
   -- ---- a PACK menu row with no label (another mod's PIN) shows its id: packlabel.lua ----
   modRequire("packlabel")(mod)
   -- ---- a box name asked for without the game's text (another mod's box) reads BOX<n>: boxname.lua ----

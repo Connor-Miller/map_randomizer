@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5] - 2026-12-01
+
+### Fixed
+- PROF. ELM now takes the MYSTERY EGG after the ZEPHYRBADGE too. Beating
+  Falkner first (possible with shuffled doors) made him refuse it for good,
+  which kept Route 30's battle demo in the way of Route 31 (ADR 0022).
+
 ## [0.2.4] - 2026-12-01
 
 ### Fixed

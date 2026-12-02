@@ -144,6 +144,42 @@ world.events:set(ids.EVENT_CLEARED_SLOWPOKE_WELL, true)
 Runtime.emit("flag.changed", { name = ids.EVENT_CLEARED_SLOWPOKE_WELL, value = true })
 check(exports.wellRocketGuard.fired == 1 and rocketGone(), "the moment the well is cleared (flag.changed) the Rocket goes")
 
+-- PROF. ELM after the ZEPHYRBADGE (ADR 0022): his branch, transcribed from
+-- ElmsLab.asm ElmCheckGotEggAgain, run through the engine's script VM
+local Vm = require("src.script.gen2.Vm")
+local function talkToElm(badge, flags, egg)
+  fresh(badge and { "ZEPHYR" } or {}, flags)
+  loader.game.save = { modData = {}, inventory = { MYSTERY_EGG = egg and 1 or nil } }
+  local branch
+  local scripts = {
+    elm = {
+      { op = "checkevent", event = ids.EVENT_GOT_TOGEPI_EGG_FROM_ELMS_AIDE }, { op = "iftrue", script = "waiting" },
+      { op = "checkflag", flag = "ENGINE_ZEPHYRBADGE" }, { op = "iftrue", script = "aide" },
+      { op = "checkevent", event = ids.EVENT_GAVE_MYSTERY_EGG_TO_ELM }, { op = "iftrue", script = "studying" },
+      { op = "checkevent", event = ids.EVENT_GOT_MYSTERY_EGG_FROM_MR_POKEMON }, { op = "iftrue", script = "theft" },
+      { op = "end" },
+    },
+    waiting = { { op = "end" } }, aide = { { op = "end" } }, studying = { { op = "end" } },
+    theft = { { op = "setevent", event = ids.EVENT_GAVE_MYSTERY_EGG_TO_ELM }, { op = "end" } },
+  }
+  local vm = Vm.new(scripts, {}, world.events, {
+    mapId = function() return "ELMS_LAB" end,
+    getEngineFlag = function(f) return world:engineFlag(f) end,
+  })
+  vm:start("elm")
+  for _ = 1, 50 do if not vm.busy then break end; vm:update(1 / 60) end
+  return ev("EVENT_GAVE_MYSTERY_EGG_TO_ELM") == true
+end
+local GOT = { EVENT_GOT_MYSTERY_EGG_FROM_MR_POKEMON = true }
+exports.elmEggFix.skipped = 0
+check(talkToElm(false, GOT, true) and exports.elmEggFix.skipped == 0, "no badge: Elm takes the egg as on the cart")
+check(talkToElm(true, GOT, true) and exports.elmEggFix.skipped == 1,
+  "with the ZEPHYRBADGE: the badge check is skipped and Elm takes the egg")
+check(not talkToElm(true, GOT, false), "with the badge but no egg in the bag: the cart's aide line (nothing taken)")
+check(not talkToElm(true, {}, true), "before Mr. Pokemon's egg: the cart's aide line")
+local given = talkToElm(true, { EVENT_GOT_MYSTERY_EGG_FROM_MR_POKEMON = true, EVENT_GAVE_MYSTERY_EGG_TO_ELM = true }, true)
+check(given and exports.elmEggFix.skipped == 1, "egg already given: the badge check runs as on the cart")
+
 if Loader.endSession then pcall(Loader.endSession) end
 print(failures == 0 and "engine_takeover_test: all passed" or ("engine_takeover_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)
