@@ -1002,6 +1002,65 @@ function A.useFieldMove(g, move)
   return result and result.ok or false, result and result.text
 end
 
+-- Fly. FlyFunction.TryFly (FieldMoves.flyFromMenu) wants the STORM badge
+-- and an outdoor map (environment ROUTE or TOWN: a Pokemon Center is
+-- indoors); who flies is World:partyMoveUser's answer, which the mod gives
+-- under hm_free when HM_FLY is in the bag. Returns the user, or nil and why
+-- ("badge", "nobody_knows", "indoors").
+function A.canFly(g)
+  local user, why = A.fieldMoveUser(g, "FLY")
+  if not user then return nil, why end
+  local map = A.map(g)
+  local env = map and map.def and map.def.environment
+  if env ~= "ROUTE" and env ~= "TOWN" then return nil, "indoors" end
+  return user
+end
+
+-- The picker's rows (World:flyPoints: this region's visited flypoints,
+-- data/maps/flypoints.asm, as _FlyMap lets the cursor stop on them), each
+-- with its landing cell (landmarks.spawns, where World:flyTo puts you).
+function A.flyPoints(g)
+  local w = g and g.world
+  local out = {}
+  if not (w and w.flyPoints) then return out end
+  local ok, pts = pcall(w.flyPoints, w)
+  local spawns = (w.landmarks and w.landmarks.spawns) or {}
+  for i, p in ipairs(ok and type(pts) == "table" and pts or {}) do
+    local sp = spawns[p.spawn]
+    if type(sp) == "table" and sp.map then
+      -- (a landmark name wraps over two lines on the town map: "CIANWOOD\nCITY")
+      local name = tostring(p.name or p.landmark):gsub("%s+", " ")
+      out[#out + 1] = { spawn = p.spawn, name = name, map = sp.map, x = sp.x, y = sp.y, row = i }
+    end
+  end
+  return out
+end
+
+-- Start Fly the way the party menu's FLY row does (World:useFieldMove ->
+-- FieldMoves.fromMenu queues it; World:runQueuedFieldMove opens _FlyMap).
+function A.startFly(g, user)
+  local w = g and g.world
+  if not (w and w.useFieldMove) then return false, "no field moves" end
+  local ok, res = pcall(w.useFieldMove, w, "FLY", user)
+  if not ok then return false, tostring(res) end
+  return res and res.ok or false, res and res.text
+end
+
+-- The fly picker (src/ui/gen2/Pokegear.lua opened by World:openFlyMap with
+-- `fly` rows), or nil. Point its cursor at a row: A on it flies there
+-- (Pokegear:updateFlyMap -> onFly(row.spawn)).
+function A.flyPicker(g)
+  local top = A.top(g)
+  if top and type(top.fly) == "table" and A.screenName(top) == "src.ui.gen2.Pokegear" then return top end
+  return nil
+end
+function A.flyPickerPoint(picker, spawn)
+  for i, row in ipairs(picker.fly or {}) do
+    if row.spawn == spawn then picker.flyIndex = i return true end
+  end
+  return false
+end
+
 -- Party slots whose species can learn `move` (by TM/HM: BASE_TMHM), and
 -- whether they already know it.
 function A.learners(g, move)

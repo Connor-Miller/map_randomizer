@@ -232,7 +232,7 @@ local function heapPop(h)
   return top
 end
 
-local KIND_COST = { walk = 0.05, connection = 1, door = 1, warp = 1, elevator = 2, script = 3, whiteout = 10 }
+local KIND_COST = { walk = 0.05, connection = 1, door = 1, warp = 1, elevator = 2, script = 3, fly = 3, whiteout = 10 }
 
 -- Cheapest path over the adjacency from any start node to any goal node.
 -- usable(edge) decides which edges count. Returns the list of edges, or nil.
@@ -275,7 +275,7 @@ local function search(world, adj, start, goals, usable, opts)
           if nd < (dist[e.to] or math.huge) then
             dist[e.to] = nd
             prev[e.to] = { from = n, edge = { from = n, to = e.to, req = e.req, kind = e.kind, note = e.note,
-              at = e.at, land = e.land } }
+              at = e.at, land = e.land, fly = e.fly } }
             heapPush(h, { nd, e.to })
           end
         end
@@ -283,6 +283,52 @@ local function search(world, adj, start, goals, usable, opts)
     end
   end
   return nil
+end
+
+-- ------------------------------------------------------------------ fly
+
+-- Fly as plan edges. The logic graph has none (the strand proof counts Fly
+-- only as a way home), so the planner used to suggest a whiteout or a
+-- 19-hop Surf where Fly takes a few presses (johto 101). When FLY can be
+-- used now (A.canFly: the STORM badge and a user, which hm_free makes any
+-- Pokemon while HM_FLY is in the bag; being indoors only means walking out
+-- first), every outdoor node (world.outdoorNodes: ROUTE and TOWN maps, as
+-- CheckOutdoorMap) gets an edge to each visited flypoint's landing cell
+-- (A.flyPoints). nil when Fly is not usable or nothing is visited.
+local function flyDests(world)
+  local g = P.game()
+  local user, why = A.canFly(g)
+  if not user and why ~= "indoors" then return nil end
+  local out = {}
+  for _, fp in ipairs(A.flyPoints(g)) do
+    local nodes = world.nodesAt(fp.map, fp.x, fp.y)
+    if #nodes == 0 and world.info[fp.map] then
+      local r = world.info[fp.map].regionOf(fp.x, fp.y)
+      local n = r and world.nodeOf[fp.map][r]
+      if n then nodes = { n } end
+    end
+    if nodes[1] then out[#out + 1] = { node = nodes[1], fp = fp } end
+  end
+  return #out > 0 and out or nil
+end
+
+-- A copy of the adjacency with the fly edges added (every list another
+-- caller walks with pairs() is kept).
+local function withFly(world, adj, dests)
+  local out = {}
+  for k, v in pairs(adj) do out[k] = v end
+  for n in pairs(world.outdoorNodes or {}) do
+    local list = {}
+    for _, e in ipairs(adj[n] or {}) do list[#list + 1] = e end
+    for _, d in ipairs(dests) do
+      if d.node ~= n then
+        list[#list + 1] = { to = d.node, kind = "fly", note = d.fp.spawn, land = { x = d.fp.x, y = d.fp.y },
+          fly = { spawn = d.fp.spawn, town = d.fp.name, map = d.fp.map } }
+      end
+    end
+    out[n] = list
+  end
+  return out
 end
 
 -- ------------------------------------------------------------------ steps
@@ -444,6 +490,13 @@ local function buildSteps(world, layout, path, has, startX, startY, pending)
           local dw = w and world.maps[w.destMap] and world.maps[w.destMap].warps[w.destWarp]
           step.arrival = dw and { x = dw.x, y = dw.y } or json.null
         end
+      elseif e.kind == "fly" then
+        -- FLY from wherever this map's walk ends (outdoors) to the town's
+        -- flypoint: travel_to opens the picker and takes that row
+        step.exit = json.null
+        step.fly = e.fly or { spawn = e.note }
+        step.note = ("FLY to %s"):format(tostring(e.fly and e.fly.town or e.note))
+        step.arrival = e.land or json.null
       elseif e.kind == "whiteout" then
         -- not a walk: black out (black_out) or use the RETURN WING; you land
         -- at the next respawn (relaxed plans out of a pocket only)
@@ -679,6 +732,72 @@ function R.healReachableAt(mapId, x, y)
   return best ~= nil, best
 end
 
+-- Steps on map `m` from (ax, ay) to the goal (bx, by) over the logic's own
+-- cells (land, cut trees, obstacles, water: an estimate of the walk), or to
+-- talking range of it with `talk` (next to it, or across one solid cell: a
+-- counter). nil when the BFS finds no way.
+local LANDISH = { land = true, cut = true, obs = true, water = true, whirl = true, fall = true, current = true }
+local function walkSteps(world, m, ax, ay, bx, by, talk)
+  local info = world.info[m]
+  if not (info and ax and ay and bx and by) then return nil end
+  local W = info.width
+  local function done(x, y)
+    if x == bx and y == by then return true end
+    if not talk then return false end
+    local dx, dy = math.abs(x - bx), math.abs(y - by)
+    return (dx + dy == 1) or (dx + dy == 2 and (dx == 0 or dy == 0))
+  end
+  local dist, q, head = { [ay * W + ax] = 0 }, { { ax, ay } }, 1
+  while head <= #q do
+    local c = q[head]
+    head = head + 1
+    local d = dist[c[2] * W + c[1]]
+    if done(c[1], c[2]) then return d end
+    for _, o in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+      local nx, ny = c[1] + o[1], c[2] + o[2]
+      local k = ny * W + nx
+      if dist[k] == nil and nx >= 0 and ny >= 0 and nx < W and (LANDISH[info.classAt(nx, ny) or ""]
+          or (nx == bx and ny == by)) then
+        dist[k] = d + 1
+        q[#q + 1] = { nx, ny }
+      end
+    end
+  end
+  return nil
+end
+
+-- How many steps the walk to the nearest heal point takes from here (the
+-- same plan heal({go}) follows): each hop's walk to its exit, then the walk
+-- from the last arrival to talking range of the nurse, machine or teacher.
+-- nil when there is no plan or a walk can't be measured. heal({go}) uses it
+-- to decide whether a poisoned Pokemon makes it without a potion (it used
+-- the last two Potions one hop from the Route 26 heal house, johto 303).
+function R.stepsToHeal(nearest)
+  local plan = R.plan({ nearest = nearest or "HEAL" }, { brief = false })
+  if not (plan and plan.ok) then return nil end
+  local world = context()
+  local g = P.game()
+  local map, x, y = A.mapId(g), A.pos(g)
+  local total = 0
+  for _, st in ipairs(plan.steps or {}) do
+    local ex = st.exit ~= json.null and st.exit or nil
+    if not ex then return nil end
+    local n = walkSteps(world, map, x, y, ex.x, ex.y)
+    if not n then return nil end
+    total = total + n + 1
+    local arr = (st.arrival ~= json.null and st.arrival) or ex.arrive
+    if not arr then return nil end
+    map, x, y = st.to_map, arr.x, arr.y
+  end
+  local spot
+  for _, h in ipairs(R.healSpots(world, nearest == "POKECENTER")) do
+    if h.map == map then spot = h end
+  end
+  if not spot then return nil end
+  local n = walkSteps(world, map, x, y, spot.x, spot.y, true)
+  return n and (total + n) or nil
+end
+
 -- A toll on the way: the Route 43 Gate's Rockets take 1000 (all you have,
 -- if less) from anyone walking through while they stand there (their
 -- objects are visible: Route43Gate.asm's shakedown scene). travel_to pays it
@@ -710,7 +829,7 @@ local function arrivalFacings(world, st)
   end
   return next(out) and out or nil
 end
-local function tollOn(world, mapId, st)
+local function tollOn(world, mapId, st, rearmed)
   local t = TOLLS[mapId]
   if not t then return nil end
   -- Route43Gate's shakedown (Route43GateRocketTakeoverScript) reads
@@ -724,14 +843,19 @@ local function tollOn(world, mapId, st)
   end
   if not present then return nil end
   -- Route43Gate's shakedown is a scene script: armed at scene 0, and the
-  -- payment sets it to 1 (the noop scene); no charge while it is not armed
+  -- payment sets it to 1 (the noop scene); no charge while it is not armed.
+  -- Route 43's own NEWMAP callback (Route43CheckIfRocketsScene) re-arms it
+  -- every time Route 43 loads while the hideout stands, so a plan that
+  -- enters Route 43 before the gate pays again (`rearmed`): johto 202 was
+  -- charged twice on one line
   local scenes = g.world and g.world.mapScenes
   local scene = type(scenes) == "table" and scenes[mapId] or nil
-  if scene ~= nil and scene ~= 0 then return nil end
+  if scene ~= nil and scene ~= 0 and not rearmed then return nil end
   local money = A.money(g) or 0
   local pay = math.min(t.cost, money)
   return { map = mapId, cost = t.cost, money = money, affordable = money >= t.cost,
-    text = ("toll: %s take %d (you have %d%s)"):format(t.who, t.cost, money,
+    text = ("toll: %s take %d (you have %d%s; travel_to pays it, and it is charged again each time the way "
+      .. "passes Route 43 first)"):format(t.who, t.cost, money,
       money >= t.cost and "" or ("; they take all %d"):format(pay)) }
 end
 
@@ -831,12 +955,30 @@ function R.plan(target, opts)
   local goals, label, keyArea = goalNodes(world, target)
   local has, unmapped, pending = liveHas(world, opts.assume)
   local adj = Logic.adjacency(world, layout)
+  local flyTo = opts.fly ~= false and flyDests(world) or nil
+  if flyTo then adj = withFly(world, adj, flyTo) end
   -- avoid: maps the route must not enter (a puzzle you'd rather go round)
   local avoidMap = {}
   for _, m in ipairs(type(opts.avoid) == "table" and opts.avoid or {}) do avoidMap[tostring(m)] = true end
   local function allowed(e) return not avoidMap[world.nodes[e.to].map] end
   local out_skipped, out_noreturn, out_respawn_returns
-  local path, reached = search(world, adj, start, goals, function(e) return allowed(e) and Req.eval(e.req, has) end, opts)
+  -- A Strength boulder that only stands in the way (Slowpoke Well B1F, Union
+  -- Cave B1F: Manual.boulders kind "path") goes back to its cell every time
+  -- the map loads, so each crossing is another solve_puzzle stop (three in
+  -- one johto 202 run). Such a walk edge (req STRENGTH) costs like 6 doors.
+  local strengthMemo = {}
+  local function boulderCost(e)
+    if e.kind ~= "walk" or e.req == nil then return 0 end
+    local c = strengthMemo[e.req]
+    if c == nil then
+      c = 0
+      for _, name in ipairs(Req.names(e.req)) do if name == "STRENGTH" then c = 6 end end
+      strengthMemo[e.req] = c
+    end
+    return c
+  end
+  local planOpts = { avoid_wild = opts.avoid_wild, costOf = boulderCost }
+  local path, reached = search(world, adj, start, goals, function(e) return allowed(e) and Req.eval(e.req, has) end, planOpts)
   -- the nearest heal point: prefer one the route to which never takes a
   -- one-way step you cannot come back from (a ledge into a pocket with a
   -- Center in it, Mt. Mortar 1F -> Cianwood PC), when there is one
@@ -869,7 +1011,7 @@ function R.plan(target, opts)
         goals2[curReached] = nil
         skipped[#skipped + 1] = world.nodes[curReached] and world.nodes[curReached].map or "?"
         if not next(goals2) then break end
-        cur, curReached = search(world, adj, start, goals2, function(e) return allowed(e) and Req.eval(e.req, has) end, opts)
+        cur, curReached = search(world, adj, start, goals2, function(e) return allowed(e) and Req.eval(e.req, has) end, planOpts)
         if not cur then break end
         if comesBack(curReached) then found = true break end
       end
@@ -1117,7 +1259,9 @@ function R.plan(target, opts)
   for _, e in ipairs(path) do
     local da, db = hdist[e.from], hdist[e.to]
     local w
-    if da and not db then
+    if e.kind == "fly" then
+      -- (a flight lands at a town: no ledge, and Fly is the way back)
+    elseif da and not db then
       w = "no heal point is reachable after it without blacking out"
     elseif da and noWayBack(e) then
       w = ("no way back from there: leaving needs a whiteout (next respawn: %s)%s"):format(respawnText(),
@@ -1146,15 +1290,22 @@ function R.plan(target, opts)
   for gk, n in pairs(groupCount) do
     if n > 0 then warns[groupIdx[gk]] = warns[groupIdx[gk]] .. (" (and %d more like it on this map)"):format(n) end
   end
-  for _, st in ipairs(steps) do
+  local rearmed, tolls = false, 0
+  for i, st in ipairs(steps) do
     local f = forcedOn(world, st.to_map)
     if #f > 0 then st.forced = f end
-    local toll = tollOn(world, st.to_map, st)
+    local toll = tollOn(world, st.to_map, st, rearmed)
     if toll then
       st.toll = toll
+      tolls = tolls + 1
+      toll.hop = i
+      -- (the same words each re-plan: travel_to shows a warning once)
       warns[#warns + 1] = toll.text
     end
+    -- loading Route 43 re-arms the gate for any later hop into it
+    if st.to_map == "ROUTE_43" then rearmed = true end
   end
+  if tolls > 1 then warns[#warns + 1] = ("this route pays the Route 43 Gate toll %d times"):format(tolls) end
   -- a key area whose grants change the world on the way out (Pryce's badge
   -- is the 7th: TAKEOVER puts Rockets in Goldenrod's way): from where you
   -- win it, can you still get back to where you set out? If not, say so
@@ -1198,6 +1349,21 @@ function R.plan(target, opts)
       end
     end
   end
+  local boulderMaps, bmSeen = {}, {}
+  for _, e in ipairs(path) do
+    local m = world.nodes[e.from] and world.nodes[e.from].map
+    if boulderCost(e) > 0 and m and not bmSeen[m] then bmSeen[m] = true; boulderMaps[#boulderMaps + 1] = m end
+  end
+  if #boulderMaps > 0 then
+    warns[#warns + 1] = ("Strength boulders on %s: they go back every time the map loads, so travel_to stops there "
+      .. "(manual_step: solve_puzzle) on each visit; avoid: [map] plans round them"):format(table.concat(boulderMaps, ", "))
+  end
+  local flights = {}
+  for _, st in ipairs(steps) do if st.kind == "fly" then flights[#flights + 1] = st.note end end
+  if #flights > 0 then
+    warns[#warns + 1] = ("uses Fly: %s (travel_to flies; fly: false plans without it)"):format(table.concat(flights, ", "))
+    out.uses_fly = true
+  end
   if #warns > 0 then out.warn = warns end
   out.ok = true
   out.hops = #steps
@@ -1222,7 +1388,7 @@ function R.briefSteps(steps)
     local short = {}
     for i, st in ipairs(steps) do
       local ex = st.exit ~= json.null and st.exit or nil
-      local h = { map = st.from_map, door = st.door or st.kind, to = st.to_map,
+      local h = { map = st.from_map, door = st.door or (st.kind == "fly" and st.note) or st.kind, to = st.to_map,
         exit = ex and { x = ex.x, y = ex.y, mat = ex.mat ~= json.null and ex.mat or nil, dir = ex.dir } or json.null,
         arrival = st.arrival or (ex and ex.arrive) or json.null }
       local warn = {}
@@ -1515,6 +1681,8 @@ function R.travel(target, opts)
       r = P.crossEdge(step.exit.x, step.exit.y, step.exit.dir, walkOpts)
     elseif (step.kind == "door" or step.kind == "warp") and step.exit ~= json.null then
       r = P.takeWarp(step.exit.x, step.exit.y, walkOpts)
+    elseif step.kind == "fly" and step.fly then
+      r = P.flyTo(step.fly.spawn)
     elseif step.kind == "elevator" then
       r = P.rideElevator(step.to_map)
     elseif step.kind == "script" and step.exit ~= json.null and step.exit.talk then

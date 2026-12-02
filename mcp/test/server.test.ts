@@ -543,3 +543,20 @@ test("MCP playthrough round: level_to_cap learn forms clients send, default stop
   assert.ok(String(t.description).includes("STOPS by default") && String(t.description).includes("relearner"));
   await client.close();
 });
+
+test("MCP playthrough round: fly and pace heal_below described", async () => {
+  const client = await mcpClient();
+  await client.callTool({ name: "route_to", arguments: { map: "MAHOGANY_TOWN", fly: false } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.fly], ["route_to", false]);
+  await client.callTool({ name: "travel_to", arguments: { map: "MAHOGANY_TOWN", fly: true } });
+  assert.deepEqual([seen.at(-1)!.cmd, seen.at(-1)!.fly], ["travel_to", true]);
+  await client.callTool({ name: "pace", arguments: { species: "DODRIO", heal_below: 40 } });
+  assert.equal(seen.at(-1)!.heal_below, 40);
+  assert.ok((await client.callTool({ name: "pace", arguments: { heal_below: 140 } })).isError);
+  const { tools } = await client.listTools();
+  const desc = (n: string) => tools.find((t) => t.name === n)!.description ?? "";
+  assert.ok(desc("route_to").includes("Fly") && desc("route_to").includes("walk_steps") && desc("route_to").includes("key_area_requirements"));
+  assert.ok(desc("travel_to").includes("a fly step flies"));
+  assert.ok(desc("fight").includes("send-out"));
+  await client.close();
+});

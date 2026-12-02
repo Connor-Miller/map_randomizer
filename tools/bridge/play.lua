@@ -2118,15 +2118,10 @@ function C.heal(req)
       -- close enough to make it on the HP left (poison takes 1 HP every 4
       -- steps)? Then spend nothing and go on without the guard
       local hpLeft = trip.hp_low.hp or 0
-      local okp, near = pcall(P.route().plan, { nearest = req.centers_only and "POKECENTER" or "HEAL" }, { brief = false })
-      local stepsLeft
-      if okp and near and near.ok then
-        local tgt = (near.steps and near.steps[1] and near.steps[1].exit ~= json.null and near.steps[1].exit) or near.final
-        if #(near.steps or {}) <= 1 and tgt then
-          local path = A.planPath(game(), tgt.x, tgt.y, A.fieldMoveOpts(game()))
-          stepsLeft = path and (#path + (#(near.steps or {}) == 1 and 12 or 0)) or nil
-        end
-      end
+      -- the whole walk left, hop by hop, on the logic's cells (the old guess,
+      -- the first exit + 12 and only within one hop, spent Potions next door)
+      local okS, stepsLeft = pcall(P.route().stepsToHeal, req.centers_only and "POKECENTER" or "HEAL")
+      if not okS then stepsLeft = nil end
       if stepsLeft and stepsLeft * 1 < (hpLeft - 1) * 4 then
         cured[#cured + 1] = "none needed (" .. stepsLeft .. " steps left on " .. hpLeft .. " HP)"
         guard = 0
@@ -2423,8 +2418,15 @@ function C.route_to(req)
     return P.nearestMarkers(type(req.marker) == "string" and req.marker or nil)
   end
   if req.avoid ~= nil and type(req.avoid) ~= "table" then reject("bad_request", "avoid is a list of map ids") end
-  return route().plan(routeTarget(req), { assume = req.assume, avoid_wild = req.avoid_wild, brief = req.brief == true,
-    avoid = req.avoid })
+  local plan = route().plan(routeTarget(req), { assume = req.assume, avoid_wild = req.avoid_wild, brief = req.brief == true,
+    avoid = req.avoid, fly = req.fly })
+  -- the nearest heal point: the walk's length in steps too (what a poisoned
+  -- Pokemon pays: 1 HP every 4 steps), as heal({go}) measures it
+  if plan.ok and (req.nearest == "HEAL" or req.nearest == "POKECENTER") and not req.assume and not req.avoid then
+    local ok, n = pcall(route().stepsToHeal, req.nearest)
+    if ok and n then plan.walk_steps = n end
+  end
+  return plan
 end
 
 function C.travel_to(req)
@@ -2437,6 +2439,7 @@ function C.travel_to(req)
     hp_guard = req.hp_guard and int(req.hp_guard, 5, 0, 999, "hp_guard") or nil,
     ignore_puzzles = req.ignore_puzzles == true,
     auto_scenes = req.auto_scenes ~= false,
+    fly = req.fly,
   })
 end
 
@@ -3077,6 +3080,54 @@ end
 -- when the menu is not up, picks the row (src/ui/gen2/ElevatorMenu.lua), lets
 -- the ride run, then takes the car's door (1, 3), whose return warp the ride
 -- pointed at the floor.
+-- Fly to a visited town (a `fly` hop of a plan, route.lua): the FLY field
+-- move the way the party menu's row starts it (A.startFly: World:useFieldMove
+-- queues it, World:runQueuedFieldMove opens _FlyMap), then the picker's row
+-- for `spawn` and A (Pokegear:updateFlyMap -> World:flyTo). A row the picker
+-- doesn't offer (not visited, or the other region's map) backs out with B.
+function P.flyTo(spawn)
+  P.needReady()
+  local function result(reason, extra)
+    local r = P.brief()
+    r.ok, r.reason = reason == "warped", reason
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+  end
+  local g = game()
+  if A.busy(g) then return result("interrupted", { busy_reason = A.busyReason(g) or json.null }) end
+  local user, why = A.canFly(g)
+  if not user then return result("cant_fly", { note = "FLY can't be used here (" .. tostring(why) .. ")" }) end
+  local map0 = A.mapId(g)
+  local ok, text = A.startFly(g, user)
+  if not ok then return result("cant_fly", { note = tostring(text or "FLY was refused") }) end
+  local picker
+  for _ = 1, 300 do
+    picker = A.flyPicker(game())
+    if picker then break end
+    wait(1)
+  end
+  if not picker then
+    return result("cant_fly", { note = "the fly map did not open", busy_reason = A.busyReason(game()) or json.null })
+  end
+  if not A.flyPickerPoint(picker, spawn) then
+    tap("b", 2, 4)
+    P.settle(300, 10)
+    return result("cant_fly", { note = tostring(spawn) .. " is not on the fly map (not visited, or the other region's)" })
+  end
+  wait(2)
+  tap("a", 2, 4)
+  for _ = 1, 1500 do
+    local g2 = game()
+    if A.mapId(g2) ~= map0 and not A.mapLoading(g2) and not A.busy(g2) then break end
+    wait(1)
+  end
+  P.settle(300, 10)
+  if A.mapId(game()) == map0 then
+    return result("fly_failed", { busy_reason = A.busyReason(game()) or json.null })
+  end
+  return result("warped", { flew_to = spawn })
+end
+
 function P.rideElevator(floor)
   P.needReady()
   local g = game()

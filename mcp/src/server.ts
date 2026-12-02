@@ -523,17 +523,21 @@ export function createServer(session = new Session()): McpServer {
     y: z.number().int().min(0).optional(),
     key_area: z.string().optional().describe("Or a logic key area id: a gym (FALKNER, BUGSY, WHITNEY, MORTY, CHUCK, JASMINE, PRYCE, CLAIR), ELITE_FOUR (travel_to: on to the next Elite Four member, as league_next), STARTER, HM_SURF, ..."),
     assume: z.array(z.string()).optional().describe("Requirement names to treat as held (e.g. [\"SURF\"]), to see a route you are about to unlock."),
+    fly: z.boolean().optional().describe("Default true: when FLY can be used (STORM badge, and HM_FLY under hm_free or a party Pokemon that knows it), plans may fly from any outdoor map to a visited town (a fly step: FLY to <town>; warn says so; travel_to flies). false plans on foot only."),
   };
 
   server.registerTool("route_to", {
     title: "Plan a route",
     description:
       "Plan the way from here to a map or key area over the randomized door layout, using what you hold now (badges, " +
-      "items, story flags, your party's field moves). Returns steps in order: kind (door, warp, connection), from_map, " +
+      "items, story flags, your party's field moves, and Fly to a visited town when it can be used). Returns steps in order: kind (door, warp, connection, fly), from_map, " +
       "exit (the cell to walk to; mat = the direction to push on an exit mat; dir = the edge to step off), to_map, arrival, " +
       "trainers (unbeaten trainers whose sight may cover the walk to that exit, with levels), wild (wild Pokemon on the way), " +
       "needs_before (in-map requirements like CUT or SURF). warn names one-way drops with no way back (leaving needs a " +
-      "whiteout, with the next respawn) and tolls (the Route 43 Gate's 1000, whether you can pay). If no route exists with " +
+      "whiteout, with the next respawn), tolls (the Route 43 Gate's 1000, whether you can pay; charged again each time " +
+      "the way passes Route 43 first), Strength boulders that go back on every visit (Slowpoke Well: such crossings cost " +
+      "extra, so routes avoid them when they can) and flights. nearest HEAL/POKECENTER also gives walk_steps (the walk in " +
+      "steps: a poisoned Pokemon loses 1 HP per 4). If no route exists with " +
       "what you hold, ok=false with missing (the requirements in the way, fewest first) and the route that would work once you have them; " +
       "from a pocket that route may start with a whiteout step (via_whiteout: black out or use the RETURN WING, then it still needs missing). " +
       "A key area you can walk to but whose own requirement you lack is ok=false, reason key_area_requirements, with missing. " +
@@ -571,7 +575,8 @@ export function createServer(session = new Session()): McpServer {
       "boulders), needs, unexpected_map, no_route, choice (a scene asks something), scene_loop (a scene keeps sending you " +
       "back: a story step is missing), time_budget. It leaves a pocket room (a Pokemon Center 2F) by its stairs first. A person the logic says leaves when talked to (Eusine on " +
       "Burned Tower B1F) is talked to (talked); a text on the way like \"REPEL's effect wore off.\" is read (walk messages); " +
-      "a hidden item as the goal (MACHINE_PART) is picked up by facing it (hidden_item). " +
+      "a hidden item as the goal (MACHINE_PART) is picked up by facing it (hidden_item); a fly step flies (the FLY field move and " +
+      "its town map). " +
       "warn lists one-way drops that put the nearest heal much further away or out of reach; scenes lists the scenes read out on the way.",
     inputSchema: {
       ...routeTarget,
