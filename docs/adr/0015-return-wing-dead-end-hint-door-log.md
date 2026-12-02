@@ -86,6 +86,10 @@ Date: 2026-11-29 · Status: accepted
   ON FOOT." with "RETURN WING or lose a battle → <area of the next whiteout's
   Center>". It reads "lose a battle → HOME" before any safe Center, or
   without the wing.
+  *Amended 2026-12-01: the box is no longer drawn (user decision; it read
+  as "you are stuck" when walking on, or the RETURN WING, still worked).
+  The check still runs and `exports.deadEnd` still carries it for the AI
+  bridge (`get_state.dead_end`).*
 - **The takeover warning.** In a map with a gym, before that leader is
   beaten, when that win would grant TAKEOVER (any 7 badges, Johto and
   Kanto, since ADR 0016; never once the takeover has started, read live), the hint checks the win the way the bridge does

@@ -286,6 +286,21 @@ do
     player = { badges = { FOG = true, HIVE = true } } })
   check(rowIds(few) == "CUT*,SURF*,STATS,SWITCH,MOVE,ITEM,CANCEL",
     "hm_free: two HMs held with badges are added before STATS, CANCEL kept (" .. rowIds(few) .. ")")
+  -- a save keyed by bit position (wJohtoBadges): bit 5 is the STORMBADGE,
+  -- as the engine reads it, so FLY is offered; bit 4 (MINERAL) alone is not
+  local bits = { true, true, false, false, false, true }
+  local pos = partyMenu({ inventory = { HM_FLY = 1 }, player = { badges = bits } })
+  check(rowIds(pos) == "FLY*,STATS,SWITCH,MOVE,ITEM,CANCEL" and FieldMoves.hasBadge({ player = { badges = bits } }, "STORM"),
+    "hm_free: a positional STORMBADGE (bit 5) offers FLY, as the engine reads it (" .. rowIds(pos) .. ")")
+  local mineral = partyMenu({ inventory = { HM_FLY = 1 }, player = { badges = { true, true, false, false, true } } })
+  check(rowIds(mineral) == "STATS,SWITCH,MOVE,ITEM,CANCEL",
+    "hm_free: the MINERALBADGE (bit 4) alone does not offer FLY (" .. rowIds(mineral) .. ")")
+  -- the logic's field-move badges are the engine's (FieldMoves.BADGE)
+  local Catalog = dofile(REPO .. "/mod/logic/catalog.lua")
+  for name, fm in pairs(Catalog.fieldMoves) do
+    check(fm.badge == FieldMoves.BADGE[fm.move], ("logic: %s needs the %s badge, as the engine checks (%s)"):format(
+      name, tostring(fm.badge), tostring(FieldMoves.BADGE[fm.move])))
+  end
   -- all seven: one FIELD MOVE row, which reopens the submenu as the list
   local all = { inventory = {}, player = { badges = {} } }
   for _, hm in ipairs({ "CUT", "FLY", "SURF", "STRENGTH", "FLASH", "WATERFALL", "WHIRLPOOL" }) do

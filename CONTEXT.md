@@ -35,7 +35,7 @@ A gen1recomp mod that randomizes where warps lead in the Gen 2 games (Gold, Silv
 - **Super Candy**: the mod's reusable key item that raises the party to the level cap (only with LEVEL CAP on) through the game's own level-up flow (ADR 0012).
 - **PERMAREPEL**: the mod's key item that switches on a REPEL that never runs out, the engine's own: wild Pokémon below the lead's level stay away (ADR 0018).
 - **RETURN WING**: the mod's reusable key item that Teleports the player to the next whiteout's landing (the last safe Center), so leaving a dead end needs no lost battle. The seed proof doesn't count on it (ADR 0015).
-- **Dead end**: where the player stands when, with what they hold now, no way leads back to the start on foot or by Fly: only a whiteout (or the RETURN WING) gets them out. Legal in a beatable seed; the HUD says so (`exports.deadEnd`, ADR 0015).
+- **Dead end**: where the player stands when, with what they hold now, no way leads back to the start on foot or by Fly: only a whiteout (or the RETURN WING) gets them out. Legal in a beatable seed; published for the AI bridge (`exports.deadEnd`, ADR 0015), no longer shown on screen.
 - **Door log**: the shuffled doors a save has gone through, one per pair, shown on the GOALS screen's DOORS page (`exports.doorLog`, ADR 0015).
 - **Wall NPC**: a person with a standing movement and no event flag. They are always there, so the logic treats their cell as a wall (the Route 32 Cooltrainer at (19,8)).
 - **Big object**: an object that covers 2x2 cells from its own (top-left) cell, as the game's collision does: Vermilion's Snorlax and the bedroom's big doll (`catalog.bigMovements`).

@@ -414,6 +414,39 @@ else
   print("[skip] World.healPoint not loadable headless: " .. tostring(World))
 end
 
+-- badges in any order: level scaling counts every gym leader's EVENT_BEAT_*
+-- flag, whichever gym it is. Pryce first (the vanilla 7th) is one badge:
+-- the next gym fought is the 2nd (ace 16), and the cap follows.
+do
+  local Events = require("src.world.gen2.Events")
+  local FlagIds = require("src.core.gen2.FlagIds")
+  data.gen2Constants = data.gen2Constants or Cache.load("constants")
+  local ids = FlagIds.events(data.gen2Constants)
+  local function holding(flags)
+    local ev = Events.new()
+    for _, name in ipairs(flags) do ev:set(ids[name], true) end
+    loader.game.world = { map = { id = "MAHOGANY_TOWN" }, player = { cellX = 5, cellY = 5 }, events = ev, mapScenes = {} }
+    loader.game.save = loader.game.save or { modData = {} }
+    Runtime.emit("map.entered", { mapId = "MAHOGANY_TOWN" })
+  end
+  local function falkner()
+    local p = { Mon.new(data, "PIDGEY", 7, {}), Mon.new(data, "PIDGEOTTO", 9, {}) }
+    local o = Runtime.call("trainer.party", function(_, _, q) return q end, "FALKNER", "FALKNER1", p)
+    return o[#o].level
+  end
+  loader.modOptions.map_randomizer = { level_cap = "on" }
+  holding({ "EVENT_BEAT_PRYCE" })
+  check(exports.levelCap == 16 and falkner() == 16,
+    ("Pryce's badge alone counts as one: cap 16, Falkner's ace 16 (%s, %s)"):format(tostring(exports.levelCap), falkner()))
+  holding({ "EVENT_BEAT_PRYCE", "EVENT_BEAT_BLAINE" })
+  check(exports.levelCap == 20 and falkner() == 20,
+    ("Pryce + Blaine (a Kanto gym) count as two: cap 20 (%s, %s)"):format(tostring(exports.levelCap), falkner()))
+  holding({ "EVENT_BEAT_CLAIR", "EVENT_BEAT_JANINE", "EVENT_BEAT_MORTY", "EVENT_BEAT_BLUE", "EVENT_BEAT_CHUCK" })
+  check(exports.levelCap == 34, "any five gyms: the 6th gym's cap, 34 (" .. tostring(exports.levelCap) .. ")")
+  loader.game.world = nil
+  loader.modOptions.map_randomizer = {}
+end
+
 if Loader.endSession then pcall(Loader.endSession) end
 print(failures == 0 and "engine_scaling_test: all passed" or ("engine_scaling_test: " .. failures .. " failed"))
 os.exit(failures == 0 and 0 or 1)

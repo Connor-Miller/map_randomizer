@@ -940,6 +940,55 @@ do
   check(p1.beatable and p1.strandings == 0, ("hm_free: full 4242 -> %d is beatable and strands nowhere"):format(d1))
 end
 
+-- ------------------------------------------------------------ HM badges
+-- Every gated field move needs its badge (the engine's FieldMoves.BADGE;
+-- engine_hook_test checks the two tables agree), with or without hm_free,
+-- and no water is reachable without SURF on any seed's layout: holding the
+-- HM without the badge never opens the water.
+section("HM badges")
+do
+  local Logic = require("logic.logic")
+  local BADGE = { CUT = "HIVE", FLY = "STORM", SURF = "FOG", STRENGTH = "PLAIN", WHIRLPOOL = "GLACIER",
+    WATERFALL = "RISING" }
+  local wd = Cache.worldData(); wd.hmFree = true
+  local wf = Seed.world(maps, tilesets, wd)
+  for _, w in ipairs({ world, wf }) do
+    local mode = w.hmFree and "hm_free" or "learner"
+    for move, badge in pairs(BADGE) do
+      local names = {}
+      for _, n in ipairs(Req.names(w.derived[move])) do names[n] = true end
+      check(names[badge] and names["HM_" .. move], ("%s: %s needs HM_%s and the %s badge"):format(mode, move, move, badge))
+      local without = {}
+      for _, n in ipairs(Req.names(w.derived[move])) do without[n] = n ~= badge end
+      check(not Req.eval(w.derived[move], without), ("%s: %s with everything but %s is refused"):format(mode, move, badge))
+    end
+  end
+  -- everything held but SURF (so FOG missing), every { none } gate open
+  local noSurf = setmetatable({}, { __index = function(_, k) return k ~= "SURF" end })
+  for _, w in ipairs({ world, wf }) do
+    for _, input in ipairs({ 1, 2, 3, 12345, 4242 }) do
+      local _, layout = Seed.beatable(w, input, { noStrandCheck = true })
+      local adj = Logic.adjacency(w, layout)
+      local seen, queue, head = {}, {}, 1
+      for _, n in ipairs(w.start) do seen[n] = true; queue[#queue + 1] = n end
+      while head <= #queue do
+        local n = queue[head]; head = head + 1
+        for _, e in ipairs(adj[n] or {}) do
+          if not seen[e.to] and Req.eval(e.req, noSurf, "relax") then seen[e.to] = true; queue[#queue + 1] = e.to end
+        end
+      end
+      local wet, total = {}, 0
+      for n in pairs(seen) do
+        total = total + 1
+        local node = w.nodes[n]
+        if node.kind == "water" then wet[#wet + 1] = node.map .. "#" .. tostring(node.region) end
+      end
+      check(#wet == 0 and total > 50, ("%s seed %d: no water without SURF (%d regions walked; %s)"):format(
+        w.hmFree and "hm_free" or "learner", input, total, table.concat(wet, " ", 1, math.min(#wet, 5))))
+    end
+  end
+end
+
 -- ------------------------------------------------------------ trap doors
 section("trap doors and pass rate")
 do

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.2] - 2026-12-01
+
+### Removed
+- The "NO WAY BACK FROM HERE ON FOOT" box (ADR 0015 amendment). The
+  Rocket takeover warning in a gym stays.
+
+### Fixed
+- With FIELD MOVES: BADGE ONLY, a save that stores Johto badges by
+  position read the STORMBADGE and MINERALBADGE swapped, so the party menu
+  could offer FLY for the wrong badge. It now reads them in the engine's
+  order.
+
+### Tests
+- Level scaling counts badges in any order (Pryce's alone is one; a Kanto
+  gym counts too), through the real hooks.
+- The logic's field-move badges match the engine's checks, and on sample
+  seeds no water is reachable without SURF (the HM without the FOGBADGE
+  never opens it).
+
 ## [0.2.1] - 2026-12-01
 
 ### Changed

@@ -30,8 +30,11 @@ local HMS = {
 }
 local BY_MOVE = {}
 for _, hm in ipairs(HMS) do BY_MOVE[hm.move] = hm end
--- wJohtoBadges order (gen1recomp FieldMoves.JOHTO_BADGES)
-local JOHTO = { "ZEPHYR", "HIVE", "PLAIN", "FOG", "STORM", "MINERAL", "GLACIER", "RISING" }
+-- wJohtoBadges bit order (gen1recomp FieldMoves.JOHTO_BADGES,
+-- constants/engine_flags.asm): MINERAL is bit 4 and STORM bit 5, not the
+-- order a vanilla player earns them. A save keyed by position reads FLY's
+-- STORMBADGE from bit 5 like the engine does (engine_hook_test).
+local JOHTO = { "ZEPHYR", "HIVE", "PLAIN", "FOG", "MINERAL", "STORM", "GLACIER", "RISING" }
 -- GetMonSubmenuItems: NUM_MONMENU_ITEMS
 local MENU_ROWS = 8
 

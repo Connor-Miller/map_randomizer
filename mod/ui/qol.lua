@@ -1,9 +1,9 @@
 -- Player conveniences (ADR 0015), the runtime half:
 --
 --   RETURN WING     a key item that Teleports to the next whiteout's Center
---   dead-end hint   a HUD line where no way leads back on foot; a warning
---                   in a gym whose win starts the Rocket takeover and cuts
---                   the player off
+--   dead-end hint   a warning in a gym whose win starts the Rocket
+--                   takeover and cuts the player off; "no way back on foot"
+--                   is only published for the AI bridge (no longer drawn)
 --   door log        every shuffled door taken, per save, on the GOALS
 --                   screen's DOORS page
 --   level cap UI    "CAP" on the party screen; "<MON> is at the level cap"
@@ -265,16 +265,6 @@ return function(mod, exports, qol, host)
     mod.events:on(name, markDirty)
   end
 
-  local function wrapText(text, width)
-    local lines, line = {}, nil
-    for word in tostring(text):gmatch("%S+") do
-      local cand = line and (line .. " " .. word) or word
-      if line and #cand > width then lines[#lines + 1] = line; line = word else line = cand end
-    end
-    if line then lines[#lines + 1] = line end
-    return lines
-  end
-
   local function gymWarning(world, adj, nodes, has, mapId)
     if has.TAKEOVER or has.CLEARED_RADIO_TOWER then return nil end
     for _, k in ipairs(world.keyAreas) do
@@ -324,13 +314,10 @@ return function(mod, exports, qol, host)
     local out = { stuck = hit.res.stuck and not hit.res.unknown, respawn = r.map or "home", respawnLabel = r.label,
       map = mapId, blackout = hit.res.blackout, reason = nil, lines = nil }
     if out.stuck then
+      -- published for the AI bridge (get_state.dead_end), never drawn: the
+      -- on-screen notice was removed at the user's request (ADR 0015
+      -- amendment, 2026-12-01)
       out.reason = "no way back on foot"
-      local sv = save()
-      local wing = r.map and sv and sv.inventory and sv.inventory[ITEM] and "RETURN WING or " or ""
-      out.lines = { "NO WAY BACK FROM HERE ON FOOT." }
-      for _, l in ipairs(wrapText(("%slose a battle → %s"):format(wing, r.label), 38)) do
-        out.lines[#out.lines + 1] = l
-      end
     elseif hit.gym then
       out.reason = "winning here starts the Rocket takeover; Goldenrod closes"
       out.warning = hit.gym
