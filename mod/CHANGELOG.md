@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.9] - 2026-12-02
+
+### Changed
+- No longer marked experimental: five more AI playthroughs of Johto
+  finished on every difficulty, and human play has gone well. The mod
+  manager now enables it by default once installed.
+- Not compatible with Gen1WildUI; don't run the two together. This mod
+  works around its PACK and POKEMON BOX crashes, but its PARTY menu still
+  crashes on current engine versions.
+
 ## [0.2.8] - 2026-12-01
 
 ### Fixed

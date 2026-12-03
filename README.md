@@ -2,7 +2,9 @@
 
 A [gen1recomp](https://github.com/bryanthaboi/gen1recomp) mod that shuffles where the doors and warps in Pokémon Gold, Silver and Crystal lead.
 
-Status: playable (Crystal only). Every pairable door is shuffled two-way, and only seeds the logic proves beatable through Red on Mt. Silver, without stranding, are used. AI playthroughs have beaten johto seed 4242 (13/13) and full seed 4242 (22/22, Red) in the real game; see [docs/playthroughs/](docs/playthroughs/) and [docs/logic.md](docs/logic.md).
+Status: playable (Crystal only). Every pairable door is shuffled two-way, and only seeds the logic proves beatable through Red on Mt. Silver, without stranding, are used. AI playthroughs have beaten full seed 4242 (22/22, Red) and seven johto seeds (13/13, on every difficulty) in the real game; see [docs/playthroughs/](docs/playthroughs/) and [docs/logic.md](docs/logic.md).
+
+**Not compatible with [Gen1WildUI](https://github.com/wild1walker/Gen1WildUI).** Don't run the two together. This mod works around its PACK and POKEMON BOX crashes, but its PARTY menu still crashes on current engine versions.
 
 ## Seeds
 
@@ -17,7 +19,7 @@ Mod options:
 - **SUPER CANDY**: a reusable key item placed in the Key Items pocket of any save with scaling on. With LEVEL CAP on, it raises every party Pokémon below the cap one level at a time (with the cap off it does nothing and says so) through the game's own move-learning and evolution.
 - **PERMAREPEL**: a key item in every save. Use it (from the PACK, or SELECT once registered) to switch a REPEL on or off; while on it never runs out, and like any REPEL it keeps away wild Pokémon below your lead's level (ADR 0018).
 - **RETURN WING**: a reusable key item in every save. Used from the PACK, it takes you to the Pokémon Center your next whiteout would use, so a dead end costs no lost battle; it says why when it can't (ADR 0015).
-- **Dead-end hint**: a line at the bottom of the screen when no way leads back on foot, and a warning in a gym whose win would start the Rocket takeover and cut you off (ADR 0015).
+- **Takeover warning**: a box in a gym whose win would start the Rocket takeover and cut you off. Being in a dead end itself is no longer shown, only published for the AI bridge (ADR 0015).
 - **NPC MARKERS**: `ON` (default) or `OFF`. A small bubble over everyone on the map who still has something for you: red `!` unbeaten trainer or static battle, amber `!` story NPC, blue trade, green `+` gift, yellow diamond item ball. It goes away once that's done (ADR 0013).
 
 A save keeps the seed, scope and field-move rule it started with, so changing them takes a new game. A save whose layout an older build made is re-checked under the current logic; if it could strand you, GOALS says so (ADR 0007). The mod builds the layout at boot through `beatable(seed)`, which only accepts layouts that reach Red and cannot strand the player. It publishes `mod.exports = { seed, inputSeed, layout, summary = { spheres, keyAreas, strandings }, completion, status, markers }` for the AI bridge (`markers`: the current map's marked objects, `{ x, y, kind, label, object }`; `levelCap`, `levelCapOn`, `levelCapItem`; `completed`; `safeCenters`). The start menu's **GOALS** row shows run progress (16 leaders, the Elite Four, Lance and Red, in any order) and a DOORS page: every shuffled door you have been through, grouped by area (`exports.doorLog`; also `exports.returnItem`, `exports.deadEnd`; ADR 0015).
